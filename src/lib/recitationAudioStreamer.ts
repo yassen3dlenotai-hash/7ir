@@ -115,6 +115,8 @@ export class RecitationAudioStreamer {
   private ws: WebSocket | null = null;
   private wsConnected = false;
   private useHttpFallback = false;
+  private mode: 'server' | 'worker' = 'server';
+  private worker: Worker | null = null;
   private active = false;
 
   // Adaptive VAD + 320 ms pre-roll ring buffer (at 16 kHz = 5,120 samples)
@@ -133,6 +135,42 @@ export class RecitationAudioStreamer {
 
   constructor(callbacks: RecitationAudioStreamerCallbacks) {
     this.callbacks = callbacks;
+  }
+
+  private resolveAppUrl(relPath: string): string {
+    if (typeof window === 'undefined') return relPath;
+    return new URL(relPath, window.location.href).toString();
+  }
+
+  private async probeServerBackend(): Promise<{
+    available: boolean;
+    ready?: boolean;
+    loading?: boolean;
+  }> {
+    if (typeof window === 'undefined' || typeof fetch !== 'function') {
+      return {available: false};
+    }
+    try {
+      const res = await fetch(this.resolveAppUrl('api/recitation-track/status'), {
+        method: 'GET',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(1500),
+      });
+      if (!res.ok) return {available: false};
+      const ct = res.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) return {available: false};
+      const data = (await res.json()) as {model?: unknown; ready?: unknown; loading?: unknown};
+      if (typeof data?.model === 'string' && typeof data?.ready === 'boolean') {
+        return {
+          available: true,
+          ready: data.ready,
+          loading: Boolean(data.loading),
+        };
+      }
+      return {available: false};
+    } catch {
+      return {available: false};
+    }
   }
 
   async start(): Promise<void> {
@@ -157,8 +195,11 @@ export class RecitationAudioStreamer {
     this.httpPendingChunks = [];
     this.httpPendingSamples = 0;
     this.useHttpFallback = false;
+    this.mode = 'server';
 
     this.callbacks.onStatusChange('connecting');
+
+    const probePromise = this.probeServerBackend();
 
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({
@@ -182,7 +223,25 @@ export class RecitationAudioStreamer {
       return;
     }
 
-    this.connectWebSocket();
+    const probe = await probePromise;
+    if (!this.active) {
+      this.cleanupResources();
+      return;
+    }
+
+    if (probe.available) {
+      this.mode = 'server';
+      if (!probe.ready && !probe.loading) {
+        void fetch(this.resolveAppUrl('api/recitation-track/warmup'), {method: 'POST'}).catch(
+          () => {}
+        );
+      }
+      this.connectWebSocket();
+    } else {
+      // Static deployment (GitHub Pages, Netlify, offline PWA): run Quran Whisper inside Web Worker
+      this.switchToBrowserWorker();
+    }
+
     await this.setupAudioPipeline();
   }
 
@@ -200,15 +259,71 @@ export class RecitationAudioStreamer {
     this.preRollSamples = 0;
     this.httpPendingChunks = [];
     this.httpPendingSamples = 0;
+    if (this.mode === 'worker' && this.worker) {
+      this.worker.postMessage({type: 'reset'});
+      return;
+    }
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({type: 'reset'}));
     }
   }
 
+  private switchToBrowserWorker(): void {
+    if (!this.active) return;
+    if (this.ws) {
+      try {
+        this.ws.close();
+      } catch {
+        // Ignore close errors
+      }
+      this.ws = null;
+    }
+    this.wsConnected = false;
+    this.useHttpFallback = false;
+    this.httpPendingChunks = [];
+    this.httpPendingSamples = 0;
+    this.mode = 'worker';
+
+    if (this.worker) return;
+    if (typeof Worker === 'undefined') {
+      this.callbacks.onError('متصفحك لا يدعم تشغيل نموذج التلاوة محلياً.');
+      return;
+    }
+
+    try {
+      const worker = new Worker(new URL('../workers/quranWhisperWorker.ts', import.meta.url), {
+        type: 'module',
+      });
+      worker.onmessage = (ev: MessageEvent<TrackerTranscriptMessage>) => {
+        if (!this.active || !ev.data) return;
+        const msg = ev.data;
+        if (msg.type === 'status') {
+          this.callbacks.onStatusChange(msg.ready ? 'listening' : 'loading_model');
+        } else if (msg.type === 'transcript') {
+          this.callbacks.onStatusChange('listening');
+          this.callbacks.onTranscript(msg);
+        } else if (msg.type === 'error' && msg.error) {
+          this.callbacks.onError(msg.error);
+        }
+      };
+      worker.onerror = () => {
+        if (this.active) {
+          this.callbacks.onError('تعذر تشغيل معالج التلاوة داخل المتصفح.');
+        }
+      };
+      this.worker = worker;
+      this.callbacks.onStatusChange('loading_model');
+      worker.postMessage({type: 'warmup'});
+    } catch {
+      this.callbacks.onError('تعذر تهيئة معالج التلاوة داخل المتصفح.');
+    }
+  }
+
   private connectWebSocket(): void {
     if (typeof window === 'undefined') return;
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${proto}//${window.location.host}/ws/recitation-track`;
+    const wsUrlObj = new URL('ws/recitation-track', window.location.href);
+    wsUrlObj.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = wsUrlObj.toString();
 
     try {
       const ws = new WebSocket(wsUrl);
@@ -216,7 +331,7 @@ export class RecitationAudioStreamer {
       this.ws = ws;
 
       const fallbackTimer = window.setTimeout(() => {
-        if (this.active && !this.wsConnected) {
+        if (this.active && this.mode === 'server' && !this.wsConnected) {
           this.useHttpFallback = true;
           this.callbacks.onStatusChange('listening');
         }
@@ -224,7 +339,7 @@ export class RecitationAudioStreamer {
 
       ws.onopen = () => {
         window.clearTimeout(fallbackTimer);
-        if (!this.active) {
+        if (!this.active || this.mode !== 'server') {
           ws.close();
           return;
         }
@@ -233,7 +348,7 @@ export class RecitationAudioStreamer {
       };
 
       ws.onmessage = (ev) => {
-        if (!this.active || typeof ev.data !== 'string') return;
+        if (!this.active || this.mode !== 'server' || typeof ev.data !== 'string') return;
         try {
           const msg = JSON.parse(ev.data) as TrackerTranscriptMessage;
           if (msg.type === 'status') {
@@ -251,7 +366,7 @@ export class RecitationAudioStreamer {
 
       ws.onerror = () => {
         window.clearTimeout(fallbackTimer);
-        if (this.active) {
+        if (this.active && this.mode === 'server') {
           this.wsConnected = false;
           this.useHttpFallback = true;
           this.callbacks.onStatusChange('listening');
@@ -263,8 +378,10 @@ export class RecitationAudioStreamer {
         this.wsConnected = false;
       };
     } catch {
-      this.useHttpFallback = true;
-      this.callbacks.onStatusChange('listening');
+      if (this.mode === 'server') {
+        this.useHttpFallback = true;
+        this.callbacks.onStatusChange('listening');
+      }
     }
   }
 
@@ -377,7 +494,9 @@ export class RecitationAudioStreamer {
       this.dispatchPcmFrame(pcm16);
       if (this.speechHangoverFrames === 0) {
         this.inSpeech = false;
-        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        if (this.mode === 'worker' && this.worker) {
+          this.worker.postMessage({type: 'flush'});
+        } else if (this.ws && this.ws.readyState === WebSocket.OPEN) {
           this.ws.send(JSON.stringify({type: 'flush'}));
         } else if (this.useHttpFallback) {
           void this.flushHttpFallback();
@@ -396,6 +515,13 @@ export class RecitationAudioStreamer {
   }
 
   private dispatchPcmFrame(pcm16: Int16Array): void {
+    if (this.mode === 'worker' && this.worker) {
+      const payload = new Uint8Array(pcm16.byteLength);
+      payload.set(new Uint8Array(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength));
+      this.worker.postMessage({type: 'pcm', pcmBuffer: payload.buffer}, [payload.buffer]);
+      return;
+    }
+
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       const payload = new Uint8Array(pcm16.byteLength);
       payload.set(new Uint8Array(pcm16.buffer, pcm16.byteOffset, pcm16.byteLength));
@@ -413,7 +539,12 @@ export class RecitationAudioStreamer {
   }
 
   private async flushHttpFallback(): Promise<void> {
-    if (!this.active || this.httpInFlight || this.httpPendingSamples < 16000 * 0.35) {
+    if (
+      !this.active ||
+      this.mode !== 'server' ||
+      this.httpInFlight ||
+      this.httpPendingSamples < 16000 * 0.35
+    ) {
       return;
     }
     this.httpInFlight = true;
@@ -430,11 +561,17 @@ export class RecitationAudioStreamer {
     this.httpPendingSamples = keepOverlap;
 
     try {
-      const res = await fetch('/api/recitation-track', {
+      const res = await fetch(this.resolveAppUrl('api/recitation-track'), {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({pcmInt16Base64: int16ToBase64(merged)}),
       });
+      const ct = res.headers.get('content-type') || '';
+      if ((res.status === 404 || res.status === 405 || !ct.includes('application/json')) && this.active) {
+        // Backend absent or static host returned HTML fallback; seamlessly run in-browser Whisper Worker
+        this.switchToBrowserWorker();
+        return;
+      }
       if (res.ok && this.active) {
         const data = (await res.json()) as {transcript?: string; latencyMs?: number};
         if (data.transcript) {
@@ -454,6 +591,15 @@ export class RecitationAudioStreamer {
   }
 
   private cleanupResources(): void {
+    if (this.worker) {
+      try {
+        this.worker.postMessage({type: 'reset'});
+        this.worker.terminate();
+      } catch {
+        // Ignore worker termination errors
+      }
+      this.worker = null;
+    }
     if (this.ws) {
       try {
         this.ws.close();

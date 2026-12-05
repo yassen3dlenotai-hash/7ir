@@ -5,6 +5,9 @@ import {defineConfig} from 'vite';
 export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss()],
+  worker: {
+    format: 'es',
+  },
   server: {
     hmr: false,
     watch: null,

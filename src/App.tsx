@@ -1012,12 +1012,16 @@ export default function App() {
     setReciteTrackActive(true);
     setLivingGlassListening(true);
 
-    void fetch('/api/recitation-track/warmup', {method: 'POST'}).catch(() => {});
+    let showedLoadingToast = false;
 
     const streamer = new RecitationAudioStreamer({
       onStatusChange: (status) => {
         if (!reciteTrackActiveRef.current && status !== 'idle') return;
         setReciteTrackStatus(status);
+        if (status === 'loading_model' && !showedLoadingToast) {
+          showedLoadingToast = true;
+          showToast('جاري تجهيز نموذج متابعة التلاوة... قد يستغرق التحميل الأول لحظات', 4800);
+        }
       },
       onAudioLevel: (lvl) => {
         if (!reciteTrackActiveRef.current) return;
