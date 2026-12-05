@@ -2,7 +2,7 @@ import path from 'node:path';
 import {env, pipeline} from '@huggingface/transformers';
 
 export const QURAN_WHISPER_SOURCE_MODEL = 'tarteel-ai/whisper-base-ar-quran';
-export const QURAN_WHISPER_ONNX_REPO = 'eventhorizon0/tarteel-ai-onnx-whisper-base-ar-quran';
+export const QURAN_WHISPER_ONNX_REPO = 'Mustanad/whisper-base-ar-quran-onnx';
 export const TARGET_SAMPLE_RATE = 16000;
 export const MAX_WINDOW_SAMPLES = TARGET_SAMPLE_RATE * 3.2; // Low-latency bounded 3.2s decode slice per inference
 export const MAX_RING_BUFFER_SAMPLES = TARGET_SAMPLE_RATE * 6.5; // Caps worst-case lag cleanly without dropping active Ayah
