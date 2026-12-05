@@ -9,8 +9,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {AnimatePresence, motion} from 'motion/react';
 import {useMemo, useState} from 'react';
 import {findFurthestBookmarkId, sortBookmarksByNewestFirst} from '../lib/bookmarks';
+import {getAppStrings, type AppStrings} from '../lib/i18n';
+import {IOS_TAB_PILL_SPRING} from '../lib/iosMotion';
 import {
   computeKhatmahStatus,
   createKhatmahPlan,
@@ -22,6 +25,7 @@ import {LIQUID_GLASS} from '../lib/liquidGlass';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import type {ReadingPosition} from '../lib/readingPosition';
 import {getSurah, toArabicIndic, type ProgressBookmark} from '../types/mushaf';
+import {GenieMotionBox} from './GenieMotion';
 import {LiquidGlassSurface} from './LiquidGlassSurface';
 
 interface Props {
@@ -30,6 +34,7 @@ interface Props {
   currentPosition: ReadingPosition;
   performanceProfile: PerformanceProfile;
   khatmahPlan: KhatmahPlan | null;
+  strings?: AppStrings;
   onSaveCurrentPosition: () => void;
   onJumpToBookmark: (bookmark: ProgressBookmark) => void;
   onDeleteBookmark: (id: string) => void;
@@ -61,6 +66,7 @@ export function BookmarksFloatingPanel({
   currentPosition,
   performanceProfile,
   khatmahPlan,
+  strings = getAppStrings('ar'),
   onSaveCurrentPosition,
   onJumpToBookmark,
   onDeleteBookmark,
@@ -90,48 +96,59 @@ export function BookmarksFloatingPanel({
     [effectiveDays, startPageChoice]
   );
 
-  if (!open) return null;
-
   const furthestId = findFurthestBookmarkId(bookmarks);
   const ordered = sortBookmarksByNewestFirst(bookmarks);
   const currentSurah = getSurah(currentPosition.surahNumber);
   const showSetupForm = !khatmahPlan || editingPlan;
 
+  const isRtl = strings.dir === 'rtl';
+  const fmtNum = (n: number) => (isRtl ? toArabicIndic(n) : String(n));
+
   return (
-    <div
-      className="fixed inset-x-0 top-0 bottom-[70px] z-35 flex items-end justify-center px-3 sm:px-4 pb-2"
-      onClick={onClose}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{color: LIQUID_GLASS.textPrimary}}
-        className="liquid-glass-frosted glass-panel-enter relative w-full max-w-lg rounded-[28px] border max-h-[72dvh] flex flex-col overflow-hidden"
-      >
-        <LiquidGlassSurface
-          performanceProfile={performanceProfile}
-          tier="frosted"
-          cornerRadius={28}
-        />
+    <AnimatePresence>
+      {open && (
+        <div
+          key="bookmarks-sheet-backdrop"
+          dir={strings.dir}
+          className="fixed inset-x-0 top-0 bottom-[70px] z-35 flex items-end justify-center px-3 sm:px-4 pb-2"
+          onClick={onClose}
+        >
+          <GenieMotionBox
+            dockAction="bookmarks"
+            anchorEdge="bottom"
+            travelPx={52}
+            performanceProfile={performanceProfile}
+            onClick={(e) => e.stopPropagation()}
+            style={{color: LIQUID_GLASS.textPrimary}}
+            className="liquid-glass-frosted lg-rim-edge relative w-full max-w-lg rounded-[28px] border max-h-[72dvh] flex flex-col overflow-hidden"
+          >
+            <LiquidGlassSurface
+              performanceProfile={performanceProfile}
+              tier="frosted"
+              cornerRadius={28}
+            />
 
         <div className="relative z-10 p-5 flex flex-col gap-3.5 min-h-0 flex-1">
           <div className="flex items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold" style={{color: LIQUID_GLASS.textPrimary}}>
-                {activeTab === 'bookmarks' ? 'مواضع التقدم المحفوظة' : 'خطة تختيم القرآن الكريم'}
+                {activeTab === 'bookmarks'
+                  ? strings.bookmarks.titleBookmarks
+                  : strings.bookmarks.titleKhatmah}
               </h2>
               <p className="text-[11px] mt-0.5" style={{color: LIQUID_GLASS.textMuted}}>
                 {activeTab === 'bookmarks'
                   ? bookmarks.length > 0
-                    ? `${toArabicIndic(bookmarks.length)} مواضع · النجمة المميزة لأبعد موضع في الترتيب القرآني`
-                    : 'اضغط مطولاً على أي آية لحفظ موضع التقدم'
-                  : 'حدد مدة الختم ليحسب لك التطبيق وردك اليومي ورقم صفحة التوقف'}
+                    ? `${fmtNum(bookmarks.length)} ${strings.bookmarks.subtitleBookmarksCount}`
+                    : strings.bookmarks.subtitleBookmarksEmpty
+                  : strings.bookmarks.subtitleKhatmah}
               </p>
             </div>
 
             <button
               type="button"
               onClick={onClose}
-              aria-label="إغلاق المواضع والتختيم"
+              aria-label={strings.bookmarks.closeAria}
               style={{color: LIQUID_GLASS.textMuted}}
               className="liquid-glass-interactive w-10 h-10 rounded-full flex items-center justify-center shrink-0"
             >
@@ -139,7 +156,7 @@ export function BookmarksFloatingPanel({
             </button>
           </div>
 
-          {/* 2-Tab Switcher: المواضع | تختيم */}
+          {/* 2-Tab Switcher */}
           <div className="liquid-glass-nested p-1 rounded-[20px] border grid grid-cols-2 gap-1">
             <button
               type="button"
@@ -150,12 +167,19 @@ export function BookmarksFloatingPanel({
                     ? LIQUID_GLASS.textPrimary
                     : LIQUID_GLASS.textMuted,
               }}
-              className={`liquid-glass-interactive py-2 px-3 rounded-2xl border text-xs font-semibold flex items-center justify-center gap-1.5 ${
-                activeTab === 'bookmarks' ? 'liquid-glass-pill-active' : 'border-transparent'
-              }`}
+              className="liquid-glass-interactive relative py-2 px-3 rounded-2xl text-xs font-semibold flex items-center justify-center gap-1.5"
             >
-              <Bookmark className="w-3.5 h-3.5" strokeWidth={1.8} />
-              <span>المواضع</span>
+              {activeTab === 'bookmarks' && (
+                <motion.span
+                  layoutId={
+                    performanceProfile === 'performance' ? 'bookmarks-main-tab' : undefined
+                  }
+                  transition={IOS_TAB_PILL_SPRING}
+                  className="liquid-glass-pill-active absolute inset-0 rounded-2xl border"
+                />
+              )}
+              <Bookmark className="w-3.5 h-3.5 relative z-10" strokeWidth={1.8} />
+              <span className="relative z-10">{strings.bookmarks.tabBookmarks}</span>
             </button>
             <button
               type="button"
@@ -166,16 +190,23 @@ export function BookmarksFloatingPanel({
                     ? LIQUID_GLASS.textPrimary
                     : LIQUID_GLASS.textMuted,
               }}
-              className={`liquid-glass-interactive relative py-2 px-3 rounded-2xl border text-xs font-semibold flex items-center justify-center gap-1.5 ${
-                activeTab === 'khatmah' ? 'liquid-glass-pill-active' : 'border-transparent'
-              }`}
+              className="liquid-glass-interactive relative py-2 px-3 rounded-2xl text-xs font-semibold flex items-center justify-center gap-1.5"
             >
-              <BookCheck className="w-3.5 h-3.5" strokeWidth={1.8} />
-              <span>تختيم</span>
+              {activeTab === 'khatmah' && (
+                <motion.span
+                  layoutId={
+                    performanceProfile === 'performance' ? 'bookmarks-main-tab' : undefined
+                  }
+                  transition={IOS_TAB_PILL_SPRING}
+                  className="liquid-glass-pill-active absolute inset-0 rounded-2xl border"
+                />
+              )}
+              <BookCheck className="w-3.5 h-3.5 relative z-10" strokeWidth={1.8} />
+              <span className="relative z-10">{strings.bookmarks.tabKhatmah}</span>
               {khatmahStatus && !khatmahStatus.todayDone && !khatmahStatus.isFinished && (
                 <span
-                  aria-label="ورد اليوم متاح"
-                  className="w-2 h-2 rounded-full bg-emerald-500"
+                  aria-hidden="true"
+                  className="relative z-10 w-2 h-2 rounded-full bg-emerald-500"
                 />
               )}
             </button>
@@ -187,12 +218,14 @@ export function BookmarksFloatingPanel({
               <div className="liquid-glass-nested px-3.5 py-2.5 rounded-[20px] border flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="text-[10.5px] font-semibold" style={{color: LIQUID_GLASS.textMuted}}>
-                    موضع القراءة الحالي
+                    {strings.bookmarks.currentPositionLabel}
                   </div>
                   <div className="text-xs font-semibold truncate" style={{color: LIQUID_GLASS.textPrimary}}>
-                    سورة {currentSurah?.nameArabic ?? currentPosition.surahNumber} · الآية{' '}
-                    {toArabicIndic(currentPosition.ayahNumber)} · ص{' '}
-                    {toArabicIndic(currentPosition.page)}
+                    {isRtl
+                      ? currentSurah?.nameArabic ?? currentPosition.surahNumber
+                      : currentSurah?.nameEnglish ?? currentPosition.surahNumber}{' '}
+                    · {strings.bookmarks.ayahLabel} {fmtNum(currentPosition.ayahNumber)} ·{' '}
+                    {strings.bookmarks.pageShort} {fmtNum(currentPosition.page)}
                   </div>
                 </div>
                 <button
@@ -202,7 +235,7 @@ export function BookmarksFloatingPanel({
                   className="liquid-glass-pill-active liquid-glass-interactive px-3 py-2 rounded-full border text-[11px] font-semibold flex items-center gap-1.5 shrink-0"
                 >
                   <BookmarkPlus className="w-3.5 h-3.5" strokeWidth={1.85} />
-                  حفظ الموضع
+                  {strings.bookmarks.savePositionBtn}
                 </button>
               </div>
 
@@ -215,10 +248,10 @@ export function BookmarksFloatingPanel({
                       strokeWidth={1.6}
                     />
                     <div className="text-xs font-semibold" style={{color: LIQUID_GLASS.textPrimary}}>
-                      لا توجد مواضع محفوظة بعد
+                      {strings.bookmarks.emptyTitle}
                     </div>
                     <p className="text-[11px] leading-relaxed" style={{color: LIQUID_GLASS.textMuted}}>
-                      اضغط ضغطة مطولة على أي آية في صفحة المصحف واختر «حفظ موضع التقدم» أو احفظ موضع القراءة الحالي أعلاه.
+                      {strings.bookmarks.emptyDesc}
                     </p>
                   </div>
                 ) : (
@@ -527,7 +560,7 @@ export function BookmarksFloatingPanel({
                             <span className="font-bold">{toArabicIndic(khatmahStatus.todayStopPage)}</span>
                           </div>
                           <div className="text-[10.5px] leading-relaxed" style={{color: LIQUID_GLASS.textMuted}}>
-                            يُحتسب الإنجاز تلقائياً عند حفظ موضع التقدم أو القراءة بالميكروفون حتى ص{' '}
+                            يُحتسب الإنجاز تلقائياً عند حفظ موضع التقدم أو إتمام ورد اليوم حتى ص{' '}
                             {toArabicIndic(khatmahStatus.todayStopPage)}.
                           </div>
                         </div>
@@ -594,7 +627,9 @@ export function BookmarksFloatingPanel({
             </div>
           )}
         </div>
-      </div>
+      </GenieMotionBox>
     </div>
+      )}
+    </AnimatePresence>
   );
 }

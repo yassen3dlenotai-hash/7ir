@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ar" dir="rtl" class="dark">
+<html lang="ar" dir="rtl" class="dark" style="background-color:#141412">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
@@ -24,6 +24,10 @@
                 var emitter = {
                   url: url,
                   readyState: 1,
+                  CONNECTING: 0,
+                  OPEN: 1,
+                  CLOSING: 2,
+                  CLOSED: 3,
                   protocol: typeof protocols === 'string' ? protocols : 'vite-hmr',
                   binaryType: 'blob',
                   bufferedAmount: 0,
@@ -85,24 +89,29 @@
         }, true);
       })();
     </script>
-    <title>مصحف المدينة المنورة</title>
-    <meta name="description" content="مصحف إلكتروني تفاعلي بملء الشاشة مع التفسير الميسر، الحفظ والمراجعة، التمرير التلقائي، وتحليل التلاوة — يعمل دون إنترنت كتطبيق ويب تقدمي (PWA)." />
-    <meta property="og:title" content="مصحف المدينة المنورة" />
-    <meta property="og:description" content="مصحف إلكتروني تفاعلي بملء الشاشة مع التفسير الميسر والعمل دون إنترنت." />
+    <title>بوصلة — بوصلتك للخير</title>
+    <meta name="description" content="بوصلة — بوصلتك للخير: مصحف إلكتروني تفاعلي بملء الشاشة مع التفسير الميسر، الحفظ والمراجعة، التسميع الفوري، ومصاحف متعددة — يعمل دون إنترنت." />
+    <meta property="og:title" content="بوصلة — بوصلتك للخير" />
+    <meta property="og:description" content="بوصلة — بوصلتك للخير: مصحف إلكتروني تفاعلي بملء الشاشة مع التفسير الميسر والعمل دون إنترنت." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#141412" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="مصحف المدينة" />
+    <meta name="apple-mobile-web-app-title" content="بوصلة" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Cairo:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Cairo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@dawod/thmanyah-font-web/index.css" media="print" onload="this.media='all'" />
+    <noscript>
+      <link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Cairo:wght@400;500;600;700&family=IBM+Plex+Sans+Arabic:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+      <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@dawod/thmanyah-font-web/index.css" />
+    </noscript>
   </head>
-  <body class="bg-[#141412] text-[#E5DEC9] antialiased overflow-hidden select-none">
+  <body style="background-color:#141412;color:#E5DEC9" class="bg-[#141412] text-[#E5DEC9] antialiased overflow-hidden select-none">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -1,23 +1,18 @@
-export type PerformanceProfile = 'light' | 'performance';
+import {
+  getDynamicPerformanceState,
+  setDynamicPerformanceTier,
+  subscribeDynamicPerformance,
+  type DynamicTier,
+} from './dynamicPerformanceEngine';
 
-const STORAGE_KEY = 'mushaf-performance-profile-v1';
+export type PerformanceProfile = DynamicTier;
 
-export function loadPerformanceProfile(): PerformanceProfile | null {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw === 'light' || raw === 'performance') {
-      return raw;
-    }
-  } catch {
-    // Ignore storage errors
-  }
-  return null;
+export function loadPerformanceProfile(): PerformanceProfile {
+  return getDynamicPerformanceState().tier;
 }
 
 export function savePerformanceProfile(profile: PerformanceProfile): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, profile);
-  } catch {
-    // Ignore storage errors
-  }
+  setDynamicPerformanceTier(profile);
 }
+
+export {subscribeDynamicPerformance};

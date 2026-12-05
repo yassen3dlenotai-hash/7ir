@@ -1,7 +1,12 @@
 import {Pause, Play, X} from 'lucide-react';
+import {AnimatePresence, motion} from 'motion/react';
 import {useEffect, useRef} from 'react';
+import {IOS_DETENT_SPRING, IOS_TAB_PILL_SPRING} from '../lib/iosMotion';
+import {getAppStrings, type AppStrings} from '../lib/i18n';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
+import {triggerLivingGlassActionBloom} from '../lib/livingGlassEngine';
 import type {PerformanceProfile} from '../lib/performanceProfile';
+import {GenieMotionBox} from './GenieMotion';
 import {LiquidGlassSurface} from './LiquidGlassSurface';
 
 export type AutoScrollSpeed = 0.5 | 1 | 2 | 3;
@@ -31,6 +36,7 @@ interface Props {
   canScrollVertically: boolean;
   bottomOffsetClass?: string;
   performanceProfile: PerformanceProfile;
+  strings?: AppStrings;
   onStepVerticalScroll: (deltaPx: number) => boolean; // returns false when reached bottom
   onToggleRunning: () => void;
   onChangeSpeed: (level: AutoScrollSpeed) => void;
@@ -44,6 +50,7 @@ export function AutoScrollPill({
   canScrollVertically,
   bottomOffsetClass = 'bottom-[70px]',
   performanceProfile,
+  strings = getAppStrings('ar'),
   onStepVerticalScroll,
   onToggleRunning,
   onChangeSpeed,
@@ -90,75 +97,108 @@ export function AutoScrollPill({
     };
   }, [active, running]);
 
-  if (!active) return null;
-
   return (
-    <div
-      style={{color: LIQUID_GLASS.textPrimary}}
-      className={`liquid-glass-pill glass-panel-enter fixed ${bottomOffsetClass} left-1/2 -translate-x-1/2 z-40 rounded-full border overflow-hidden transition-all duration-200`}
-    >
-      <LiquidGlassSurface
-        performanceProfile={performanceProfile}
-        tier="pill"
-        cornerRadius="pill"
-      />
-
-      <div className="relative z-10 px-2 py-1.5 flex items-center gap-1.5 sm:gap-2">
-        <button
-          type="button"
-          onClick={onToggleRunning}
-          aria-label={running ? 'إيقاف التمرير التلقائي' : 'استكمال التمرير التلقائي'}
-          style={{
-            color: LIQUID_GLASS.textPrimary,
-          }}
-          className={`liquid-glass-interactive w-9 h-9 rounded-full border flex items-center justify-center shrink-0 ${
-            running ? 'liquid-glass-pill-active' : 'liquid-glass-nested'
-          }`}
-        >
-          {running ? (
-            <Pause className="w-3.5 h-3.5" strokeWidth={2} />
-          ) : (
-            <Play className="w-3.5 h-3.5" strokeWidth={2} />
-          )}
-        </button>
-
+    <AnimatePresence>
+      {active && (
         <div
-          dir="ltr"
-          className="liquid-glass-nested flex items-center gap-0.5 p-0.5 rounded-full border"
-          title={!canScrollVertically ? 'الصفحة ظاهرة بالكامل' : undefined}
+          key="autoscroll-pill-backdrop"
+          className={`fixed inset-x-0 ${bottomOffsetClass} z-40 px-2.5 flex justify-center pointer-events-none`}
         >
-          {AUTO_SCROLL_SPEED_OPTIONS.map((opt) => {
-            const isSelected = speedLevel === opt.level;
-            return (
-              <button
-                key={opt.level}
-                type="button"
-                onClick={() => onChangeSpeed(opt.level)}
-                aria-label={opt.ariaLabel}
-                aria-pressed={isSelected}
-                style={{
-                  color: isSelected ? LIQUID_GLASS.textPrimary : LIQUID_GLASS.textMuted,
-                }}
-                className={`liquid-glass-interactive min-w-[36px] h-7 px-2 rounded-full border text-[11px] font-semibold tabular-nums ${
-                  isSelected ? 'liquid-glass-pill-active' : 'border-transparent'
-                }`}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
-        </div>
+          <GenieMotionBox
+            dockAction="autoscroll"
+            anchorEdge="bottom"
+            travelPx={36}
+            performanceProfile={performanceProfile}
+            style={{color: LIQUID_GLASS.textPrimary}}
+            className={`liquid-glass-pill lg-rim-edge ${
+              running ? 'lg-rim-edge-active' : ''
+            } pointer-events-auto relative max-w-full rounded-full border overflow-hidden`}
+          >
+            <LiquidGlassSurface
+              performanceProfile={performanceProfile}
+              tier="pill"
+              cornerRadius="pill"
+            />
 
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="إغلاق التمرير التلقائي"
-          style={{color: LIQUID_GLASS.textMuted}}
-          className="liquid-glass-interactive w-8 h-8 rounded-full flex items-center justify-center shrink-0"
-        >
-          <X className="w-3.5 h-3.5" strokeWidth={1.85} />
-        </button>
-      </div>
-    </div>
+            <div className="relative z-10 px-1.5 sm:px-2 py-1 sm:py-1.5 flex items-center gap-1 sm:gap-2 min-w-0 max-w-full">
+            <motion.button
+              whileTap={{scale: 0.9}}
+              transition={IOS_DETENT_SPRING}
+              type="button"
+              onClick={() => {
+                triggerLivingGlassActionBloom(0.95);
+                onToggleRunning();
+              }}
+              aria-label={running ? strings.autoscroll.pauseAria : strings.autoscroll.resumeAria}
+              style={{
+                color: LIQUID_GLASS.textPrimary,
+              }}
+              className={`liquid-glass-interactive w-8 h-8 sm:w-9 sm:h-9 rounded-full border flex items-center justify-center shrink-0 ${
+                running ? 'liquid-glass-pill-active' : 'liquid-glass-nested'
+              }`}
+            >
+              {running ? (
+                <Pause className="w-3.5 h-3.5" strokeWidth={2} />
+              ) : (
+                <Play className="w-3.5 h-3.5" strokeWidth={2} />
+              )}
+            </motion.button>
+
+            <div
+              dir="ltr"
+              className="liquid-glass-nested flex items-center gap-0.5 p-0.5 rounded-full border min-w-0 shrink overflow-x-auto no-scrollbar"
+              title={!canScrollVertically ? 'Full page visible' : undefined}
+            >
+              {AUTO_SCROLL_SPEED_OPTIONS.map((opt) => {
+                const isSelected = speedLevel === opt.level;
+                return (
+                  <button
+                    key={opt.level}
+                    type="button"
+                    onClick={() => {
+                      triggerLivingGlassActionBloom(0.9);
+                      onChangeSpeed(opt.level);
+                    }}
+                    aria-label={opt.label}
+                    aria-pressed={isSelected}
+                    style={{
+                      color: isSelected ? LIQUID_GLASS.textPrimary : LIQUID_GLASS.textMuted,
+                    }}
+                    className="liquid-glass-interactive relative shrink-0 min-w-[30px] sm:min-w-[36px] h-7 px-1.5 sm:px-2 rounded-full text-[11px] font-semibold tabular-nums"
+                  >
+                    {isSelected && (
+                      <motion.span
+                        layoutId={
+                          performanceProfile === 'performance' ? 'autoscroll-speed-pill' : undefined
+                        }
+                        transition={IOS_TAB_PILL_SPRING}
+                        className="liquid-glass-pill-active absolute inset-0 rounded-full border"
+                      />
+                    )}
+                    <span className="relative z-10">{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <motion.button
+              whileTap={{scale: 0.9}}
+              transition={IOS_DETENT_SPRING}
+              type="button"
+              onClick={() => {
+                triggerLivingGlassActionBloom(0.8);
+                onClose();
+              }}
+              aria-label={strings.autoscroll.closeAria}
+              style={{color: LIQUID_GLASS.textMuted}}
+              className="liquid-glass-interactive w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shrink-0"
+            >
+              <X className="w-3.5 h-3.5" strokeWidth={1.85} />
+            </motion.button>
+            </div>
+          </GenieMotionBox>
+        </div>
+      )}
+    </AnimatePresence>
   );
 }

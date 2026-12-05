@@ -37,7 +37,6 @@
 .mushaf-svg-stage svg path:not(.ayahPolygon) {
   pointer-events: none;
   fill: var(--mushaf-ink, #e5dec9) !important;
-  transition: fill 160ms ease;
 }
 
 .mushaf-svg-stage svg .ayah_markers .ayah-mark-ornament,
@@ -45,7 +44,18 @@
 .mushaf-svg-stage svg .ayah-mark-ornament,
 .mushaf-svg-stage svg .ayah-mark-ornament path {
   fill: var(--mushaf-ornament, #a98b45) !important;
-  transition: fill 160ms ease;
+}
+
+.mushaf-edition-clean svg .ayah_markers .ayah-mark-ornament,
+.mushaf-edition-clean svg .ayah_markers .ayah-mark-ornament path,
+.mushaf-edition-clean svg .ayah-mark-ornament,
+.mushaf-edition-clean svg .ayah-mark-ornament path {
+  fill: var(--mushaf-ink, #e5dec9) !important;
+  opacity: 0.72;
+}
+
+.mushaf-continuous-slot {
+  contain: layout style paint;
 }
 
 .mushaf-svg-stage svg .ayahPolygon {
@@ -53,7 +63,6 @@
   fill-opacity: 0;
   cursor: pointer;
   pointer-events: all;
-  transition: fill-opacity 150ms ease;
 }
 
 .mushaf-svg-stage svg .ayahPolygon.is-selected {
@@ -131,7 +140,8 @@
   --lm-active-bg: rgba(20, 18, 15, 0.08);
 }
 
-html.dark {
+html.dark,
+.lg-force-dark {
   --lg-text-primary: #f7f4ec;
   --lg-text-secondary: rgba(247, 244, 236, 0.88);
   --lg-text-muted: rgba(247, 244, 236, 0.68);
@@ -189,7 +199,7 @@ html.dark {
   border-color: var(--lg-lens-border);
   color: var(--lg-text-primary);
   box-shadow: var(--lg-lens-shadow);
-  text-shadow: 0 0 8px var(--lg-text-halo);
+  text-shadow: 0 1px 2px var(--lg-text-halo);
 }
 
 /* Tier 2: Transparent Curved Crystal Sheet */
@@ -198,7 +208,6 @@ html.dark {
   border-color: var(--lg-frosted-border);
   color: var(--lg-text-primary);
   box-shadow: var(--lg-frosted-shadow);
-  text-shadow: 0 0 10px var(--lg-text-halo), 0 1px 2px var(--lg-text-halo);
 }
 
 /* Tier 3: Recessed Control Surface inside Sheets */
@@ -218,12 +227,12 @@ html.dark {
 
 .liquid-glass-interactive {
   transition:
-    transform 170ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
     background-color 170ms ease,
     border-color 170ms ease,
-    box-shadow 170ms ease,
-    color 170ms ease,
-    opacity 170ms ease;
+    box-shadow 190ms ease,
+    color 160ms ease,
+    opacity 160ms ease;
 }
 
 .liquid-glass-interactive:hover {
@@ -266,6 +275,111 @@ html.dark {
 
 .glass-panel-enter {
   animation: glassPanelEnter 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes goldRipple {
+  0% {
+    transform: scale(1);
+    opacity: 0.75;
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.5);
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+    box-shadow: 0 0 0 28px rgba(245, 158, 11, 0);
+  }
+}
+
+.gold-ripple-anim {
+  animation: goldRipple 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* ==========================================================================
+   Refined Rim Light on Existing Liquid Glass Edges
+   Lightweight static 1px neutral white/silver specular edge highlight
+   (zero per-frame conic-gradient mask repaints for lag-free 60fps UI).
+   ========================================================================== */
+.lg-rim-edge {
+  position: relative;
+}
+
+.lg-rim-edge::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  z-index: 30;
+  background: linear-gradient(
+    138deg,
+    rgba(255, 255, 255, 0.54) 0%,
+    rgba(255, 255, 255, 0.14) 36%,
+    rgba(255, 255, 255, 0.03) 64%,
+    rgba(255, 255, 255, 0.28) 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: 0.62;
+}
+
+.dark .lg-rim-edge::after {
+  background: linear-gradient(
+    138deg,
+    rgba(255, 255, 255, 0.40) 0%,
+    rgba(255, 255, 255, 0.11) 36%,
+    rgba(255, 255, 255, 0.025) 64%,
+    rgba(255, 255, 255, 0.22) 100%
+  );
+}
+
+.lg-rim-edge-active::after {
+  padding: 1.1px;
+  background: linear-gradient(
+    138deg,
+    rgba(255, 255, 255, 0.68) 0%,
+    rgba(255, 255, 255, 0.20) 36%,
+    rgba(255, 255, 255, 0.06) 64%,
+    rgba(255, 255, 255, 0.36) 100%
+  );
+  opacity: 0.88;
+}
+
+.dark .lg-rim-edge-active::after {
+  background: linear-gradient(
+    138deg,
+    rgba(255, 255, 255, 0.54) 0%,
+    rgba(255, 255, 255, 0.16) 36%,
+    rgba(255, 255, 255, 0.05) 64%,
+    rgba(255, 255, 255, 0.28) 100%
+  );
+}
+
+.lg-rim-error::after {
+  background: linear-gradient(
+    135deg,
+    rgba(248, 113, 113, 0.48) 0%,
+    rgba(239, 68, 68, 0.26) 48%,
+    rgba(239, 68, 68, 0.08) 100%
+  ) !important;
+  opacity: 0.85 !important;
+}
+
+.device-light-mode .lg-rim-edge::after,
+.device-light-mode .lg-rim-edge-active::after {
+  display: none !important;
+}
+
+.lg-ios-sheen {
+  display: none;
+}
+
+.liquid-glass-scroll {
+  contain: layout style paint;
+  transform: translateZ(0);
+  -webkit-overflow-scrolling: touch;
 }
 
 .liquid-glass-scroll::-webkit-scrollbar {

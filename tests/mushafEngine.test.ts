@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  EARTH_COUNTRIES,
+  findNearestSupportedCountry,
+  latLonToVector3Coords,
+  vector3CoordsToLatLon,
+} from '../src/data/earthCountries.ts';
+import {
+  APP_LOCALES,
+  getAppStrings,
+  isSupportedAppLanguage,
+  resolveTafsirPatchForLanguage,
+} from '../src/lib/i18n.ts';
+import {
   compareQuranicPosition,
   createProgressBookmark,
   findFurthestBookmarkId,
@@ -22,18 +34,27 @@ import {
 } from '../src/lib/gestureEngine.ts';
 import {
   applyViewBoxToSvg,
+  computeViewportClampedMenuPosition,
   findAyahAtSvgPoint,
   getAyahAnchorNormalized,
   getAyahGlassRects,
   parsePolygonSubpaths,
   parseViewBox,
+  projectAyahBoxToViewport,
 } from '../src/lib/polygonUtils.ts';
-import {
-  alignRecitationWords,
-  applyAcousticMakhrajAndTajweedAudit,
-  extractSensitiveTajweedTargets,
-} from '../src/lib/recitationAligner.ts';
 import {computePhysicalCurlGeometry} from '../src/lib/pageCurlMath.ts';
+import {
+  computeGenieFrame,
+  DOCK_FALLBACK_ANCHOR_X,
+} from '../src/lib/macGenie.ts';
+import {
+  getDynamicPerformanceState,
+  setDynamicPerformanceTier,
+} from '../src/lib/dynamicPerformanceEngine.ts';
+import {
+  loadPerformanceProfile,
+  savePerformanceProfile,
+} from '../src/lib/performanceProfile.ts';
 import {
   resolveClosestAyahAtPageRatio,
   resolveContinuousReadingPosition,
@@ -63,6 +84,14 @@ import {
   AUTO_SCROLL_SPEED_OPTIONS,
   getAutoScrollPxPerSec,
 } from '../src/components/AutoScrollPill.tsx';
+import {resolveTasmeeBadgePosition} from '../src/components/TasmeeSvgMaskOverlay.tsx';
+import {parseTajweedTaggedText, stripTajweedTags} from '../src/lib/tajweedParser.ts';
+import {computeReadingMotivation} from '../src/lib/readingMotivation.ts';
+import {
+  getMushafEditionMeta,
+  MUSHAF_EDITIONS,
+  MUSHAF_THEMES,
+} from '../src/types/mushaf.ts';
 
 test('PolygonParser handles page 1 point-list polygon and exact hit-testing', () => {
   const ayahs = [
@@ -309,94 +338,6 @@ test('AutoScroll steps strictly vertically without changing horizontal pan or zo
     }),
     'page_turn'
   );
-});
-
-test('RecitationAligner strictly distinguishes correct, letter substitution, deletion, addition, harakah, shaddah, wrong word, skipped word & unclear audio', () => {
-  // 1. Correct fully diacritized & un-diacritized match
-  const exact = alignRecitationWords('الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ', [
-    {surahNumber: 1, ayahNumber: 2, text: 'ٱلْحَمْدُ لِلَّهِ رَبِّ ٱلْعَٰلَمِينَ'},
-  ]);
-  assert.equal(exact.matchedCount, 4);
-  assert.equal(exact.alteredCount, 0);
-  assert.equal(exact.unclearCount, 0);
-  assert.equal(exact.skippedCount, 0);
-
-  // 2. Letter substitution MUST fail: الدِّينِ vs الَّذِينَ (د vs ذ)
-  const letterSub = alignRecitationWords('مَالِكِ يَوْمِ الَّذِينَ', [
-    {surahNumber: 1, ayahNumber: 4, text: 'مَٰلِكِ يَوْمِ ٱلدِّينِ'},
-  ]);
-  const dinWord = letterSub.words.find((w) => w.normalizedExpected === 'الدين');
-  assert.equal(dinWord?.status, 'altered');
-  assert.equal(dinWord?.issueKind, 'letter_substitution');
-
-  // 3. Letter deletion MUST fail: الْعَالَمِينَ vs الْعَالَمِ (missing ين)
-  const letterDel = alignRecitationWords('رَبِّ الْعَالَمِ', [
-    {surahNumber: 1, ayahNumber: 2, text: 'رَبِّ ٱلْعَٰلَمِينَ'},
-  ]);
-  const alaminWord = letterDel.words.find((w) => w.normalizedExpected === 'العالمين');
-  assert.equal(alaminWord?.status, 'altered');
-  assert.equal(alaminWord?.issueKind, 'letter_deletion');
-
-  // 4. Letter addition MUST fail: لِلَّهِ vs لِلَّاهِي
-  const letterAdd = alignRecitationWords('الْحَمْدُ لِلَّاهِي', [
-    {surahNumber: 1, ayahNumber: 2, text: 'ٱلْحَمْدُ لِلَّهِ'},
-  ]);
-  const lillahWord = letterAdd.words.find((w) => w.normalizedExpected === 'لله');
-  assert.equal(lillahWord?.status, 'altered');
-  assert.equal(lillahWord?.issueKind, 'letter_addition');
-
-  // 5. Harakah change MUST fail: نَعْبُدُ (damma) vs نَعْبَدُ (fatha)
-  const harakahDiff = alignRecitationWords('إِيَّاكَ نَعْبَدُ', [
-    {surahNumber: 1, ayahNumber: 5, text: 'إِيَّاكَ نَعْبُدُ'},
-  ]);
-  const nabudu = harakahDiff.words.find((w) => w.normalizedExpected === 'نعبد');
-  assert.equal(nabudu?.status, 'altered');
-  assert.equal(nabudu?.issueKind, 'harakah_mismatch');
-
-  // 6. Missing Shaddah MUST fail: إِيَّاكَ vs إِيَاكَ
-  const missingShaddah = alignRecitationWords('إِيَاكَ نَعْبُدُ', [
-    {surahNumber: 1, ayahNumber: 5, text: 'إِيَّاكَ نَعْبُدُ'},
-  ]);
-  const iyyaka = missingShaddah.words.find((w) => w.normalizedExpected === 'اياك');
-  assert.equal(iyyaka?.status, 'altered');
-  assert.equal(iyyaka?.issueKind, 'missing_shaddah');
-
-  // 7. Wrong / substituted word MUST fail: ٱلصِّرَٰطَ vs الطَّرِيقَ
-  const wrongWord = alignRecitationWords('اهْدِنَا الطَّرِيقَ الْمُسْتَقِيمَ', [
-    {surahNumber: 1, ayahNumber: 6, text: 'ٱهْدِنَا ٱلصِّرَٰطَ ٱلْمُسْتَقِيمَ'},
-  ]);
-  const sirat = wrongWord.words.find((w) => w.normalizedExpected === 'الصراط');
-  assert.equal(sirat?.status, 'altered');
-
-  // 8. Skipped word completely: بِسْمِ اللَّهِ الرَّحِيمِ (skipped الرَّحْمَٰنِ)
-  const skippedReport = alignRecitationWords('بِسْمِ اللَّهِ الرَّحِيمِ', [
-    {surahNumber: 1, ayahNumber: 1, text: 'بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ'},
-  ]);
-  const rahman = skippedReport.words.find((w) => w.normalizedExpected === 'الرحمان');
-  assert.equal(rahman?.status, 'skipped');
-  assert.equal(skippedReport.matchedCount, 3);
-  assert.equal(skippedReport.skippedCount, 1);
-
-  // 9. Low confidence / unclear audio MUST classify as unclear (NOT falsely altered)
-  const lowConf = alignRecitationWords(
-    [
-      {text: 'الْحَمْدُ', confidence: 0.94},
-      {text: 'لله', confidence: 0.35},
-    ],
-    [{surahNumber: 1, ayahNumber: 2, text: 'ٱلْحَمْدُ لِلَّهِ'}]
-  );
-  assert.equal(lowConf.matchedCount, 1);
-  assert.equal(lowConf.unclearCount, 1);
-  assert.equal(lowConf.alteredCount, 0);
-  assert.equal(lowConf.words[1]?.status, 'unclear');
-
-  const unintelligible = alignRecitationWords(
-    [{text: '...', confidence: 0.1}],
-    [{surahNumber: 1, ayahNumber: 2, text: 'ٱلْحَمْدُ لِلَّهِ'}],
-    {audioClarity: 'unintelligible'}
-  );
-  assert.ok(unintelligible.unclearCount >= 2);
-  assert.equal(unintelligible.alteredCount, 0);
 });
 
 test('ProgressBookmarks awards furthest star strictly by Quranic order and recalculates on delete', () => {
@@ -726,42 +667,7 @@ test('PhysicalPageCurl adapts fold tilt dynamically to finger Y and tracks RTL s
   assert.ok(prevLate.creasePoint.x < prevEarly.creasePoint.x);
 });
 
-test('RecitationAcousticAudit catches الدِّين vs ٱلَّذِينَ both blindly and via forensic Makhraj override', () => {
-  const expected = [
-    {surahNumber: 1, ayahNumber: 7, text: 'صِرَاطَ ٱلَّذِينَ أَنْعَمْتَ عَلَيْهِمْ'},
-  ];
-
-  // 1. Direct blind phonetic capture of الدِّين instead of ٱلَّذِينَ
-  const direct = alignRecitationWords('صِرَاطَ الدِّينِ أَنْعَمْتَ عَلَيْهِمْ', expected);
-  assert.equal(direct.matchedCount, 3);
-  assert.equal(direct.alteredCount, 1);
-  assert.equal(direct.words[1].issueKind, 'letter_substitution');
-
-  // 2. Forensic acoustic Makhraj audit catches الدِّين even if Step 1 ASR snapped to الذين
-  const snapped = alignRecitationWords('صِرَاطَ الَّذِينَ أَنْعَمْتَ عَلَيْهِمْ', expected);
-  assert.equal(snapped.matchedCount, 4);
-
-  const targets = extractSensitiveTajweedTargets(snapped.words);
-  assert.ok(targets.some((t) => t.wordIndex === 1 && t.checkpoints.some((c) => c.includes('الذال'))));
-
-  const audited = applyAcousticMakhrajAndTajweedAudit(snapped, [
-    {
-      wordIndex: 1,
-      expectedWord: 'ٱلَّذِينَ',
-      expectedLetter: 'ذ',
-      heardLetter: 'د',
-      verdict: 'substituted',
-      reason: 'نُطق صوت «د» (الدِّين) بدلاً من مخرج الذال «ذ» في «ٱلَّذِينَ»',
-      confidence: 0.91,
-    },
-  ]);
-  assert.equal(audited.matchedCount, 3);
-  assert.equal(audited.alteredCount, 1);
-  assert.equal(audited.words[1].status, 'altered');
-  assert.equal(audited.words[1].issueKind, 'letter_substitution');
-});
-
-test('Khatmah auto-completes dynamically via bookmark or microphone across arbitrary page targets', () => {
+test('Khatmah auto-completes dynamically via bookmark across arbitrary page targets', () => {
   // Plan A: 121 days -> 5 pages/day (page 1..5 -> tomorrow reads 5 pages until 10)
   const plan5 = createKhatmahPlan({targetDays: 121, startPage: 1, todayKey: '2026-11-24'});
 
@@ -785,31 +691,355 @@ test('Khatmah auto-completes dynamically via bookmark or microphone across arbit
   assert.ok(done5?.message?.includes('تم قراءة ٥ صفحات'));
   assert.ok(done5?.message?.includes('١٠'));
 
-  // Plan B: 60 days -> 11 pages/day initially (NOT hardcoded to 5!) completed via microphone on stop page
+  // Plan B: 60 days -> 11 pages/day initially (NOT hardcoded to 5!) completed via bookmark on stop page
   const plan11 = createKhatmahPlan({targetDays: 60, startPage: 1, todayKey: '2026-11-24'});
   const st11 = computeKhatmahStatus(plan11, '2026-11-24');
   assert.equal(st11.todayPagesCount, 11);
   assert.equal(st11.todayStopPage, 11);
 
-  // Partial mic start on line 1 of stop page without finishing last ayah or >=45% words should NOT trigger
-  const micPartial = evaluateKhatmahAutoCompletion(
+  const bookmarkDone = evaluateKhatmahAutoCompletion(
     plan11,
-    {source: 'mic', page: 11, matchedCount: 2, totalExpectedWords: 40, coveredLastAyah: false},
+    {source: 'bookmark', page: 11},
     '2026-11-24'
   );
-  assert.equal(micPartial, null);
-
-  // Finishing the closing ayah on page 11 via mic auto-completes dynamically for 11 pages
-  const micDone = evaluateKhatmahAutoCompletion(
-    plan11,
-    {source: 'mic', page: 11, matchedCount: 6, totalExpectedWords: 40, coveredLastAyah: true},
-    '2026-11-24'
-  );
-  assert.ok(micDone?.completed);
-  assert.equal(micDone?.completedPagesCount, 11);
-  assert.ok(micDone?.message?.includes(formatKhatmahPagesPhrase(11, 'object')));
-  assert.ok(micDone?.message?.includes(String.fromCharCode(0x0660 + 2, 0x0660 + 2))); // stops at page 22 (11 + 11)
+  assert.ok(bookmarkDone?.completed);
+  assert.equal(bookmarkDone?.completedPagesCount, 11);
+  assert.ok(bookmarkDone?.message?.includes(formatKhatmahPagesPhrase(11, 'object')));
+  assert.ok(bookmarkDone?.message?.includes(String.fromCharCode(0x0660 + 2, 0x0660 + 2)));
 });
+
+test('TasmeeSvgMaskOverlay places verse badge at exact Mushaf medallion (ayah.x, ayah.y) and RTL end fallback', () => {
+  // Real coordinates from page 3 Ayah 6 where ayah.x/y mark the exact verse-end ornament
+  const rects = [
+    {x: 0, y: 0.75, width: 337.75, height: 40.25, rx: 4},
+    {x: 254.12, y: 41.0, width: 83.63, height: 41.5, rx: 4},
+  ];
+  const exactPos = resolveTasmeeBadgePosition({x: 265.17, y: 64.13}, rects);
+  assert.deepEqual(exactPos, {x: 265.17, y: 64.13});
+
+  // Fallback when x/y are zero picks the RTL end (left side of the LAST line rect, not start of line 1)
+  const fallbackPos = resolveTasmeeBadgePosition({x: 0, y: 0}, rects);
+  assert.ok(fallbackPos);
+  assert.ok(fallbackPos.x < 270);
+  assert.ok(fallbackPos.y > 41);
+
+  // Only classic-dark and classic-light themes remain active (aged-parchment migrates to classic-light)
+  assert.equal(MUSHAF_THEMES['classic-dark'].id, 'classic-dark');
+  assert.equal(MUSHAF_THEMES['classic-light'].id, 'classic-light');
+  assert.equal(
+    (MUSHAF_THEMES as unknown as Record<string, {id: string}>)['aged-parchment'].id,
+    'classic-light'
+  );
+});
+
+test('TajweedParser parses nested quran-tajweed annotations cleanly without leaving raw brackets', () => {
+  const sample = 'بِسْمِ [h:1[ٱ]للَّهِ [h:2[ٱ][l[ل]رَّحْمَ[n[ـٰ]نِ [h:3[ٱ][l[ل]رَّح[p[ِي]مِ';
+  const segments = parseTajweedTaggedText(sample);
+  assert.ok(segments.length > 5);
+  assert.ok(segments.some((s) => s.rule === 'madd_normal' && s.text === 'ـٰ'));
+  assert.ok(segments.some((s) => s.rule === 'madd_medium' && s.text === 'ِي'));
+  assert.ok(segments.some((s) => s.rule === 'silent' && s.text === 'ٱ'));
+
+  const stripped = stripTajweedTags(sample);
+  assert.equal(stripped, 'بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ');
+  assert.ok(!stripped.includes('[') && !stripped.includes(']'));
+});
+
+test('MUSHAF_EDITIONS exposes only the Clean SVG Mushaf edition', () => {
+  assert.equal(MUSHAF_EDITIONS.length, 1);
+  assert.equal(MUSHAF_EDITIONS[0].id, 'madinah-clean');
+  assert.equal(getMushafEditionMeta('madinah-clean').svgSource, 'hafs');
+});
+
+test('ReadingMotivation computes concise Hadith encouragement for unstarted and dynamic remaining% for paused progress', () => {
+  const baseActivity = {
+    hasStarted: false,
+    highestPage: 0,
+    lastReadAt: null,
+    lastReadDayKey: null,
+    notificationsEnabled: true,
+    permissionsPrompted: true,
+    lastNotificationAt: 0,
+  };
+
+  // 1. User has not started reading yet -> motivates gently with "even 1 page" + consistency Hadith
+  const unstarted = computeReadingMotivation({
+    khatmahPlan: null,
+    currentPage: 1,
+    bookmarks: [],
+    activity: baseActivity,
+    todayKey: '2026-11-28',
+  });
+  assert.equal(unstarted.status, 'not_started');
+  assert.equal(unstarted.completedPct, 0);
+  assert.equal(unstarted.remainingPct, 100);
+  assert.ok(unstarted.title.includes('صفحة'));
+  assert.ok(unstarted.body.includes('أحبُّ الأعمال إلى الله أدومُها وإن قلّ'));
+
+  // 2. User reached ~25% (page 151) on an earlier day and paused -> dynamic remaining 75% (٧٥٪)
+  const quarterDone = computeReadingMotivation({
+    khatmahPlan: null,
+    currentPage: 151,
+    bookmarks: [],
+    activity: {
+      ...baseActivity,
+      hasStarted: true,
+      highestPage: 151,
+      lastReadDayKey: '2026-11-25',
+    },
+    todayKey: '2026-11-28',
+  });
+  assert.equal(quarterDone.status, 'in_progress_paused');
+  assert.equal(quarterDone.completedPct, 25);
+  assert.equal(quarterDone.remainingPct, 75);
+  assert.ok(quarterDone.title.includes('فاضلك ٧٥٪'));
+  assert.ok(quarterDone.body.includes('أحبُّ الأعمال إلى الله أدومُها وإن قلّ'));
+
+  // 3. User reached ~50% (page 302) -> dynamic remaining changes to 50% (٥٠٪)
+  const halfDone = computeReadingMotivation({
+    khatmahPlan: null,
+    currentPage: 302,
+    bookmarks: [],
+    activity: {
+      ...baseActivity,
+      hasStarted: true,
+      highestPage: 302,
+      lastReadDayKey: '2026-11-26',
+    },
+    todayKey: '2026-11-28',
+  });
+  assert.equal(halfDone.completedPct, 50);
+  assert.equal(halfDone.remainingPct, 50);
+  assert.ok(halfDone.title.includes('فاضلك ٥٠٪'));
+
+  // 4. Completed page 604 -> 100% completed, 0% remaining
+  const finished = computeReadingMotivation({
+    khatmahPlan: null,
+    currentPage: 604,
+    bookmarks: [],
+    activity: {
+      ...baseActivity,
+      hasStarted: true,
+      highestPage: 604,
+      lastReadDayKey: '2026-11-28',
+    },
+    todayKey: '2026-11-28',
+  });
+  assert.equal(finished.status, 'completed');
+  assert.equal(finished.completedPct, 100);
+  assert.equal(finished.remainingPct, 0);
+});
+
+test('AyahMiniActions viewport projection and clamping stay strictly inside visible reading safe bounds', () => {
+  const viewBox = {minX: 0, minY: 0, width: 345, height: 550};
+
+  // 1. Ayah at very top of page flips menu cleanly BELOW instead of clipping off the top edge
+  const topAyah = {
+    surahNumber: 2,
+    ayahNumber: 6,
+    x: 20,
+    y: 40,
+    polygon: 'M 4 8 L 340 8 L 340 42 L 4 42 Z',
+  };
+  const topBox = projectAyahBoxToViewport({
+    ayah: topAyah,
+    viewBox,
+    innerLeft: 12,
+    innerTop: 32,
+    innerWidth: 366,
+    innerHeight: 620,
+  });
+  const topMenu = computeViewportClampedMenuPosition({
+    centerXPx: topBox.centerXPx,
+    topYPx: topBox.topYPx,
+    bottomYPx: topBox.bottomYPx,
+    viewportWidth: 390,
+    viewportHeight: 844,
+  });
+  assert.equal(topMenu.placement, 'below');
+  assert.ok(topMenu.yPx >= 48);
+  assert.ok(topMenu.xPx >= 48 && topMenu.xPx <= 390 - 48);
+
+  // 2. Ayah on extreme right/left edge when zoomed-in clamps horizontally inside viewport edges
+  const sideAyah = {
+    surahNumber: 2,
+    ayahNumber: 12,
+    x: 335,
+    y: 300,
+    polygon: 'M 300 260 L 342 260 L 342 300 L 300 300 Z',
+  };
+  const zoomedSideBox = projectAyahBoxToViewport({
+    ayah: sideAyah,
+    viewBox,
+    innerLeft: 0,
+    innerTop: 100,
+    innerWidth: 780,
+    innerHeight: 1240,
+  });
+  const clampedRight = computeViewportClampedMenuPosition({
+    centerXPx: zoomedSideBox.centerXPx,
+    topYPx: zoomedSideBox.topYPx,
+    bottomYPx: zoomedSideBox.bottomYPx,
+    viewportWidth: 390,
+    viewportHeight: 844,
+  });
+  assert.ok(clampedRight.xPx <= 390 - 48);
+  assert.ok(clampedRight.xPx >= 48);
+  assert.ok(clampedRight.yPx <= 844 - 84);
+
+  // 3. Ayah at very bottom keeps menu above the bottom dock safe zone
+  const bottomAyah = {
+    surahNumber: 2,
+    ayahNumber: 16,
+    x: 170,
+    y: 540,
+    polygon: 'M 40 510 L 300 510 L 300 546 L 40 546 Z',
+  };
+  const bottomBox = projectAyahBoxToViewport({
+    ayah: bottomAyah,
+    viewBox,
+    innerLeft: 12,
+    innerTop: 32,
+    innerWidth: 366,
+    innerHeight: 740,
+  });
+  const bottomMenu = computeViewportClampedMenuPosition({
+    centerXPx: bottomBox.centerXPx,
+    topYPx: bottomBox.topYPx,
+    bottomYPx: bottomBox.bottomYPx,
+    viewportWidth: 390,
+    viewportHeight: 844,
+  });
+  assert.equal(bottomMenu.placement, 'above');
+  assert.ok(bottomMenu.yPx <= 844 - 84);
+});
+
+test('Manual performanceProfile selection switches cleanly between Strong (performance) and Weak (light) modes', () => {
+  setDynamicPerformanceTier('performance');
+  assert.equal(loadPerformanceProfile(), 'performance');
+  assert.equal(getDynamicPerformanceState().isThrottled, false);
+
+  savePerformanceProfile('light');
+  assert.equal(loadPerformanceProfile(), 'light');
+  assert.equal(getDynamicPerformanceState().isThrottled, true);
+
+  savePerformanceProfile('performance');
+  assert.equal(loadPerformanceProfile(), 'performance');
+});
+
+test('MacGenie builds soft-cornered S-funnel polygon with continuous shadow handoff and unclips at rest', () => {
+  // 1. Settled open state (progress = 1) unclips shadow & clears filter/transform cleanly
+  const openFrame = computeGenieFrame({
+    progress: 1,
+    anchorEdge: 'bottom',
+    anchorX: DOCK_FALLBACK_ANCHOR_X.settings,
+  });
+  assert.equal(openFrame.clipPath, 'none');
+  assert.equal(openFrame.transform, 'none');
+  assert.equal(openFrame.filter, 'none');
+  assert.equal(openFrame.opacity, 1);
+
+  // 2. Mid-transition (progress = 0.55) produces a smooth 42-vertex S-funnel + active drop-shadow
+  const midSettings = computeGenieFrame({
+    progress: 0.55,
+    anchorEdge: 'bottom',
+    anchorX: DOCK_FALLBACK_ANCHOR_X.settings,
+    travelPx: 52,
+  });
+  assert.ok(midSettings.clipPath.startsWith('polygon('));
+  const vertexMatches = midSettings.clipPath.match(/%/g);
+  assert.equal(vertexMatches?.length, 84); // 42 vertices * (x% + y%)
+  assert.ok(midSettings.transform.includes('translate3d('));
+  assert.ok(midSettings.transformOrigin.startsWith(`${(DOCK_FALLBACK_ANCHOR_X.settings * 100).toFixed(1)}% 100%`));
+  assert.ok(midSettings.filter.startsWith('drop-shadow('));
+  assert.equal(midSettings.opacity, 1);
+
+  // 3. Settling phase (progress = 0.92) expands shadow bleed outward and drops redundant filter
+  const settlingFrame = computeGenieFrame({
+    progress: 0.92,
+    anchorEdge: 'bottom',
+    anchorX: DOCK_FALLBACK_ANCHOR_X.bookmarks,
+  });
+  assert.ok(settlingFrame.clipPath.includes('-'));
+  assert.equal(settlingFrame.filter, 'none');
+
+  // 4. Top-anchored banner pulls upward (negative translateY) with origin at top
+  const midTop = computeGenieFrame({
+    progress: 0.45,
+    anchorEdge: 'top',
+    anchorX: 0.5,
+    travelPx: 30,
+  });
+  assert.ok(midTop.transformOrigin.endsWith('0%'));
+  assert.ok(midTop.transform.includes(', -'));
+
+  // 5. Tucked state (progress = 0) fades to 0 inside anchor
+  const closedFrame = computeGenieFrame({progress: 0, anchorEdge: 'bottom'});
+  assert.equal(closedFrame.opacity, 0);
+  assert.equal(closedFrame.filter, 'none');
+});
+
+test('Step 1 Earth geography round-trips spherical coordinates accurately and resolves regional languages', () => {
+  for (const country of EARTH_COUNTRIES) {
+    const [x, y, z] = latLonToVector3Coords(country.lat, country.lon, 1.0);
+    const back = vector3CoordsToLatLon(x, y, z);
+    assert.ok(Math.abs(back.lat - country.lat) < 0.01);
+    assert.ok(Math.abs(back.lon - country.lon) < 0.01);
+  }
+
+  const nearSaudi = findNearestSupportedCountry(24.7, 46.7);
+  assert.equal(nearSaudi?.code, 'SA');
+  assert.equal(nearSaudi?.language, 'ar');
+
+  const nearFrance = findNearestSupportedCountry(48.8, 2.35);
+  assert.equal(nearFrance?.code, 'FR');
+  assert.equal(nearFrance?.language, 'fr');
+
+  const openPacific = findNearestSupportedCountry(-20, -150, 20);
+  assert.equal(openPacific, null);
+
+  const langs = new Set(EARTH_COUNTRIES.map((c) => c.language));
+  assert.ok(langs.has('en'));
+  assert.ok(langs.has('ar'));
+  assert.ok(langs.has('fr'));
+  assert.ok(langs.has('de'));
+  assert.ok(langs.has('tr'));
+  assert.ok(langs.has('id'));
+  assert.ok(langs.has('ur'));
+
+  assert.equal(isSupportedAppLanguage('ar'), true);
+  assert.equal(isSupportedAppLanguage('xx'), false);
+  assert.equal(getAppStrings('ar').dir, 'rtl');
+  assert.equal(getAppStrings('en').dir, 'ltr');
+  assert.equal(getAppStrings('fr').onboarding.confirmBtn, 'Confirmer');
+
+  assert.equal(resolveTafsirPatchForLanguage('ar').tafsirLanguageMode, 'arabic');
+  assert.deepEqual(resolveTafsirPatchForLanguage('fr'), {
+    tafsirLanguageMode: 'foreign',
+    foreignTranslationEdition: 'fr.hamidullah',
+  });
+  assert.deepEqual(resolveTafsirPatchForLanguage('en'), {
+    tafsirLanguageMode: 'foreign',
+    foreignTranslationEdition: 'en.sahih',
+  });
+});
+
+test('Onboarding confirmation and Restart strings are cleanly localized across all 13 languages', () => {
+  assert.equal(getAppStrings('ar').onboarding.confirmBtn, 'تأكيد');
+  assert.equal(getAppStrings('ar').settings.restartIntroBtn, 'إعادة تشغيل المقدمة من البداية');
+
+  assert.equal(getAppStrings('en').onboarding.confirmBtn, 'Confirm');
+  assert.equal(getAppStrings('en').settings.restartIntroBtn, 'Restart Intro from Beginning');
+
+  const locales = Object.values(APP_LOCALES);
+  assert.equal(locales.length, 13);
+  for (const locale of locales) {
+    assert.ok(locale.onboarding.confirmBtn.trim().length > 0);
+    assert.ok(locale.onboarding.pickCountryShort.trim().length > 0);
+    assert.ok(locale.settings.restartIntroBtn.trim().length > 0);
+  }
+});
+
 
 
 

@@ -1,8 +1,9 @@
-import type {
-  MushafPagePayload,
-  ProgressBookmark,
-  ReadingSettings,
-  TafsirPagePayload,
+import {
+  type MushafPagePayload,
+  type PageTranslationPayload,
+  type ProgressBookmark,
+  type ReadingSettings,
+  type TafsirPagePayload,
 } from '../types/mushaf';
 
 const DB_NAME = 'mushaf-madinah-offline-v2';
@@ -12,17 +13,23 @@ const STORE_TAFSIR = 'tafsir';
 const STORE_META = 'meta';
 const STORE_BOOKMARKS = 'bookmarks';
 
-const QURAN_SVG_UPSTREAM =
+const QURAN_SVG_HAFS_UPSTREAM =
   'https://raw.githubusercontent.com/quran-ws/quran-svg/main/mushafs/hafs/kfqc';
 const ALQURAN_UPSTREAM = 'https://api.alquran.cloud/v1';
 
 const DEFAULT_SETTINGS: ReadingSettings = {
   themeId: 'classic-dark',
+  mushafEdition: 'madinah-clean',
   zoom: 1,
   showMarginalIndicators: true,
   fitMode: 'contain',
   displayMode: 'spread',
+  tasmeeMode: false,
   keepScreenAwake: false,
+  focusedNightMode: false,
+  nightDimLevel: 0.45,
+  tafsirLanguageMode: 'arabic',
+  foreignTranslationEdition: 'en.sahih',
 };
 
 function openDb(): Promise<IDBDatabase> {
@@ -182,8 +189,25 @@ export async function clearAllOfflineMushafData(): Promise<void> {
   ]);
 }
 
+async function safeParseJsonText<T>(raw: string, errorLabel: string): Promise<T> {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith('<')) {
+    throw new Error(errorLabel);
+  }
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    throw new Error(errorLabel);
+  }
+}
+
+async function safeReadFetchJson<T>(res: Response, errorLabel: string): Promise<T> {
+  const raw = await res.text();
+  return safeParseJsonText<T>(raw, errorLabel);
+}
+
 /**
- * Fetches an untouched original King Fahd Mushaf SVG page with SHA-256 parity verification:
+ * Fetches an untouched original King Fahd Clean Mushaf SVG page with SHA-256 parity verification:
  * 1. IndexedDB local cache (verified against stored sha256Svg)
  * 2. Direct upstream fetch from quran-ws/quran-svg raw vector files
  */
@@ -201,8 +225,8 @@ export async function loadPageResilient(page: number): Promise<MushafPagePayload
 
   const code = String(page).padStart(3, '0');
   const [svgRes, jsonRes] = await Promise.all([
-    fetch(`${QURAN_SVG_UPSTREAM}/svg/${code}.svg`),
-    fetch(`${QURAN_SVG_UPSTREAM}/json/${code}.json`),
+    fetch(`${QURAN_SVG_HAFS_UPSTREAM}/svg/${code}.svg`),
+    fetch(`${QURAN_SVG_HAFS_UPSTREAM}/json/${code}.json`),
   ]);
 
   if (!svgRes.ok || !jsonRes.ok) {
@@ -211,14 +235,19 @@ export async function loadPageResilient(page: number): Promise<MushafPagePayload
 
   const svg = await svgRes.text();
   const jsonRaw = await jsonRes.text();
+  const parsedAyahs = await safeParseJsonText<MushafPagePayload['ayahs']>(
+    jsonRaw,
+    `تعذر قراءة بيانات إحداثيات الصفحة ${page}`
+  );
   const payload: MushafPagePayload = {
     page,
     svg,
-    ayahs: JSON.parse(jsonRaw),
+    ayahs: parsedAyahs,
     sha256Svg: await computeSha256Hex(svg),
     sha256Json: await computeSha256Hex(jsonRaw),
     cached: false,
   };
+
   await saveOfflinePage(payload);
   return payload;
 }
@@ -241,8 +270,25 @@ export async function loadTafsirResilient(page: number): Promise<TafsirPagePaylo
     throw new Error(`تعذر تحميل التفسير الميسر للصفحة ${page}`);
   }
 
-  const muyassarJson = await muyassarRes.json();
-  const uthmaniJson = await uthmaniRes.json();
+  const [muyassarJson, uthmaniJson] = await Promise.all([
+    safeReadFetchJson<{data?: {ayahs?: Array<{surah: {number: number}; numberInSurah: number; text: string}>}}>(
+      muyassarRes,
+      `تعذر قراءة بيانات التفسير للصفحة ${page} — الخادم أرجع استجابة غير صالحة.`
+    ),
+    safeReadFetchJson<{
+      data?: {
+        ayahs?: Array<{
+          number: number;
+          numberInSurah: number;
+          text: string;
+          surah: {number: number; name: string};
+        }>;
+      };
+    }>(
+      uthmaniRes,
+      `تعذر قراءة نص آيات الصفحة ${page} — يرجى التحقق من الاتصال والمحاولة مجدداً.`
+    ),
+  ]);
 
   const tAyahs = muyassarJson?.data?.ayahs ?? [];
   const uAyahs = uthmaniJson?.data?.ayahs ?? [];
@@ -283,21 +329,84 @@ export async function loadTafsirResilient(page: number): Promise<TafsirPagePaylo
   return payload;
 }
 
+/**
+ * Fetches and caches a trusted Quran translation edition for a page in IndexedDB.
+ */
+export async function loadPageTranslationResilient(
+  page: number,
+  editionId: string
+): Promise<PageTranslationPayload> {
+  const safeEdition = editionId.trim() || 'en.sahih';
+  const cacheKey = `tr:${safeEdition}:${page}`;
+
+  try {
+    const db = await openDb();
+    const cached = await new Promise<{key: string; value: PageTranslationPayload} | null>(
+      (resolve, reject) => {
+        const tx = db.transaction(STORE_META, 'readonly');
+        const req = tx.objectStore(STORE_META).get(cacheKey);
+        req.onsuccess = () =>
+          resolve((req.result as {key: string; value: PageTranslationPayload}) ?? null);
+        req.onerror = () => reject(req.error);
+      }
+    );
+    if (cached?.value && Array.isArray(cached.value.ayahs) && cached.value.ayahs.length > 0) {
+      return cached.value;
+    }
+  } catch {
+    // Ignore cache read error and proceed to network fetch
+  }
+
+  const res = await fetch(`${ALQURAN_UPSTREAM}/page/${page}/${encodeURIComponent(safeEdition)}`);
+  if (!res.ok) {
+    throw new Error(`تعذر تحميل الترجمة المعتمدة للصفحة ${page}`);
+  }
+
+  const json = await safeReadFetchJson<{
+    data?: {ayahs?: Array<{numberInSurah: number; text: string; surah: {number: number}}>};
+  }>(res, `تعذر قراءة بيانات الترجمة للصفحة ${page}`);
+  const rawAyahs = json?.data?.ayahs ?? [];
+  const ayahs = rawAyahs.map(
+    (item: {numberInSurah: number; text: string; surah: {number: number}}) => ({
+      surahNumber: item.surah.number,
+      ayahNumber: item.numberInSurah,
+      text: item.text ?? '',
+    })
+  );
+
+  const payload: PageTranslationPayload = {
+    page,
+    edition: safeEdition,
+    ayahs,
+  };
+
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, 'readwrite');
+      tx.objectStore(STORE_META).put({key: cacheKey, value: payload});
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Ignore cache write error
+  }
+
+  return payload;
+}
+
 export function loadReadingSettings(): ReadingSettings {
   try {
     const raw = localStorage.getItem('mushaf-settings-v2');
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<ReadingSettings>;
-    let themeId = parsed.themeId ?? DEFAULT_SETTINGS.themeId;
-    if (
-      themeId === ('amoled-emerald' as unknown) ||
-      themeId === ('dark-gold' as unknown) ||
-      themeId === ('dark-silver' as unknown)
-    ) {
-      themeId = 'classic-dark';
-    } else if (themeId === ('madinah-reference' as unknown)) {
-      themeId = 'classic-light';
-    }
+    const themeId =
+      parsed.themeId === 'classic-dark' || parsed.themeId === 'classic-light'
+        ? parsed.themeId
+        : parsed.themeId === ('aged-parchment' as unknown) ||
+          parsed.themeId === ('madinah-reference' as unknown)
+        ? 'classic-light'
+        : DEFAULT_SETTINGS.themeId;
 
     const displayMode =
       parsed.displayMode === 'single' ||
@@ -306,14 +415,33 @@ export function loadReadingSettings(): ReadingSettings {
         ? parsed.displayMode
         : DEFAULT_SETTINGS.displayMode;
 
+    const rawDim =
+      typeof parsed.nightDimLevel === 'number' && Number.isFinite(parsed.nightDimLevel)
+        ? parsed.nightDimLevel
+        : DEFAULT_SETTINGS.nightDimLevel;
+    const nightDimLevel = Math.max(0.15, Math.min(0.85, rawDim));
+
+    const tafsirLanguageMode =
+      parsed.tafsirLanguageMode === 'foreign' ? 'foreign' : 'arabic';
+
     return {
       themeId,
+      mushafEdition: 'madinah-clean',
       zoom: parsed.zoom ?? DEFAULT_SETTINGS.zoom,
       showMarginalIndicators:
         parsed.showMarginalIndicators ?? DEFAULT_SETTINGS.showMarginalIndicators,
       fitMode: parsed.fitMode ?? DEFAULT_SETTINGS.fitMode,
       displayMode,
+      tasmeeMode: false,
       keepScreenAwake: parsed.keepScreenAwake ?? DEFAULT_SETTINGS.keepScreenAwake,
+      focusedNightMode: Boolean(parsed.focusedNightMode),
+      nightDimLevel,
+      tafsirLanguageMode,
+      foreignTranslationEdition:
+        typeof parsed.foreignTranslationEdition === 'string' &&
+        parsed.foreignTranslationEdition.trim().length > 0
+          ? parsed.foreignTranslationEdition
+          : DEFAULT_SETTINGS.foreignTranslationEdition,
     };
   } catch {
     return DEFAULT_SETTINGS;

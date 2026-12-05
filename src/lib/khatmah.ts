@@ -198,15 +198,7 @@ export function buildKhatmahCompletionMessage(params: {
   return `تم قراءة ${donePhrase} (وصلت إلى ص ${toArabicIndicDigits(params.reachedPage)}) — في اليوم التالي اقرأ ${nextPhrase} حتى تصل إلى الصفحة رقم ${toArabicIndicDigits(params.nextStatus.nextStopPage)}`;
 }
 
-export type KhatmahCompletionTrigger =
-  | {source: 'bookmark'; page: number}
-  | {
-      source: 'mic';
-      page: number;
-      matchedCount: number;
-      totalExpectedWords: number;
-      coveredLastAyah: boolean;
-    };
+export type KhatmahCompletionTrigger = {source: 'bookmark'; page: number};
 
 export interface KhatmahAutoCompletionOutcome {
   completed: boolean;
@@ -219,7 +211,7 @@ export interface KhatmahAutoCompletionOutcome {
 
 /**
  * Automatically detects when a reader has finished today's dynamic Khatmah target
- * via either placing a progress bookmark or reciting through the target stop page via microphone.
+ * via placing a progress bookmark on or past the target stop page.
  */
 export function evaluateKhatmahAutoCompletion(
   plan: KhatmahPlan,
@@ -233,22 +225,6 @@ export function evaluateKhatmahAutoCompletion(
 
   if (trigger.page < currentStatus.todayStopPage) {
     return null;
-  }
-
-  if (trigger.source === 'mic') {
-    const minMatched = Math.min(3, Math.max(1, trigger.totalExpectedWords));
-    if (trigger.matchedCount < minMatched) {
-      return null;
-    }
-    const coverageRatio =
-      trigger.totalExpectedWords > 0 ? trigger.matchedCount / trigger.totalExpectedWords : 0;
-    const finishedStopPage =
-      trigger.page > currentStatus.todayStopPage ||
-      trigger.coveredLastAyah ||
-      coverageRatio >= 0.45;
-    if (!finishedStopPage) {
-      return null;
-    }
   }
 
   const updatedPlan = completeTodayKhatmahWird(plan, trigger.page, todayKey);

@@ -87,22 +87,18 @@ vec3 sampleBlurredScene(vec2 uv, float blurPx) {
     return c;
   }
 
-  // True dense 5x5 Gaussian kernel (sub-pixel step <= 0.9px) -> silky edge blur with zero ghosting
-  vec2 stepUv = pxToUv * (blurPx * 0.42);
-  vec3 sum = vec3(0.0);
-  float wSum = 0.0;
-  for (int iy = -2; iy <= 2; iy++) {
-    float fy = float(iy);
-    float wy = exp(-0.32 * fy * fy);
-    for (int ix = -2; ix <= 2; ix++) {
-      float fx = float(ix);
-      float w = wy * exp(-0.32 * fx * fx);
-      vec2 tapUv = clamp(safeUv + vec2(fx, fy) * stepUv, vec2(0.001), vec2(0.999));
-      sum += texture2D(u_backdropTex, tapUv).rgb * w;
-      wSum += w;
-    }
-  }
-  return sum / max(0.001, wSum);
+  // Fast 9-tap circular Gaussian kernel -> silky edge blur at ~3x lower GPU cost
+  vec2 stepUv = pxToUv * (blurPx * 0.65);
+  vec3 c = texture2D(u_backdropTex, safeUv).rgb * 0.25;
+  c += texture2D(u_backdropTex, clamp(safeUv + vec2( stepUv.x,  0.0), vec2(0.001), vec2(0.999))).rgb * 0.125;
+  c += texture2D(u_backdropTex, clamp(safeUv + vec2(-stepUv.x,  0.0), vec2(0.001), vec2(0.999))).rgb * 0.125;
+  c += texture2D(u_backdropTex, clamp(safeUv + vec2( 0.0,  stepUv.y), vec2(0.001), vec2(0.999))).rgb * 0.125;
+  c += texture2D(u_backdropTex, clamp(safeUv + vec2( 0.0, -stepUv.y), vec2(0.001), vec2(0.999))).rgb * 0.125;
+  c += texture2D(u_backdropTex, clamp(safeUv + vec2( stepUv.x,  stepUv.y), vec2(0.001), vec2(0.999))).rgb * 0.0625;
+  c += texture2D(u_backdropTex, clamp(safeUv + vec2(-stepUv.x,  stepUv.y), vec2(0.001), vec2(0.999))).rgb * 0.0625;
+  c += texture2D(u_backdropTex, clamp(safeUv + vec2( stepUv.x, -stepUv.y), vec2(0.001), vec2(0.999))).rgb * 0.0625;
+  c += texture2D(u_backdropTex, clamp(safeUv + vec2(-stepUv.x, -stepUv.y), vec2(0.001), vec2(0.999))).rgb * 0.0625;
+  return c;
 }
 
 void main() {
@@ -277,6 +273,8 @@ class OpticalWebGLCompositor {
   private supported = false;
   private lastSceneSignature = '';
   private decodedCount = 0;
+  private viewportCssW = 390;
+  private viewportCssH = 844;
 
   private uniforms: {
     backdropTex: WebGLUniformLocation | null;
@@ -296,6 +294,7 @@ class OpticalWebGLCompositor {
   } | null = null;
 
   private imageCache = new Map<string, HTMLImageElement>();
+  private targetCtxCache = new WeakMap<HTMLCanvasElement, CanvasRenderingContext2D>();
 
   private ensureInit(): boolean {
     if (this.initialized) return this.supported;
@@ -513,14 +512,19 @@ class OpticalWebGLCompositor {
       return false;
     }
     this.lastSceneSignature = sig;
+    this.viewportCssW = vw;
+    this.viewportCssH = vh;
 
-    // Draw scene at 1x CSS viewport scale (compact & crisp for optical sampling)
-    if (this.sceneCanvas.width !== vw || this.sceneCanvas.height !== vh) {
-      this.sceneCanvas.width = vw;
-      this.sceneCanvas.height = vh;
+    // Render offscreen scene at 0.5x CSS viewport scale (4x fewer raster & GPU texture upload pixels)
+    const scW = Math.max(64, Math.round(vw * 0.5));
+    const scH = Math.max(64, Math.round(vh * 0.5));
+    if (this.sceneCanvas.width !== scW || this.sceneCanvas.height !== scH) {
+      this.sceneCanvas.width = scW;
+      this.sceneCanvas.height = scH;
     }
 
     const ctx = this.sceneCtx;
+    ctx.setTransform(scW / vw, 0, 0, scH / vh, 0, 0);
     ctx.fillStyle = params.theme.bg;
     ctx.fillRect(0, 0, vw, vh);
 
@@ -599,17 +603,12 @@ class OpticalWebGLCompositor {
     const mCtx = this.midCtx;
     const sCtx = this.softCtx;
     mCtx.imageSmoothingEnabled = true;
-    mCtx.imageSmoothingQuality = 'high';
+    mCtx.imageSmoothingQuality = 'medium';
     sCtx.imageSmoothingEnabled = true;
-    sCtx.imageSmoothingQuality = 'high';
+    sCtx.imageSmoothingQuality = 'medium';
 
-    if (typeof mCtx.filter === 'string') {
-      mCtx.filter = 'blur(2.5px)';
-      mCtx.drawImage(this.sceneCanvas, 0, 0, mw, mh);
-      mCtx.filter = 'none';
-    } else {
-      mCtx.drawImage(this.sceneCanvas, 0, 0, mw, mh);
-    }
+    // Pure bilinear mip-pyramid downsample -> upsample avoids blocking CPU blur filters
+    mCtx.drawImage(this.sceneCanvas, 0, 0, mw, mh);
     sCtx.drawImage(this.midCanvas, 0, 0, sw, sh);
     mCtx.drawImage(this.softCanvas, 0, 0, mw, mh);
 
@@ -642,13 +641,17 @@ class OpticalWebGLCompositor {
 
     const w = Math.max(16, params.box.width);
     const h = Math.max(16, params.box.height);
-    const scale = Math.max(1, Math.min(2, params.dpr));
+    const scale = Math.max(0.45, Math.min(1.0, params.dpr));
     const pxW = Math.max(16, Math.round(w * scale));
     const pxH = Math.max(16, Math.round(h * scale));
 
-    if (this.glCanvas.width !== pxW || this.glCanvas.height !== pxH) {
-      this.glCanvas.width = pxW;
-      this.glCanvas.height = pxH;
+    // Grow-only bucketed WebGL backbuffer: eliminates costly GPU texture/backbuffer reallocations
+    // when different glass pills/sheets render on the same frame.
+    const bucketW = Math.ceil(pxW / 64) * 64;
+    const bucketH = Math.ceil(pxH / 64) * 64;
+    if (bucketW > this.glCanvas.width || bucketH > this.glCanvas.height) {
+      this.glCanvas.width = Math.max(this.glCanvas.width, bucketW);
+      this.glCanvas.height = Math.max(this.glCanvas.height, bucketH);
     }
 
     if (params.targetCanvas.width !== pxW || params.targetCanvas.height !== pxH) {
@@ -662,12 +665,14 @@ class OpticalWebGLCompositor {
       Math.min(cfg.maxBevelPx, Math.min(w, h) * cfg.bevelRatio)
     );
 
-    const vw = Math.max(64, this.sceneCanvas?.width ?? 390);
-    const vh = Math.max(64, this.sceneCanvas?.height ?? 844);
+    const vw = Math.max(64, this.viewportCssW);
+    const vh = Math.max(64, this.viewportCssH);
 
     const gl = this.gl;
     gl.useProgram(this.program);
+    gl.enable(gl.SCISSOR_TEST);
     gl.viewport(0, 0, pxW, pxH);
+    gl.scissor(0, 0, pxW, pxH);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
@@ -694,10 +699,16 @@ class OpticalWebGLCompositor {
 
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 
-    const targetCtx = params.targetCanvas.getContext('2d');
-    if (!targetCtx) return false;
+    let targetCtx = this.targetCtxCache.get(params.targetCanvas);
+    if (!targetCtx) {
+      const created = params.targetCanvas.getContext('2d');
+      if (!created) return false;
+      this.targetCtxCache.set(params.targetCanvas, created);
+      targetCtx = created;
+    }
+    const srcY = Math.max(0, this.glCanvas.height - pxH);
     targetCtx.clearRect(0, 0, pxW, pxH);
-    targetCtx.drawImage(this.glCanvas, 0, 0, pxW, pxH, 0, 0, pxW, pxH);
+    targetCtx.drawImage(this.glCanvas, 0, srcY, pxW, pxH, 0, 0, pxW, pxH);
     return true;
   }
 }

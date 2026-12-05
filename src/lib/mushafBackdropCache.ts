@@ -35,8 +35,8 @@ function injectThemeStylesIntoSvg(
   const vb = parseViewBox(framed, page, payload.ayahs);
   const aspectRatio = vb.width > 0 && vb.height > 0 ? vb.width / vb.height : 345 / 550;
 
-  // 512px backdrop raster preserves crisp Arabic calligraphy under CC Lens edge magnification
-  const targetW = 512;
+  // 288px backdrop raster keeps refraction smooth while speeding CPU->PNG->GPU upload on mobile
+  const targetW = 288;
   const targetH = Math.round(targetW / aspectRatio);
 
   const styleBlock = `<style><![CDATA[

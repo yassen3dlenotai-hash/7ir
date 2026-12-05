@@ -1,15 +1,19 @@
 import {BookOpen, Clock, Search, X} from 'lucide-react';
+import {AnimatePresence} from 'motion/react';
 import {useMemo, useState} from 'react';
 import {resolveTargetPageForSurahAyah, searchSurahs} from '../lib/bookmarks';
+import {getAppStrings, type AppStrings} from '../lib/i18n';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import {getPageMeta, getSurah, mushafIndex, toArabicIndic} from '../types/mushaf';
+import {GenieMotionBox} from './GenieMotion';
 import {LiquidGlassSurface} from './LiquidGlassSurface';
 
 interface Props {
   open: boolean;
   currentPage: number;
   performanceProfile: PerformanceProfile;
+  strings?: AppStrings;
   onJumpToTarget: (params: {
     page: number;
     highlightAyah?: {surahNumber: number; ayahNumber: number};
@@ -21,6 +25,7 @@ export function QuranSearchPanel({
   open,
   currentPage,
   performanceProfile,
+  strings = getAppStrings('ar'),
   onJumpToTarget,
   onClose,
 }: Props) {
@@ -31,8 +36,6 @@ export function QuranSearchPanel({
   const [pageInput, setPageInput] = useState<string>(String(currentPage));
 
   const filteredSurahs = useMemo(() => searchSurahs(query), [query]);
-
-  if (!open) return null;
 
   const surahInfo = getSurah(selectedSurah) ?? mushafIndex.surahs[0];
   const parsedAyah = Number.parseInt(ayahInput, 10);
@@ -60,35 +63,43 @@ export function QuranSearchPanel({
   };
 
   return (
-    <div
-      className="fixed inset-x-0 top-0 bottom-[70px] z-35 flex items-end justify-center px-3 sm:px-4 pb-2"
-      onClick={onClose}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{color: LIQUID_GLASS.textPrimary}}
-        className="liquid-glass-frosted glass-panel-enter relative w-full max-w-lg rounded-[28px] border max-h-[70dvh] flex flex-col overflow-hidden"
-      >
-        <LiquidGlassSurface
-          performanceProfile={performanceProfile}
-          tier="frosted"
-          cornerRadius={28}
-        />
+    <AnimatePresence>
+      {open && (
+        <div
+          key="search-sheet-backdrop"
+          dir={strings.dir}
+          className="fixed inset-x-0 top-0 bottom-[70px] z-35 flex items-end justify-center px-3 sm:px-4 pb-2"
+          onClick={onClose}
+        >
+          <GenieMotionBox
+            dockAction="search"
+            anchorEdge="bottom"
+            travelPx={52}
+            performanceProfile={performanceProfile}
+            onClick={(e) => e.stopPropagation()}
+            style={{color: LIQUID_GLASS.textPrimary}}
+            className="liquid-glass-frosted lg-rim-edge relative w-full max-w-lg rounded-[28px] border max-h-[70dvh] flex flex-col overflow-hidden"
+          >
+            <LiquidGlassSurface
+              performanceProfile={performanceProfile}
+              tier="frosted"
+              cornerRadius={28}
+            />
 
         <div className="relative z-10 p-5 flex flex-col gap-4 min-h-0 flex-1">
           <div className="flex items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-bold" style={{color: LIQUID_GLASS.textPrimary}}>
-                البحث القرآني والانتقال السريع
+                {strings.search.title}
               </h2>
               <p className="text-[11px] mt-0.5" style={{color: LIQUID_GLASS.textMuted}}>
-                انتقل مباشرة بالسورة والآية أو برقم الصفحة
+                {strings.search.subtitle}
               </p>
             </div>
             <button
               type="button"
               onClick={onClose}
-              aria-label="إغلاق البحث"
+              aria-label={strings.search.closeAria}
               style={{color: LIQUID_GLASS.textMuted}}
               className="liquid-glass-interactive w-10 h-10 rounded-full flex items-center justify-center shrink-0"
             >
@@ -103,12 +114,12 @@ export function QuranSearchPanel({
               className="liquid-glass-nested p-3.5 rounded-[20px] border space-y-2.5"
             >
               <div className="text-[11px] font-semibold" style={{color: LIQUID_GLASS.textMuted}}>
-                الانتقال إلى سورة وآية محددة
+                {strings.search.jumpSurahAyahTitle}
               </div>
               <div className="grid grid-cols-12 gap-2">
                 <div className="col-span-6">
                   <select
-                    aria-label="اختر السورة"
+                    aria-label={strings.search.selectSurahAria}
                     value={selectedSurah}
                     onChange={(e) => {
                       const num = Number(e.target.value);
@@ -119,7 +130,9 @@ export function QuranSearchPanel({
                   >
                     {mushafIndex.surahs.map((s) => (
                       <option key={s.number} value={s.number}>
-                        {toArabicIndic(s.number)}. {s.nameArabic}
+                        {strings.dir === 'rtl'
+                          ? `${toArabicIndic(s.number)}. ${s.nameArabic}`
+                          : `${s.number}. ${s.nameEnglish}`}
                       </option>
                     ))}
                   </select>
@@ -127,12 +140,12 @@ export function QuranSearchPanel({
                 <div className="col-span-3">
                   <input
                     type="number"
-                    aria-label="رقم الآية"
+                    aria-label={strings.search.ayahInputPlaceholder}
                     min={1}
                     max={surahInfo.ayahCount}
                     value={ayahInput}
                     onChange={(e) => setAyahInput(e.target.value)}
-                    placeholder="الآية"
+                    placeholder={strings.search.ayahInputPlaceholder}
                     className="lg-input w-full px-2.5 py-2 rounded-xl border text-xs font-mono tabular-nums text-center"
                   />
                 </div>
@@ -142,7 +155,8 @@ export function QuranSearchPanel({
                     style={{color: LIQUID_GLASS.textPrimary}}
                     className="liquid-glass-pill-active liquid-glass-interactive w-full h-full py-2 rounded-xl border text-xs font-semibold"
                   >
-                    انتقال · ص {toArabicIndic(resolvedPage)}
+                    {strings.search.goPagePrefix}{' '}
+                    {strings.dir === 'rtl' ? toArabicIndic(resolvedPage) : resolvedPage}
                   </button>
                 </div>
               </div>
@@ -152,12 +166,12 @@ export function QuranSearchPanel({
             <form onSubmit={handleJumpPage} className="flex items-center gap-2">
               <input
                 type="number"
-                aria-label="رقم الصفحة"
+                aria-label={strings.search.pageNumberPlaceholder}
                 min={1}
                 max={604}
                 value={pageInput}
                 onChange={(e) => setPageInput(e.target.value)}
-                placeholder="رقم الصفحة (١–٦٠٤)"
+                placeholder={strings.search.pageNumberPlaceholder}
                 className="lg-input flex-1 px-3 py-2.5 rounded-2xl border text-xs font-mono tabular-nums"
               />
               <button
@@ -165,7 +179,7 @@ export function QuranSearchPanel({
                 style={{color: LIQUID_GLASS.textPrimary}}
                 className="liquid-glass-pill-active liquid-glass-interactive px-4 py-2.5 rounded-2xl border text-xs font-semibold whitespace-nowrap"
               >
-                فتح الصفحة
+                {strings.search.openPage}
               </button>
             </form>
 
@@ -173,7 +187,9 @@ export function QuranSearchPanel({
             <div className="space-y-2">
               <div className="relative">
                 <Search
-                  className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  className={`w-4 h-4 absolute top-1/2 -translate-y-1/2 pointer-events-none ${
+                    strings.dir === 'rtl' ? 'right-3' : 'left-3'
+                  }`}
                   style={{color: LIQUID_GLASS.textMuted}}
                   strokeWidth={1.75}
                 />
@@ -181,8 +197,10 @@ export function QuranSearchPanel({
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="ابحث باسم السورة أو رقمها (مثال: الكهف، ١٨)..."
-                  className="lg-input w-full pr-9 pl-3 py-2.5 rounded-2xl border text-xs"
+                  placeholder={strings.search.surahSearchPlaceholder}
+                  className={`lg-input w-full py-2.5 rounded-2xl border text-xs ${
+                    strings.dir === 'rtl' ? 'pr-9 pl-3' : 'pl-9 pr-3'
+                  }`}
                 />
               </div>
 
@@ -192,7 +210,7 @@ export function QuranSearchPanel({
               >
                 {filteredSurahs.length === 0 ? (
                   <div className="p-4 text-center text-xs" style={{color: LIQUID_GLASS.textMuted}}>
-                    لا توجد سورة مطابقة لعبارة البحث.
+                    {strings.search.noSurahMatch}
                   </div>
                 ) : (
                   filteredSurahs.map((s) => (
@@ -204,7 +222,7 @@ export function QuranSearchPanel({
                         onClose();
                       }}
                       style={{borderColor: LIQUID_GLASS.divider}}
-                      className="lg-hover-surface w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-right transition-colors"
+                      className="lg-hover-surface w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-start transition-colors"
                     >
                       <span className="flex items-center gap-2 min-w-0">
                         <BookOpen
@@ -213,14 +231,18 @@ export function QuranSearchPanel({
                           strokeWidth={1.7}
                         />
                         <span className="font-medium truncate" style={{color: LIQUID_GLASS.textPrimary}}>
-                          {toArabicIndic(s.number)}. سورة {s.nameArabic}
+                          {strings.dir === 'rtl'
+                            ? `${toArabicIndic(s.number)}. سورة ${s.nameArabic}`
+                            : `${s.number}. ${s.nameEnglish}`}
                         </span>
                       </span>
                       <span
                         className="text-[11px] shrink-0 tabular-nums font-medium"
                         style={{color: LIQUID_GLASS.textSecondary}}
                       >
-                        {toArabicIndic(s.ayahCount)} آية · ص {toArabicIndic(s.startPage)}
+                        {strings.dir === 'rtl'
+                          ? `${toArabicIndic(s.ayahCount)} ${strings.search.ayahUnit} · ص ${toArabicIndic(s.startPage)}`
+                          : `${s.ayahCount} ${strings.search.ayahUnit} · p. ${s.startPage}`}
                       </span>
                     </button>
                   ))
@@ -237,16 +259,18 @@ export function QuranSearchPanel({
               />
               <div className="space-y-0.5">
                 <div className="text-xs font-semibold" style={{color: LIQUID_GLASS.textPrimary}}>
-                  البحث النصي بالكلمات داخل الآيات — قيد التطوير
+                  {strings.search.fullTextTitle}
                 </div>
                 <p className="text-[11px] leading-relaxed" style={{color: LIQUID_GLASS.textMuted}}>
-                  سيتم تفعيل البحث اللفظي الشامل عبر نص المصحف الكامل في التحديث القادم دون إظهار نتائج تقريبية.
+                  {strings.search.fullTextDesc}
                 </p>
               </div>
             </div>
           </div>
         </div>
-      </div>
+      </GenieMotionBox>
     </div>
+      )}
+    </AnimatePresence>
   );
 }

@@ -1,4 +1,5 @@
-import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {AnimatePresence} from 'motion/react';
+import {memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {useMushafBackdrop} from '../contexts/MushafBackdropContext';
 import {
   classifyPressRelease,
@@ -8,14 +9,19 @@ import {
   TAP_MOVE_TOLERANCE_PX,
   type ReadingInteractionMode,
 } from '../lib/gestureEngine';
+import type {MushafWordBox} from '../lib/mushafWordLayout';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import {AyahGlassHighlightOverlay} from './AyahGlassHighlightOverlay';
 import {AyahMiniActions} from './AyahMiniActions';
+import {MushafSvgMarkup} from './MushafSvgMarkup';
+import {TasmeeSvgMaskOverlay} from './TasmeeSvgMaskOverlay';
+import {WordLiquidGlassOverlay} from './WordLiquidGlassOverlay';
 import {
   applyViewBoxToSvg,
+  computeViewportClampedMenuPosition,
   findAyahAtSvgPoint,
-  getAyahAnchorNormalized,
   parseViewBox,
+  projectAyahBoxToViewport,
 } from '../lib/polygonUtils';
 import {
   clampPan,
@@ -35,6 +41,7 @@ import {
 } from '../lib/pageCurlMath';
 import {
   toArabicIndic,
+  type MushafEditionId,
   type MushafPagePayload,
   type MushafThemeConfig,
   type RawAyahEntry,
@@ -55,6 +62,7 @@ interface Props {
   prevPageData: MushafPagePayload | null;
   nextPageData: MushafPagePayload | null;
   theme: MushafThemeConfig;
+  mushafEdition?: MushafEditionId;
   zoom: number;
   pan: PanOffset;
   fitMode: 'contain' | 'fill-width';
@@ -65,6 +73,14 @@ interface Props {
   contextMenuAyah: RawAyahEntry | null;
   contextMenuPage?: number;
   interactionMode: ReadingInteractionMode;
+  tasmeeMode?: boolean;
+  revealedAyahKeys?: Set<string>;
+  errorAyahKeys?: Set<string>;
+  uncertainAyahKeys?: Set<string>;
+  recitedAyahKeys?: Set<string>;
+  activeAyahKey?: string;
+  trackedWord?: MushafWordBox | null;
+  trackedAudioLevel?: number;
   onViewportLayoutChange: (viewport: ViewportSize, base: PageBaseLayout) => void;
   onZoomPanChange: (zoom: number, pan: PanOffset) => void;
   onInteractionModeChange: (mode: ReadingInteractionMode) => void;
@@ -76,11 +92,14 @@ interface Props {
   onPrefetchPage: (page: number) => void;
 }
 
-export function MushafSvgStage({
+const EMPTY_STRING_SET = new Set<string>();
+
+export const MushafSvgStage = memo(function MushafSvgStage({
   pageData,
   prevPageData,
   nextPageData,
   theme,
+  mushafEdition: _mushafEdition = 'madinah-clean',
   zoom,
   pan,
   fitMode,
@@ -91,6 +110,14 @@ export function MushafSvgStage({
   contextMenuAyah,
   contextMenuPage,
   interactionMode,
+  tasmeeMode = false,
+  revealedAyahKeys = EMPTY_STRING_SET,
+  errorAyahKeys = EMPTY_STRING_SET,
+  uncertainAyahKeys = EMPTY_STRING_SET,
+  recitedAyahKeys = EMPTY_STRING_SET,
+  activeAyahKey,
+  trackedWord = null,
+  trackedAudioLevel = 0,
   onViewportLayoutChange,
   onZoomPanChange,
   onInteractionModeChange,
@@ -252,6 +279,22 @@ export function MushafSvgStage({
     if (!leftPagePayload) return null;
     return applyViewBoxToSvg(leftPagePayload.svg, leftPagePayload.page, leftPagePayload.ayahs);
   }, [leftPagePayload]);
+
+  const rightViewBox = useMemo(
+    () =>
+      rightPagePayload
+        ? parseViewBox(rightPagePayload.svg, rightPagePayload.page, rightPagePayload.ayahs)
+        : null,
+    [rightPagePayload]
+  );
+
+  const leftViewBox = useMemo(
+    () =>
+      leftPagePayload
+        ? parseViewBox(leftPagePayload.svg, leftPagePayload.page, leftPagePayload.ayahs)
+        : null,
+    [leftPagePayload]
+  );
 
   // Sync polygon selection highlight class cleanly across both Single and Spread SVGs
   useEffect(() => {
@@ -852,29 +895,6 @@ export function MushafSvgStage({
   };
 
   const activeContextPage = contextMenuPage ?? pageData.page;
-  const contextAnchor = useMemo(() => {
-    if (!contextMenuAyah) return null;
-    if (displayMode === 'spread') {
-      const targetPayload =
-        rightPagePayload?.page === activeContextPage
-          ? rightPagePayload
-          : leftPagePayload?.page === activeContextPage
-          ? leftPagePayload
-          : pageData;
-      const vb = parseViewBox(targetPayload.svg, targetPayload.page, targetPayload.ayahs);
-      return getAyahAnchorNormalized(contextMenuAyah, vb);
-    }
-    return getAyahAnchorNormalized(contextMenuAyah, viewBox);
-  }, [
-    contextMenuAyah,
-    displayMode,
-    activeContextPage,
-    rightPagePayload,
-    leftPagePayload,
-    pageData,
-    viewBox,
-  ]);
-
   const activeCurl = performanceProfile === 'light' ? null : (curlState?.active ? curlState : null);
   const isCurlingNext = activeCurl?.direction === 'next';
   const isCurlingPrev = activeCurl?.direction === 'prev';
@@ -895,6 +915,73 @@ export function MushafSvgStage({
   const svgPadX = viewport.width >= 640 ? 16 : 6;
   const svgPadY = viewport.width >= 640 ? 24 : 20;
   const spreadGap = viewport.width >= 640 ? 16 : 10;
+
+  const contextMenuViewportPos = useMemo(() => {
+    if (!contextMenuAyah) return null;
+
+    let targetPayload: MushafPagePayload = pageData;
+    let innerLeft = effectivePan.x + svgPadX * zoom;
+    let innerTop = effectivePan.y + svgPadY * zoom;
+    let innerWidth = Math.max(10, zoomedWidth - svgPadX * zoom * 2);
+    let innerHeight = Math.max(10, zoomedHeight - svgPadY * zoom * 2);
+
+    if (displayMode === 'spread') {
+      const onRight = rightPagePayload?.page === activeContextPage;
+      targetPayload = onRight
+        ? rightPagePayload!
+        : leftPagePayload?.page === activeContextPage
+        ? leftPagePayload!
+        : pageData;
+      const pageLeft = onRight
+        ? effectivePan.x + zoomedWidth + spreadGap
+        : effectivePan.x;
+      innerLeft = pageLeft + svgPadX;
+      innerTop = effectivePan.y + svgPadY;
+      innerWidth = Math.max(10, zoomedWidth - svgPadX * 2);
+      innerHeight = Math.max(10, zoomedHeight - svgPadY * 2);
+    }
+
+    const targetVb = parseViewBox(
+      targetPayload.svg,
+      targetPayload.page,
+      targetPayload.ayahs
+    );
+    const box = projectAyahBoxToViewport({
+      ayah: contextMenuAyah,
+      viewBox: targetVb,
+      innerLeft,
+      innerTop,
+      innerWidth,
+      innerHeight,
+    });
+    return {
+      page: targetPayload.page,
+      ...computeViewportClampedMenuPosition({
+        centerXPx: box.centerXPx,
+        topYPx: box.topYPx,
+        bottomYPx: box.bottomYPx,
+        viewportWidth: viewport.width,
+        viewportHeight: viewport.height,
+      }),
+    };
+  }, [
+    contextMenuAyah,
+    displayMode,
+    activeContextPage,
+    rightPagePayload,
+    leftPagePayload,
+    pageData,
+    effectivePan.x,
+    effectivePan.y,
+    svgPadX,
+    svgPadY,
+    zoom,
+    zoomedWidth,
+    zoomedHeight,
+    spreadGap,
+    viewport.width,
+    viewport.height,
+  ]);
 
   // Render helper for an adjacent Mushaf leaf during physical curl transition:
   // uses target page's own aspect ratio, safe reading insets, padding, and clamped pan so
@@ -943,8 +1030,9 @@ export function MushafSvgStage({
               transform: `translate3d(${targetPan.x}px, ${targetPan.y}px, 0)`,
             }}
             className="mushaf-gpu-layer absolute top-0 left-0"
-            dangerouslySetInnerHTML={{__html: svgHtml}}
-          />
+          >
+            <MushafSvgMarkup svgHtml={svgHtml} className="w-full h-full" />
+          </div>
         ) : (
           <div
             style={{color: theme.muted}}
@@ -1060,6 +1148,8 @@ export function MushafSvgStage({
   const canvasWidth = Math.round(baseLayout.baseWidth * renderScale * 100) / 100;
   const canvasHeight = Math.round(baseLayout.baseHeight * renderScale * 100) / 100;
 
+  const isCleanEdition = true;
+
   if (displayMode === 'spread') {
     const totalSpreadW = zoomedWidth * 2 + spreadGap;
 
@@ -1074,14 +1164,14 @@ export function MushafSvgStage({
         style={
           {
             '--mushaf-ink': theme.ink,
-            '--mushaf-ornament': theme.ornament,
+            '--mushaf-ornament': isCleanEdition ? theme.ink : theme.ornament,
             '--mushaf-highlight': theme.highlight,
             touchAction: 'none',
           } as React.CSSProperties
         }
         className={`mushaf-svg-stage relative w-full h-full overflow-hidden ${
-          isZoomSimplified ? 'mushaf-zoom-simplified' : ''
-        }`}
+          isCleanEdition ? 'mushaf-edition-clean' : ''
+        } ${isZoomSimplified ? 'mushaf-zoom-simplified' : ''}`}
       >
         <div
           style={{
@@ -1109,14 +1199,23 @@ export function MushafSvgStage({
               style={{
                 padding: `${svgPadY}px ${svgPadX}px`,
               }}
-              className="w-full h-full"
+              className="relative z-10 w-full h-full"
             >
               {rightFramed ? (
                 <div className="relative w-full h-full">
-                  <div
-                    className="w-full h-full"
-                    dangerouslySetInnerHTML={{__html: rightFramed}}
-                  />
+                  <MushafSvgMarkup svgHtml={rightFramed} className="w-full h-full" />
+                  {rightPagePayload && (tasmeeMode || errorAyahKeys.size > 0 || uncertainAyahKeys.size > 0 || recitedAyahKeys.size > 0 || Boolean(activeAyahKey)) && (
+                    <TasmeeSvgMaskOverlay
+                      payload={rightPagePayload}
+                      theme={theme}
+                      tasmeeMode={tasmeeMode}
+                      revealedAyahKeys={revealedAyahKeys}
+                      errorAyahKeys={errorAyahKeys}
+                      uncertainAyahKeys={uncertainAyahKeys}
+                      recitedAyahKeys={recitedAyahKeys}
+                      activeAyahKey={activeAyahKey}
+                    />
+                  )}
                   {highlightedAyah &&
                     rightPagePayload &&
                     (highlightedAyahPage ?? pageData.page) === rightPagePayload.page && (
@@ -1125,8 +1224,22 @@ export function MushafSvgStage({
                         surahNumber={highlightedAyah.surahNumber}
                         ayahNumber={highlightedAyah.ayahNumber}
                         theme={theme}
+                        performanceProfile={performanceProfile}
                       />
                     )}
+                  {rightPagePayload && rightViewBox && (
+                    <WordLiquidGlassOverlay
+                      activeWord={
+                        trackedWord && trackedWord.page === rightPagePayload.page
+                          ? trackedWord
+                          : null
+                      }
+                      viewBox={rightViewBox}
+                      theme={theme}
+                      performanceProfile={performanceProfile}
+                      audioLevel={trackedAudioLevel}
+                    />
+                  )}
                 </div>
               ) : (
                 <div style={{color: theme.muted}} className="w-full h-full flex items-center justify-center text-xs tabular-nums">
@@ -1134,15 +1247,6 @@ export function MushafSvgStage({
                 </div>
               )}
             </div>
-            {contextMenuAyah && contextAnchor && rightPagePayload?.page === activeContextPage && (
-              <AyahMiniActions
-                xPct={contextAnchor.xPct}
-                yPct={contextAnchor.yPct}
-                performanceProfile={performanceProfile}
-                onSaveBookmark={() => onSaveBookmark(contextMenuAyah, rightPagePayload.page)}
-                onOpenTafsir={() => onOpenTafsir(contextMenuAyah, rightPagePayload.page)}
-              />
-            )}
           </div>
 
           {/* Left Page (Even page: 2, 4...) */}
@@ -1159,14 +1263,23 @@ export function MushafSvgStage({
               style={{
                 padding: `${svgPadY}px ${svgPadX}px`,
               }}
-              className="w-full h-full"
+              className="relative z-10 w-full h-full"
             >
               {leftFramed ? (
                 <div className="relative w-full h-full">
-                  <div
-                    className="w-full h-full"
-                    dangerouslySetInnerHTML={{__html: leftFramed}}
-                  />
+                  <MushafSvgMarkup svgHtml={leftFramed} className="w-full h-full" />
+                  {leftPagePayload && (tasmeeMode || errorAyahKeys.size > 0 || uncertainAyahKeys.size > 0 || recitedAyahKeys.size > 0 || Boolean(activeAyahKey)) && (
+                    <TasmeeSvgMaskOverlay
+                      payload={leftPagePayload}
+                      theme={theme}
+                      tasmeeMode={tasmeeMode}
+                      revealedAyahKeys={revealedAyahKeys}
+                      errorAyahKeys={errorAyahKeys}
+                      uncertainAyahKeys={uncertainAyahKeys}
+                      recitedAyahKeys={recitedAyahKeys}
+                      activeAyahKey={activeAyahKey}
+                    />
+                  )}
                   {highlightedAyah &&
                     leftPagePayload &&
                     (highlightedAyahPage ?? pageData.page) === leftPagePayload.page && (
@@ -1175,8 +1288,22 @@ export function MushafSvgStage({
                         surahNumber={highlightedAyah.surahNumber}
                         ayahNumber={highlightedAyah.ayahNumber}
                         theme={theme}
+                        performanceProfile={performanceProfile}
                       />
                     )}
+                  {leftPagePayload && leftViewBox && (
+                    <WordLiquidGlassOverlay
+                      activeWord={
+                        trackedWord && trackedWord.page === leftPagePayload.page
+                          ? trackedWord
+                          : null
+                      }
+                      viewBox={leftViewBox}
+                      theme={theme}
+                      performanceProfile={performanceProfile}
+                      audioLevel={trackedAudioLevel}
+                    />
+                  )}
                 </div>
               ) : (
                 <div style={{color: theme.muted}} className="w-full h-full flex items-center justify-center text-xs tabular-nums">
@@ -1184,17 +1311,31 @@ export function MushafSvgStage({
                 </div>
               )}
             </div>
-            {contextMenuAyah && contextAnchor && leftPagePayload?.page === activeContextPage && (
-              <AyahMiniActions
-                xPct={contextAnchor.xPct}
-                yPct={contextAnchor.yPct}
-                performanceProfile={performanceProfile}
-                onSaveBookmark={() => onSaveBookmark(contextMenuAyah, leftPagePayload.page)}
-                onOpenTafsir={() => onOpenTafsir(contextMenuAyah, leftPagePayload.page)}
-              />
-            )}
           </div>
         </div>
+
+        {/* Stage-level viewport-clamped Ayah actions */}
+        <AnimatePresence>
+          {contextMenuAyah && contextMenuViewportPos && (
+            <div
+              key={`spread-ayah-menu-${contextMenuViewportPos.page}-${contextMenuAyah.surahNumber}-${contextMenuAyah.ayahNumber}`}
+              className="pointer-events-none absolute inset-0 z-30"
+            >
+              <AyahMiniActions
+                xPx={contextMenuViewportPos.xPx}
+                yPx={contextMenuViewportPos.yPx}
+                placement={contextMenuViewportPos.placement}
+                performanceProfile={performanceProfile}
+                onSaveBookmark={() =>
+                  onSaveBookmark(contextMenuAyah, contextMenuViewportPos.page)
+                }
+                onOpenTafsir={() =>
+                  onOpenTafsir(contextMenuAyah, contextMenuViewportPos.page)
+                }
+              />
+            </div>
+          )}
+        </AnimatePresence>
       </div>
     );
   }
@@ -1210,14 +1351,14 @@ export function MushafSvgStage({
       style={
         {
           '--mushaf-ink': theme.ink,
-          '--mushaf-ornament': theme.ornament,
+          '--mushaf-ornament': isCleanEdition ? theme.ink : theme.ornament,
           '--mushaf-highlight': theme.highlight,
           touchAction: 'none',
         } as React.CSSProperties
       }
       className={`mushaf-svg-stage mushaf-curl-perspective relative w-full h-full overflow-hidden ${
-        isZoomSimplified ? 'mushaf-zoom-simplified' : ''
-      }`}
+        isCleanEdition ? 'mushaf-edition-clean' : ''
+      } ${isZoomSimplified ? 'mushaf-zoom-simplified' : ''}`}
     >
       {/* Layer 1 (z-0): Revealed left-side page when advancing next */}
       {isCurlingNext && activeCurl && (
@@ -1260,10 +1401,19 @@ export function MushafSvgStage({
             className="w-full h-full"
           >
             <div className="relative w-full h-full">
-              <div
-                className="w-full h-full"
-                dangerouslySetInnerHTML={{__html: framedSvg}}
-              />
+              <MushafSvgMarkup svgHtml={framedSvg} className="w-full h-full" />
+              {(tasmeeMode || errorAyahKeys.size > 0 || uncertainAyahKeys.size > 0 || recitedAyahKeys.size > 0 || Boolean(activeAyahKey)) && (
+                <TasmeeSvgMaskOverlay
+                  payload={pageData}
+                  theme={theme}
+                  tasmeeMode={tasmeeMode}
+                  revealedAyahKeys={revealedAyahKeys}
+                  errorAyahKeys={errorAyahKeys}
+                  uncertainAyahKeys={uncertainAyahKeys}
+                  recitedAyahKeys={recitedAyahKeys}
+                  activeAyahKey={activeAyahKey}
+                />
+              )}
               {highlightedAyah &&
                 (highlightedAyahPage ?? pageData.page) === pageData.page && (
                   <AyahGlassHighlightOverlay
@@ -1271,32 +1421,19 @@ export function MushafSvgStage({
                     surahNumber={highlightedAyah.surahNumber}
                     ayahNumber={highlightedAyah.ayahNumber}
                     theme={theme}
+                    performanceProfile={performanceProfile}
                   />
                 )}
+              <WordLiquidGlassOverlay
+                activeWord={trackedWord && trackedWord.page === pageData.page ? trackedWord : null}
+                viewBox={viewBox}
+                theme={theme}
+                performanceProfile={performanceProfile}
+                audioLevel={trackedAudioLevel}
+              />
             </div>
           </div>
         </div>
-
-        {/* Unscaled 1:1 overlay for Ayah mini-actions so controls stay crisp across any GPU scale */}
-        {contextMenuAyah && contextAnchor && (
-          <div
-            style={{
-              width: `${zoomedWidth}px`,
-              height: `${zoomedHeight}px`,
-              transform: `translate3d(${effectivePan.x}px, ${effectivePan.y}px, 0)`,
-              willChange: 'transform',
-            }}
-            className="pointer-events-none absolute top-0 left-0 [&>*]:pointer-events-auto"
-          >
-            <AyahMiniActions
-              xPct={contextAnchor.xPct}
-              yPct={contextAnchor.yPct}
-              performanceProfile={performanceProfile}
-              onSaveBookmark={() => onSaveBookmark(contextMenuAyah, pageData.page)}
-              onOpenTafsir={() => onOpenTafsir(contextMenuAyah, pageData.page)}
-            />
-          </div>
-        )}
 
         {/* Ambient shadow on revealed left side when advancing next, or on front lifting edge */}
         {physicalCurl && isCurlingNext && (
@@ -1398,6 +1535,25 @@ export function MushafSvgStage({
           </div>
         </div>
       )}
+
+      {/* Viewport-clamped floating Ayah micro-actions (always crisp and strictly inside stage bounds) */}
+      <AnimatePresence>
+        {contextMenuAyah && contextMenuViewportPos && (
+          <div
+            key={`single-ayah-menu-${contextMenuViewportPos.page}-${contextMenuAyah.surahNumber}-${contextMenuAyah.ayahNumber}`}
+            className="pointer-events-none absolute inset-0 z-30"
+          >
+            <AyahMiniActions
+              xPx={contextMenuViewportPos.xPx}
+              yPx={contextMenuViewportPos.yPx}
+              placement={contextMenuViewportPos.placement}
+              performanceProfile={performanceProfile}
+              onSaveBookmark={() => onSaveBookmark(contextMenuAyah, contextMenuViewportPos.page)}
+              onOpenTafsir={() => onOpenTafsir(contextMenuAyah, contextMenuViewportPos.page)}
+            />
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
-}
+});

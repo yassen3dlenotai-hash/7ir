@@ -136,6 +136,8 @@ export const MUSHAF_THEMES: Record<MushafThemeId, MushafThemeConfig> = {
 };
 
 // Backward-compatibility aliases for existing saved settings
+(MUSHAF_THEMES as unknown as Record<string, MushafThemeConfig>)['aged-parchment'] =
+  MUSHAF_THEMES['classic-light'];
 (MUSHAF_THEMES as unknown as Record<string, MushafThemeConfig>)['amoled-emerald'] =
   MUSHAF_THEMES['classic-dark'];
 (MUSHAF_THEMES as unknown as Record<string, MushafThemeConfig>)['dark-gold'] =
@@ -163,13 +165,182 @@ export interface ProgressBookmark {
   createdAt: number;
 }
 
+export type TafsirLanguageMode = 'arabic' | 'foreign';
+
+export interface TrustedTranslationEdition {
+  identifier: string;
+  languageCode: string;
+  languageNameAr: string;
+  translatorAr: string;
+  dir: 'ltr' | 'rtl';
+}
+
+export const TRUSTED_QURAN_TRANSLATIONS: TrustedTranslationEdition[] = [
+  {
+    identifier: 'en.sahih',
+    languageCode: 'en',
+    languageNameAr: 'الإنجليزية (English)',
+    translatorAr: 'صحيح إنترناشونال — Saheeh International',
+    dir: 'ltr',
+  },
+  {
+    identifier: 'en.hilali',
+    languageCode: 'en',
+    languageNameAr: 'الإنجليزية (الهلالي ومحسن خان)',
+    translatorAr: 'د. تقي الدين الهلالي ومحسن خان (مجمع الملك فهد)',
+    dir: 'ltr',
+  },
+  {
+    identifier: 'de.bubenheim',
+    languageCode: 'de',
+    languageNameAr: 'الألمانية (Deutsch)',
+    translatorAr: 'بوبنهايم وإلياس — Bubenheim & Elyas (مجمع الملك فهد)',
+    dir: 'ltr',
+  },
+  {
+    identifier: 'it.piccardo',
+    languageCode: 'it',
+    languageNameAr: 'الإيطالية (Italiano)',
+    translatorAr: 'حمزة روبرتو بيكاردو — Hamza Roberto Piccardo',
+    dir: 'ltr',
+  },
+  {
+    identifier: 'fr.hamidullah',
+    languageCode: 'fr',
+    languageNameAr: 'الفرنسية (Français)',
+    translatorAr: 'د. محمد حميد الله — Muhammad Hamidullah',
+    dir: 'ltr',
+  },
+  {
+    identifier: 'es.garcia',
+    languageCode: 'es',
+    languageNameAr: 'الإسبانية (Español)',
+    translatorAr: 'عيسى غارسيا — Isa García (مراجعة مجمع الملك فهد)',
+    dir: 'ltr',
+  },
+  {
+    identifier: 'tr.diyanet',
+    languageCode: 'tr',
+    languageNameAr: 'التركية (Türkçe)',
+    translatorAr: 'رئاسة الشؤون الدينية التركية — Diyanet İşleri',
+    dir: 'ltr',
+  },
+  {
+    identifier: 'id.indonesian',
+    languageCode: 'id',
+    languageNameAr: 'الإندونيسية (Bahasa Indonesia)',
+    translatorAr: 'وزارة الشؤون الدينية الإندونيسية — Kemenag RI',
+    dir: 'ltr',
+  },
+  {
+    identifier: 'ur.junagarhi',
+    languageCode: 'ur',
+    languageNameAr: 'الأردية (اردو)',
+    translatorAr: 'مولانا محمد جوناغرهي (مجمع الملك فهد)',
+    dir: 'rtl',
+  },
+  {
+    identifier: 'ru.kuliev',
+    languageCode: 'ru',
+    languageNameAr: 'الروسية (Русский)',
+    translatorAr: 'إلمير كولييف — Elmir Kuliev',
+    dir: 'ltr',
+  },
+  {
+    identifier: 'nl.siregar',
+    languageCode: 'nl',
+    languageNameAr: 'الهولندية (Nederlands)',
+    translatorAr: 'سفيان سيريجار — Sofian S. Siregar',
+    dir: 'ltr',
+  },
+  {
+    identifier: 'pt.elhayek',
+    languageCode: 'pt',
+    languageNameAr: 'البرتغالية (Português)',
+    translatorAr: 'سمير الحايك — Samir El-Hayek',
+    dir: 'ltr',
+  },
+  {
+    identifier: 'bn.bengali',
+    languageCode: 'bn',
+    languageNameAr: 'البنغالية (বাংলা)',
+    translatorAr: 'محيي الدين خان (مجمع الملك فهد)',
+    dir: 'ltr',
+  },
+];
+
+export function getTrustedTranslationById(identifier: string): TrustedTranslationEdition {
+  return (
+    TRUSTED_QURAN_TRANSLATIONS.find((e) => e.identifier === identifier) ??
+    TRUSTED_QURAN_TRANSLATIONS[0]
+  );
+}
+
+export type MushafEditionId = 'madinah-clean';
+
+export interface MushafEditionMeta {
+  id: MushafEditionId;
+  label: string;
+  sublabel: string;
+  riwayahLabel: string;
+  description: string;
+  svgSource: 'hafs';
+}
+
+export const MUSHAF_EDITIONS: MushafEditionMeta[] = [
+  {
+    id: 'madinah-clean',
+    label: 'المصحف الخالي (نظيف)',
+    sublabel: 'صفحة صافية بصيغة SVG دون إطارات أو زخرفة',
+    riwayahLabel: 'حفص عن عاصم',
+    description: 'رسم المصحف الأصلي بصيغة SVG مجرداً من الإطارات الهندسية والزخارف لتركيز تام أثناء القراءة.',
+    svgSource: 'hafs',
+  },
+];
+
+export function getMushafEditionMeta(id: MushafEditionId): MushafEditionMeta {
+  return MUSHAF_EDITIONS.find((e) => e.id === id) ?? MUSHAF_EDITIONS[0];
+}
+
+export interface TajweedAyahItem {
+  surahNumber: number;
+  surahName: string;
+  ayahNumber: number;
+  taggedText: string;
+  plainText: string;
+}
+
+export interface TajweedPagePayload {
+  page: number;
+  edition: 'quran-tajweed';
+  ayahs: TajweedAyahItem[];
+}
+
+export interface PageTranslationAyahItem {
+  surahNumber: number;
+  ayahNumber: number;
+  text: string;
+}
+
+export interface PageTranslationPayload {
+  page: number;
+  edition: string;
+  ayahs: PageTranslationAyahItem[];
+}
+
 export interface ReadingSettings {
   themeId: MushafThemeId;
+  mushafEdition: MushafEditionId;
   zoom: number;
   showMarginalIndicators: boolean;
   fitMode: 'contain' | 'fill-width';
   displayMode: 'single' | 'spread' | 'vertical';
+  tasmeeMode: boolean;
   keepScreenAwake: boolean;
+  focusedNightMode: boolean;
+  nightDimLevel: number;
+  tafsirLanguageMode: TafsirLanguageMode;
+  foreignTranslationEdition: string;
 }
 
 export const mushafIndex: MushafIndexData = mushafIndexRaw as MushafIndexData;

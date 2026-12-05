@@ -1,84 +1,104 @@
 import {BookmarkPlus, BookOpenText} from 'lucide-react';
+import {motion} from 'motion/react';
+import {getAppStrings, loadAppLanguage, type AppStrings} from '../lib/i18n';
+import {IOS_DETENT_SPRING} from '../lib/iosMotion';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
 import type {PerformanceProfile} from '../lib/performanceProfile';
+import {GenieMotionBox} from './GenieMotion';
 import {LiquidGlassSurface} from './LiquidGlassSurface';
 
 interface Props {
-  xPct: number;
-  yPct: number;
+  xPx: number;
+  yPx: number;
+  placement: 'above' | 'below';
   performanceProfile: PerformanceProfile;
+  strings?: AppStrings;
   onSaveBookmark: () => void;
   onOpenTafsir: () => void;
 }
 
 /**
  * Ultra-compact floating micro-icons beside a long-pressed Ayah.
- * Clear optical crystal droplet refracting the surrounding Mushaf script.
+ * Uses a static outer positioning box so Framer/Motion animations never overwrite CSS translate(-50%, -100%).
  */
 export function AyahMiniActions({
-  xPct,
-  yPct,
+  xPx,
+  yPx,
+  placement,
   performanceProfile,
+  strings,
   onSaveBookmark,
   onOpenTafsir,
 }: Props) {
-  const flipBelow = yPct < 0.14;
+  const activeStrings = strings ?? getAppStrings(loadAppLanguage());
+  const flipBelow = placement === 'below';
 
   return (
     <div
-      dir="rtl"
       data-ayah-menu="true"
       onClick={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
       style={{
-        color: LIQUID_GLASS.textPrimary,
-        left: `${Math.max(12, Math.min(88, xPct * 100))}%`,
-        top: `${yPct * 100}%`,
-        transform: flipBelow
-          ? 'translate(-50%, 8px)'
-          : 'translate(-50%, -100%) translateY(-6px)',
+        left: `${Math.round(xPx)}px`,
+        top: `${Math.round(yPx)}px`,
+        transform: flipBelow ? 'translate(-50%, 0)' : 'translate(-50%, -100%)',
       }}
-      className="liquid-glass-lens absolute z-30 rounded-full border p-[3px] inline-flex items-center gap-[3px] overflow-hidden transition-all duration-150"
+      className="pointer-events-auto absolute z-30"
     >
-      <LiquidGlassSurface
+      <GenieMotionBox
+        dir="rtl"
+        anchorEdge={flipBelow ? 'top' : 'bottom'}
+        anchorX={0.5}
+        travelPx={16}
+        spoutHalfWidth={0.1}
         performanceProfile={performanceProfile}
-        tier="lens"
-        cornerRadius="pill"
-      />
-
-      <button
-        type="button"
-        title="حفظ موضع التقدم"
-        aria-label="حفظ موضع التقدم"
-        onClick={(e) => {
-          e.stopPropagation();
-          onSaveBookmark();
-        }}
         style={{color: LIQUID_GLASS.textPrimary}}
-        className="liquid-glass-interactive relative z-10 w-[28px] h-[28px] rounded-full flex items-center justify-center"
+        className="liquid-glass-lens lg-rim-edge relative rounded-full border p-[3px] inline-flex items-center gap-[3px] overflow-hidden"
       >
-        <BookmarkPlus className="w-[14px] h-[14px]" strokeWidth={1.85} />
-      </button>
+        <LiquidGlassSurface
+          performanceProfile={performanceProfile}
+          tier="lens"
+          cornerRadius="pill"
+        />
 
-      <span
-        aria-hidden="true"
-        className="relative z-10 w-px h-3.5 shrink-0"
-        style={{backgroundColor: LIQUID_GLASS.divider}}
-      />
+        <motion.button
+          whileTap={{scale: 0.88}}
+          transition={IOS_DETENT_SPRING}
+          type="button"
+          title={activeStrings.ayahActions.saveBookmark}
+          aria-label={activeStrings.ayahActions.saveBookmark}
+          onClick={(e) => {
+            e.stopPropagation();
+            onSaveBookmark();
+          }}
+          style={{color: LIQUID_GLASS.textPrimary}}
+          className="liquid-glass-interactive relative z-10 w-[28px] h-[28px] rounded-full flex items-center justify-center"
+        >
+          <BookmarkPlus className="w-[14px] h-[14px]" strokeWidth={1.85} />
+        </motion.button>
 
-      <button
-        type="button"
-        title="التفسير الميسر"
-        aria-label="التفسير الميسر"
-        onClick={(e) => {
-          e.stopPropagation();
-          onOpenTafsir();
-        }}
-        style={{color: LIQUID_GLASS.textPrimary}}
-        className="liquid-glass-interactive relative z-10 w-[28px] h-[28px] rounded-full flex items-center justify-center"
-      >
-        <BookOpenText className="w-[14px] h-[14px]" strokeWidth={1.85} />
-      </button>
+        <span
+          aria-hidden="true"
+          className="relative z-10 w-px h-3.5 shrink-0"
+          style={{backgroundColor: LIQUID_GLASS.divider}}
+        />
+
+        <motion.button
+          whileTap={{scale: 0.88}}
+          transition={IOS_DETENT_SPRING}
+          type="button"
+          title={activeStrings.ayahActions.tafsirLabel}
+          aria-label={activeStrings.ayahActions.tafsirLabel}
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenTafsir();
+          }}
+          style={{color: LIQUID_GLASS.textPrimary}}
+          className="liquid-glass-interactive relative z-10 w-[28px] h-[28px] rounded-full flex items-center justify-center"
+        >
+          <BookOpenText className="w-[14px] h-[14px]" strokeWidth={1.85} />
+        </motion.button>
+      </GenieMotionBox>
     </div>
   );
 }

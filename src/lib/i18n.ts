@@ -1,0 +1,939 @@
+import {getTrustedTranslationById, TRUSTED_QURAN_TRANSLATIONS, type TafsirLanguageMode} from '../types/mushaf';
+
+export type AppLanguage =
+  | 'ar'
+  | 'en'
+  | 'fr'
+  | 'de'
+  | 'es'
+  | 'it'
+  | 'pt'
+  | 'nl'
+  | 'ru'
+  | 'tr'
+  | 'id'
+  | 'ur'
+  | 'bn';
+
+export interface AppStrings {
+  dir: 'rtl' | 'ltr';
+  nativeName: string;
+  englishName: string;
+  dock: {
+    bookmarks: string;
+    reciteTrack: string;
+    tasmee: string;
+    autoscroll: string;
+    search: string;
+    settings: string;
+    ariaLabel: string;
+  };
+  margins: {
+    surahPrefix: string;
+    hizbPrefix: string;
+    juzPrefix: string;
+    loadingPage: string;
+    retry: string;
+    offlineNotice: string;
+  };
+  ayahActions: {
+    saveBookmark: string;
+    tafsirLabel: string;
+  };
+  tafsir: {
+    surahPrefix: string;
+    ayahPrefix: string;
+    closeAria: string;
+    loadingArabic: string;
+    loadingForeign: string;
+    notFoundArabic: string;
+    notFoundForeign: string;
+    errorArabic: string;
+    errorForeign: string;
+    tafsirTitle: string;
+    translationPrefix: string;
+  };
+  search: {
+    title: string;
+    subtitle: string;
+    closeAria: string;
+    jumpSurahAyahTitle: string;
+    selectSurahAria: string;
+    ayahInputPlaceholder: string;
+    goPagePrefix: string;
+    pageNumberPlaceholder: string;
+    openPage: string;
+    surahSearchPlaceholder: string;
+    noSurahMatch: string;
+    ayahUnit: string;
+    fullTextTitle: string;
+    fullTextDesc: string;
+  };
+  bookmarks: {
+    titleBookmarks: string;
+    titleKhatmah: string;
+    subtitleBookmarksCount: string;
+    subtitleBookmarksEmpty: string;
+    subtitleKhatmah: string;
+    closeAria: string;
+    tabBookmarks: string;
+    tabKhatmah: string;
+    currentPositionLabel: string;
+    savePositionBtn: string;
+    emptyTitle: string;
+    emptyDesc: string;
+    ayahLabel: string;
+    pageShort: string;
+    juzLabel: string;
+    khatmahDaysQuestion: string;
+    khatmahCustomDays: string;
+    startFromPage1: string;
+    startFromCurrent: string;
+    confirmPlanBtn: string;
+    cancelBtn: string;
+    editPlanBtn: string;
+    deletePlanBtn: string;
+    completeTodayBtn: string;
+    goToPageBtn: string;
+    continueReadingBtn: string;
+    todayDoneTitle: string;
+    planDeletedToast: string;
+    savedToastPrefix: string;
+  };
+  autoscroll: {
+    pauseAria: string;
+    resumeAria: string;
+    closeAria: string;
+  };
+  settings: {
+    title: string;
+    closeAria: string;
+    sectionThemes: string;
+    themeDarkLabel: string;
+    themeDarkSub: string;
+    themeLightLabel: string;
+    themeLightSub: string;
+    focusedNight: string;
+    enabled: string;
+    disabled: string;
+    dimLevel: string;
+    sectionMushaf: string;
+    cleanMushafTitle: string;
+    cleanMushafDesc: string;
+    sectionDevice: string;
+    deviceStrong: string;
+    deviceStrongDesc: string;
+    deviceWeak: string;
+    deviceWeakDesc: string;
+    sectionDisplay: string;
+    marginalIndicators: string;
+    notificationsLabel: string;
+    notifDenied: string;
+    notifUnsupported: string;
+    notifActivate: string;
+    fitContain: string;
+    fitFillWidth: string;
+    modeSingle: string;
+    modeSpread: string;
+    modeVertical: string;
+    sectionZoom: string;
+    sectionOffline: string;
+    tabSurahs: string;
+    tabJuzs: string;
+    tabPage: string;
+    surahSearchPlaceholder: string;
+    goBtn: string;
+    offlineTitle: string;
+    pagesLabel: string;
+    tafsirLabel: string;
+    btnPause: string;
+    btnDone: string;
+    btnResume: string;
+    btnDownloadAll: string;
+    installPwaBtn: string;
+    sectionAppLanguage: string;
+    sectionTafsirLang: string;
+    tafsirArabicBtn: string;
+    tafsirForeignBtn: string;
+    tafsirForeignHint: string;
+    restartIntroBtn: string;
+  };
+  onboarding: {
+    stepTag: string;
+    pickCountryShort: string;
+    globeTitle: string;
+    globeSubtitle: string;
+    lightRegionTitle: string;
+    lightRegionSubtitle: string;
+    coverageNote: string;
+    dragHint: string;
+    webglFallbackNote: string;
+    selectedCountryLabel: string;
+    selectedLanguageLabel: string;
+    backBtn: string;
+    confirmBtn: string;
+    nextBtn: string;
+    step2Prompt: string;
+    step2ReadyTitle: string;
+    step2Words: [string, string, string, string];
+    regions: {
+      'middle-east': string;
+      europe: string;
+      asia: string;
+      english: string;
+    };
+  };
+  banner: {
+    dismissAria: string;
+  };
+}
+
+const EN_STRINGS: AppStrings = {
+  dir: 'ltr',
+  nativeName: 'English',
+  englishName: 'English',
+  dock: {
+    bookmarks: 'Progress',
+    reciteTrack: 'Follow Recite',
+    tasmee: 'Recite',
+    autoscroll: 'Scroll',
+    search: 'Search',
+    settings: 'Settings',
+    ariaLabel: 'Bottom Control Dock',
+  },
+  margins: {
+    surahPrefix: 'Surah',
+    hizbPrefix: 'Hizb',
+    juzPrefix: 'Juz',
+    loadingPage: 'Loading page',
+    retry: 'Retry',
+    offlineNotice: 'Offline mode — reading saved pages',
+  },
+  ayahActions: {
+    saveBookmark: 'Save reading position',
+    tafsirLabel: 'Tafsir & Translation',
+  },
+  tafsir: {
+    surahPrefix: 'Surah',
+    ayahPrefix: 'Ayah',
+    closeAria: 'Close Tafsir',
+    loadingArabic: 'Loading Tafsir Al-Muyassar...',
+    loadingForeign: 'Loading trusted translation...',
+    notFoundArabic: 'Tafsir text not found for this ayah.',
+    notFoundForeign: 'Translation text not found for this ayah.',
+    errorArabic: 'Could not load Tafsir.',
+    errorForeign: 'Could not load translation.',
+    tafsirTitle: 'Al-Tafsir Al-Muyassar',
+    translationPrefix: 'Translation',
+  },
+  search: {
+    title: 'Quran Search & Quick Jump',
+    subtitle: 'Jump directly by Surah & Ayah or page number',
+    closeAria: 'Close search',
+    jumpSurahAyahTitle: 'Jump to Surah & Ayah',
+    selectSurahAria: 'Choose Surah',
+    ayahInputPlaceholder: 'Ayah',
+    goPagePrefix: 'Go · p.',
+    pageNumberPlaceholder: 'Page number (1–604)',
+    openPage: 'Open Page',
+    surahSearchPlaceholder: 'Search Surah by name or number...',
+    noSurahMatch: 'No matching Surah found.',
+    ayahUnit: 'ayahs',
+    fullTextTitle: 'Full-text Ayah word search — Coming soon',
+    fullTextDesc: 'Exact word search across the full Mushaf is scheduled for a future update.',
+  },
+  bookmarks: {
+    titleBookmarks: 'Saved Reading Positions',
+    titleKhatmah: 'Quran Khatmah Plan',
+    subtitleBookmarksCount: 'saved · Star marks your furthest position in the Quran',
+    subtitleBookmarksEmpty: 'Long-press any Ayah to save your reading progress',
+    subtitleKhatmah: 'Set your target days to calculate your daily wird and stop page',
+    closeAria: 'Close progress panel',
+    tabBookmarks: 'Bookmarks',
+    tabKhatmah: 'Khatmah',
+    currentPositionLabel: 'Current Reading Position',
+    savePositionBtn: 'Save Position',
+    emptyTitle: 'No saved positions yet',
+    emptyDesc: 'Long-press any Ayah on the page and choose Save, or save your current spot above.',
+    ayahLabel: 'Ayah',
+    pageShort: 'p.',
+    juzLabel: 'Juz',
+    khatmahDaysQuestion: 'In how many days would you like to complete the Quran?',
+    khatmahCustomDays: 'Or enter custom days:',
+    startFromPage1: 'Start from Page 1',
+    startFromCurrent: 'From current page',
+    confirmPlanBtn: 'Start Khatmah Plan',
+    cancelBtn: 'Cancel',
+    editPlanBtn: 'Edit Plan',
+    deletePlanBtn: 'Delete Plan',
+    completeTodayBtn: 'Complete Today',
+    goToPageBtn: 'Go to p.',
+    continueReadingBtn: 'Continue Reading',
+    todayDoneTitle: "Today's wird completed!",
+    planDeletedToast: 'Khatmah plan removed',
+    savedToastPrefix: 'Position saved:',
+  },
+  autoscroll: {
+    pauseAria: 'Pause auto-scroll',
+    resumeAria: 'Resume auto-scroll',
+    closeAria: 'Close auto-scroll',
+  },
+  settings: {
+    title: 'Mushaf Settings',
+    closeAria: 'Close settings',
+    sectionThemes: '1. Mushaf Themes',
+    themeDarkLabel: 'Classic Dark',
+    themeDarkSub: 'Charcoal & warm ivory ink',
+    themeLightLabel: 'Classic Daylight',
+    themeLightSub: 'Madinah Mushaf paper',
+    focusedNight: 'Focused Night Dimming',
+    enabled: 'Active',
+    disabled: 'Off',
+    dimLevel: 'Dimming level',
+    sectionMushaf: '2. Mushaf Edition',
+    cleanMushafTitle: 'Clean Vector Mushaf (SVG)',
+    cleanMushafDesc: 'Pure Madinah script rendered cleanly without decorative borders.',
+    sectionDevice: '3. Device Performance Mode',
+    deviceStrong: 'Strong Device',
+    deviceStrongDesc: 'Full liquid glass refraction & Genie motion',
+    deviceWeak: 'Weak / Light Device',
+    deviceWeakDesc: 'Fast lightweight rendering without heavy effects',
+    sectionDisplay: '4. Display & Reading Mode',
+    marginalIndicators: 'Marginal indicators (Surah, Juz, Page)',
+    notificationsLabel: 'Reading reminder notifications',
+    notifDenied: 'Blocked by browser',
+    notifUnsupported: 'Unsupported',
+    notifActivate: 'Enable',
+    fitContain: 'Fit Full Page',
+    fitFillWidth: 'Fill Width (Scroll)',
+    modeSingle: 'Single Page',
+    modeSpread: 'Two Pages',
+    modeVertical: 'Vertical Scroll',
+    sectionZoom: '5. Display Zoom',
+    sectionOffline: '6. Index & Offline Access',
+    tabSurahs: 'Surahs',
+    tabJuzs: 'Juzs',
+    tabPage: 'Page #',
+    surahSearchPlaceholder: 'Search Surah name...',
+    goBtn: 'Go',
+    offlineTitle: 'Download Full Mushaf & Tafsir (604 pages)',
+    pagesLabel: 'Pages',
+    tafsirLabel: 'Tafsir',
+    btnPause: 'Pause',
+    btnDone: 'Complete',
+    btnResume: 'Resume',
+    btnDownloadAll: 'Download All',
+    installPwaBtn: 'Install Mushaf App (PWA)',
+    sectionAppLanguage: '7. App Language',
+    sectionTafsirLang: '8. Tafsir & Translation Language',
+    tafsirArabicBtn: 'Arabic (Al-Tafsir Al-Muyassar)',
+    tafsirForeignBtn: 'Translation (Trusted Editions)',
+    tafsirForeignHint: 'Choose the translation shown inside the Ayah Tafsir card:',
+    restartIntroBtn: 'Restart Intro from Beginning',
+  },
+  onboarding: {
+    stepTag: 'Step 1',
+    pickCountryShort: 'Choose your country',
+    globeTitle: 'Choose your country on the globe',
+    globeSubtitle: 'Drag Earth to rotate, then tap your country to set the app language.',
+    lightRegionTitle: 'Choose your country',
+    lightRegionSubtitle: 'Select your country to configure the app language.',
+    coverageNote: 'Available languages: English (baseline), Arabic (Middle East), Europe & selected Asian languages.',
+    dragHint: 'Drag to spin Earth · Tap a marker',
+    webglFallbackNote: 'Interactive 3D view unavailable on this browser; choose from the list below.',
+    selectedCountryLabel: 'Country',
+    selectedLanguageLabel: 'App Language',
+    backBtn: 'Back',
+    confirmBtn: 'Confirm',
+    nextBtn: 'Next',
+    step2Prompt: 'Drag the words to reveal',
+    step2ReadyTitle: 'Boslah',
+    step2Words: ['Smoothness', 'Trust', 'Performance', 'Comfort'],
+    regions: {
+      'middle-east': 'Middle East',
+      europe: 'Europe',
+      asia: 'Selected Asia',
+      english: 'English Baseline',
+    },
+  },
+  banner: {
+    dismissAria: 'Dismiss motivation banner',
+  },
+};
+
+const AR_STRINGS: AppStrings = {
+  dir: 'rtl',
+  nativeName: 'العربية',
+  englishName: 'Arabic',
+  dock: {
+    bookmarks: 'التقدم',
+    reciteTrack: 'متابعة التلاوة',
+    tasmee: 'تسميع',
+    autoscroll: 'التمرير',
+    search: 'البحث',
+    settings: 'الإعدادات',
+    ariaLabel: 'لوحة التحكم السفلية',
+  },
+  margins: {
+    surahPrefix: 'سورة',
+    hizbPrefix: 'الحزب',
+    juzPrefix: 'الجزء',
+    loadingPage: 'جاري عرض الصفحة',
+    retry: 'إعادة المحاولة',
+    offlineNotice: 'وضع عدم الاتصال — استخدام الصفحات المحفوظة',
+  },
+  ayahActions: {
+    saveBookmark: 'حفظ موضع التقدم',
+    tafsirLabel: 'التفسير الميسر',
+  },
+  tafsir: {
+    surahPrefix: 'سورة',
+    ayahPrefix: 'الآية',
+    closeAria: 'إغلاق التفسير',
+    loadingArabic: 'جاري تحميل التفسير الميسر...',
+    loadingForeign: 'جاري تحميل الترجمة المعتمدة...',
+    notFoundArabic: 'لم يتم العثور على نص التفسير لهذه الآية.',
+    notFoundForeign: 'لم يتم العثور على نص الترجمة المعتمدة لهذه الآية.',
+    errorArabic: 'تعذر تحميل التفسير الميسر.',
+    errorForeign: 'تعذر تحميل الترجمة المعتمدة للآية.',
+    tafsirTitle: 'التفسير الميسر',
+    translationPrefix: 'الترجمة المعتمدة',
+  },
+  search: {
+    title: 'البحث القرآني والانتقال السريع',
+    subtitle: 'انتقل مباشرة بالسورة والآية أو برقم الصفحة',
+    closeAria: 'إغلاق البحث',
+    jumpSurahAyahTitle: 'الانتقال إلى سورة وآية محددة',
+    selectSurahAria: 'اختر السورة',
+    ayahInputPlaceholder: 'الآية',
+    goPagePrefix: 'انتقال · ص',
+    pageNumberPlaceholder: 'رقم الصفحة (١–٦٠٤)',
+    openPage: 'فتح الصفحة',
+    surahSearchPlaceholder: 'ابحث باسم السورة أو رقمها (مثال: الكهف، ١٨)...',
+    noSurahMatch: 'لا توجد سورة مطابقة لعبارة البحث.',
+    ayahUnit: 'آية',
+    fullTextTitle: 'البحث النصي بالكلمات داخل الآيات — قيد التطوير',
+    fullTextDesc: 'سيتم تفعيل البحث اللفظي الشامل عبر نص المصحف الكامل في التحديث القادم دون إظهار نتائج تقريبية.',
+  },
+  bookmarks: {
+    titleBookmarks: 'مواضع التقدم المحفوظة',
+    titleKhatmah: 'خطة تختيم القرآن الكريم',
+    subtitleBookmarksCount: 'مواضع · النجمة المميزة لأبعد موضع في الترتيب القرآني',
+    subtitleBookmarksEmpty: 'اضغط مطولاً على أي آية لحفظ موضع التقدم',
+    subtitleKhatmah: 'حدد مدة الختم ليحسب لك التطبيق وردك اليومي ورقم صفحة التوقف',
+    closeAria: 'إغلاق المواضع والتختيم',
+    tabBookmarks: 'المواضع',
+    tabKhatmah: 'تختيم',
+    currentPositionLabel: 'موضع القراءة الحالي',
+    savePositionBtn: 'حفظ الموضع',
+    emptyTitle: 'لا توجد مواضع محفوظة بعد',
+    emptyDesc: 'اضغط ضغطة مطولة على أي آية في صفحة المصحف واختر «حفظ موضع التقدم» أو احفظ موضع القراءة الحالي أعلاه.',
+    ayahLabel: 'الآية',
+    pageShort: 'ص',
+    juzLabel: 'الجزء',
+    khatmahDaysQuestion: 'في كم يوم تريد أن تختم القرآن؟',
+    khatmahCustomDays: 'أو أدخل عدد الأيام:',
+    startFromPage1: 'البدء من الصفحة ١',
+    startFromCurrent: 'من الصفحة الحالية',
+    confirmPlanBtn: 'اعتماد خطة التختيم',
+    cancelBtn: 'إلغاء',
+    editPlanBtn: 'تعديل الخطة',
+    deletePlanBtn: 'حذف الخطة',
+    completeTodayBtn: 'أتممت ورد اليوم',
+    goToPageBtn: 'الذهاب لص',
+    continueReadingBtn: 'متابعة القراءة',
+    todayDoneTitle: 'تم إتمام ورد اليوم بحمد الله',
+    planDeletedToast: 'تم حذف خطة التختيم',
+    savedToastPrefix: 'تم حفظ موضع التقدم:',
+  },
+  autoscroll: {
+    pauseAria: 'إيقاف التمرير التلقائي',
+    resumeAria: 'استكمال التمرير التلقائي',
+    closeAria: 'إغلاق التمرير التلقائي',
+  },
+  settings: {
+    title: 'إعدادات المصحف',
+    closeAria: 'إغلاق الإعدادات',
+    sectionThemes: '١. خلفيات المصحف الشريف',
+    themeDarkLabel: 'الداكن الكلاسيكي',
+    themeDarkSub: 'فحم عتيق وعاجي مرجعي',
+    themeLightLabel: 'النهاري الكلاسيكي',
+    themeLightSub: 'مصحف المدينة المنورة الأصلي',
+    focusedNight: 'التعتيم الليلي المركّز',
+    enabled: 'مُفعّل',
+    disabled: 'متوقف',
+    dimLevel: 'درجة التعتيم',
+    sectionMushaf: '٢. المصحف المعتمد',
+    cleanMushafTitle: 'المصحف الخالي (نظيف · SVG)',
+    cleanMushafDesc: 'رسم المصحف الأصلي بصيغة SVG صافية دون إطارات هندسية أو زخارف مضافة.',
+    sectionDevice: '٣. أداء الجهاز والرسوميات',
+    deviceStrong: 'جهاز قوي',
+    deviceStrongDesc: 'زجاج سائل وانكسار حي للخلفية',
+    deviceWeak: 'جهاز ضعيف',
+    deviceWeakDesc: 'وضع خفيف سريع دون مؤثرات ثقيلة',
+    sectionDisplay: '٤. إعدادات عرض المصحف',
+    marginalIndicators: 'إظهار المؤشرات الهامشية (السورة، الجزء، الصفحة)',
+    notificationsLabel: 'إشعارات التحفيز على القراءة',
+    notifDenied: 'مرفوضة من المتصفح',
+    notifUnsupported: 'غير مدعومة',
+    notifActivate: 'تفعيل',
+    fitContain: 'احتواء كامل الصفحة',
+    fitFillWidth: 'ملء العرض (مع تمرير عمودي)',
+    modeSingle: 'صفحة واحدة',
+    modeSpread: 'صفحتان',
+    modeVertical: 'تصفح عمودي',
+    sectionZoom: '٥. حجم العرض والتكبير',
+    sectionOffline: '٦. الفهرس والعمل دون إنترنت',
+    tabSurahs: 'السور',
+    tabJuzs: 'الأجزاء',
+    tabPage: 'رقم الصفحة',
+    surahSearchPlaceholder: 'ابحث باسم السورة...',
+    goBtn: 'انتقال',
+    offlineTitle: 'تنزيل المصحف والتفسير الميسر (٦٠٤ صفحة)',
+    pagesLabel: 'الصفحات',
+    tafsirLabel: 'التفسير',
+    btnPause: 'إيقاف',
+    btnDone: 'مكتمل',
+    btnResume: 'استكمال',
+    btnDownloadAll: 'تنزيل الكل',
+    installPwaBtn: 'تثبيت المصحف كتطبيق على الجهاز (PWA)',
+    sectionAppLanguage: '٧. لغة واجهة التطبيق',
+    sectionTafsirLang: '٨. لغة التفسير والترجمة',
+    tafsirArabicBtn: 'عربي (تلقائي · التفسير الميسر)',
+    tafsirForeignBtn: 'أجنبي (ترجمة معتمدة)',
+    tafsirForeignHint: 'اختر لغة الترجمة المعتمدة التي ستظهر داخل بطاقة التفسير عند الضغط على الآية:',
+    restartIntroBtn: 'إعادة تشغيل المقدمة من البداية',
+  },
+  onboarding: {
+    stepTag: 'الخطوة ١',
+    pickCountryShort: 'اختر بلدك',
+    globeTitle: 'حدد دولتك لاختيار لغة التطبيق',
+    globeSubtitle: 'اسحب الكوكب للدوران ثم اضغط على الدولة لتعيين اللغة المناسبة.',
+    lightRegionTitle: 'اختر دولتك',
+    lightRegionSubtitle: 'حدد بلدك لتعيين لغة التطبيق بسرعة وسلاسة.',
+    coverageNote: 'اللغات المتوفرة حالياً: العربية (الشرق الأوسط)، الإنجليزية الأساسية، لغات أوروبا، وبعض دول آسيا.',
+    dragHint: 'اسحب الكوكب للدوران · المس أي دولة',
+    webglFallbackNote: 'تعذر عرض المجسم ثلاثي الأبعاد على هذا المتصفح؛ اختر دولتك من القائمة أدناه.',
+    selectedCountryLabel: 'الدولة',
+    selectedLanguageLabel: 'لغة التطبيق',
+    backBtn: 'رجوع',
+    confirmBtn: 'تأكيد',
+    nextBtn: 'التالي',
+    step2Prompt: 'اسحب الكلمات إلى الوسط',
+    step2ReadyTitle: 'بوصلة',
+    step2Words: ['سلاسة', 'ثقة', 'أداء', 'راحة'],
+    regions: {
+      'middle-east': 'الشرق الأوسط',
+      europe: 'أوروبا',
+      asia: 'دول آسيا المتاحة',
+      english: 'الإنجليزية الأساسية',
+    },
+  },
+  banner: {
+    dismissAria: 'إخفاء رسالة التحفيز',
+  },
+};
+
+function mergeLocale(
+  nativeName: string,
+  englishName: string,
+  dir: 'rtl' | 'ltr',
+  overrides: {
+    dock?: Partial<AppStrings['dock']>;
+    settings?: Partial<AppStrings['settings']>;
+    search?: Partial<AppStrings['search']>;
+    bookmarks?: Partial<AppStrings['bookmarks']>;
+    onboarding?: Partial<AppStrings['onboarding']>;
+  }
+): AppStrings {
+  return {
+    ...EN_STRINGS,
+    dir,
+    nativeName,
+    englishName,
+    dock: {...EN_STRINGS.dock, ...overrides.dock},
+    settings: {...EN_STRINGS.settings, ...overrides.settings},
+    search: {...EN_STRINGS.search, ...overrides.search},
+    bookmarks: {...EN_STRINGS.bookmarks, ...overrides.bookmarks},
+    onboarding: {
+      ...EN_STRINGS.onboarding,
+      ...overrides.onboarding,
+      regions: {
+        ...EN_STRINGS.onboarding.regions,
+        ...(overrides.onboarding?.regions ?? {}),
+      },
+    },
+  };
+}
+
+export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
+  ar: AR_STRINGS,
+  en: EN_STRINGS,
+  fr: mergeLocale('Français', 'French', 'ltr', {
+    dock: {bookmarks: 'Progrès', reciteTrack: 'Suivi vocal', autoscroll: 'Défiler', search: 'Chercher', settings: 'Réglages'},
+    settings: {
+      title: 'Paramètres du Mushaf',
+      sectionAppLanguage: '7. Langue de l’application',
+      deviceStrong: 'Appareil puissant',
+      deviceWeak: 'Appareil léger',
+      modeSingle: 'Une page',
+      modeSpread: 'Deux pages',
+      modeVertical: 'Vertical',
+      restartIntroBtn: 'Relancer l’introduction',
+    },
+    search: {title: 'Recherche & Accès rapide', openPage: 'Ouvrir'},
+    bookmarks: {tabBookmarks: 'Signets', tabKhatmah: 'Khatmah', savePositionBtn: 'Enregistrer'},
+    onboarding: {
+      stepTag: 'Étape 1',
+      pickCountryShort: 'Votre pays',
+      globeTitle: 'Choisissez votre pays',
+      globeSubtitle: 'Faites tourner la Terre puis touchez un pays pour choisir la langue.',
+      confirmBtn: 'Confirmer',
+      backBtn: 'Retour',
+      nextBtn: 'Suivant',
+      step2Prompt: 'Glissez les mots au centre',
+      step2ReadyTitle: 'Boslah',
+      step2Words: ['Fluidité', 'Confiance', 'Performance', 'Confort'],
+      selectedCountryLabel: 'Pays',
+      selectedLanguageLabel: 'Langue',
+    },
+  }),
+  de: mergeLocale('Deutsch', 'German', 'ltr', {
+    dock: {bookmarks: 'Fortschritt', reciteTrack: 'Mitlesen', autoscroll: 'Scrollen', search: 'Suche', settings: 'Optionen'},
+    settings: {
+      title: 'Mushaf-Einstellungen',
+      sectionAppLanguage: '7. App-Sprache',
+      deviceStrong: 'Starkes Gerät',
+      deviceWeak: 'Einfaches Gerät',
+      modeSingle: 'Einzelne Seite',
+      modeSpread: 'Zwei Seiten',
+      modeVertical: 'Vertikal',
+      restartIntroBtn: 'Einführung neu starten',
+    },
+    search: {title: 'Suche & Schnellzugriff', openPage: 'Öffnen'},
+    bookmarks: {tabBookmarks: 'Lesezeichen', tabKhatmah: 'Khatmah', savePositionBtn: 'Speichern'},
+    onboarding: {
+      stepTag: 'Schritt 1',
+      pickCountryShort: 'Land wählen',
+      globeTitle: 'Land auf dem Globus wählen',
+      globeSubtitle: 'Drehen Sie die Erde und tippen Sie auf Ihr Land für die App-Sprache.',
+      confirmBtn: 'Bestätigen',
+      backBtn: 'Zurück',
+      nextBtn: 'Weiter',
+      step2Prompt: 'Wörter in die Mitte ziehen',
+      step2ReadyTitle: 'Boslah',
+      step2Words: ['Flüssig', 'Vertrauen', 'Leistung', 'Komfort'],
+      selectedCountryLabel: 'Land',
+      selectedLanguageLabel: 'Sprache',
+    },
+  }),
+  es: mergeLocale('Español', 'Spanish', 'ltr', {
+    dock: {bookmarks: 'Progreso', reciteTrack: 'Seguir voz', autoscroll: 'Desplazar', search: 'Buscar', settings: 'Ajustes'},
+    settings: {
+      title: 'Ajustes del Mushaf',
+      sectionAppLanguage: '7. Idioma de la aplicación',
+      deviceStrong: 'Dispositivo potente',
+      deviceWeak: 'Dispositivo ligero',
+      restartIntroBtn: 'Reiniciar introducción',
+    },
+    search: {title: 'Búsqueda rápida', openPage: 'Abrir'},
+    bookmarks: {tabBookmarks: 'Marcadores', tabKhatmah: 'Khatmah', savePositionBtn: 'Guardar'},
+    onboarding: {
+      stepTag: 'Paso 1',
+      pickCountryShort: 'Elige tu país',
+      globeTitle: 'Elige tu país en el globo',
+      globeSubtitle: 'Gira la Tierra y toca un país para seleccionar el idioma.',
+      confirmBtn: 'Confirmar',
+      backBtn: 'Atrás',
+      nextBtn: 'Siguiente',
+      step2Prompt: 'Arrastra las palabras al centro',
+      step2ReadyTitle: 'Boslah',
+      step2Words: ['Fluidez', 'Confianza', 'Rendimiento', 'Comodidad'],
+      selectedCountryLabel: 'País',
+      selectedLanguageLabel: 'Idioma',
+    },
+  }),
+  it: mergeLocale('Italiano', 'Italian', 'ltr', {
+    dock: {bookmarks: 'Progresso', reciteTrack: 'Segui voce', autoscroll: 'Scorri', search: 'Cerca', settings: 'Imposta'},
+    settings: {
+      title: 'Impostazioni Mushaf',
+      sectionAppLanguage: '7. Lingua dell’app',
+      deviceStrong: 'Dispositivo potente',
+      deviceWeak: 'Dispositivo leggero',
+      restartIntroBtn: 'Riavvia introduzione',
+    },
+    search: {title: 'Ricerca rapida', openPage: 'Apri'},
+    bookmarks: {tabBookmarks: 'Segnalibri', tabKhatmah: 'Khatmah', savePositionBtn: 'Salva'},
+    onboarding: {
+      stepTag: 'Passo 1',
+      pickCountryShort: 'Il tuo paese',
+      globeTitle: 'Scegli il tuo paese',
+      globeSubtitle: 'Ruota il globo e tocca un paese per scegliere la lingua.',
+      confirmBtn: 'Conferma',
+      backBtn: 'Indietro',
+      nextBtn: 'Avanti',
+      step2Prompt: 'Trascina le parole al centro',
+      step2ReadyTitle: 'Boslah',
+      step2Words: ['Fluidità', 'Fiducia', 'Prestazioni', 'Comfort'],
+      selectedCountryLabel: 'Paese',
+      selectedLanguageLabel: 'Lingua',
+    },
+  }),
+  pt: mergeLocale('Português', 'Portuguese', 'ltr', {
+    dock: {bookmarks: 'Progresso', reciteTrack: 'Seguir voz', autoscroll: 'Rolar', search: 'Buscar', settings: 'Ajustes'},
+    settings: {
+      title: 'Configurações do Mushaf',
+      sectionAppLanguage: '7. Idioma do app',
+      deviceStrong: 'Dispositivo forte',
+      deviceWeak: 'Dispositivo leve',
+      restartIntroBtn: 'Reiniciar introdução',
+    },
+    search: {title: 'Busca rápida', openPage: 'Abrir'},
+    bookmarks: {tabBookmarks: 'Marcadores', tabKhatmah: 'Khatmah', savePositionBtn: 'Salvar'},
+    onboarding: {
+      stepTag: 'Passo 1',
+      pickCountryShort: 'Seu país',
+      globeTitle: 'Escolha seu país',
+      globeSubtitle: 'Gire o globo e toque no país para escolher o idioma.',
+      confirmBtn: 'Confirmar',
+      backBtn: 'Voltar',
+      nextBtn: 'Próximo',
+      step2Prompt: 'Arraste as palavras ao centro',
+      step2ReadyTitle: 'Boslah',
+      step2Words: ['Fluidez', 'Confiança', 'Desempenho', 'Conforto'],
+      selectedCountryLabel: 'País',
+      selectedLanguageLabel: 'Idioma',
+    },
+  }),
+  nl: mergeLocale('Nederlands', 'Dutch', 'ltr', {
+    dock: {bookmarks: 'Voortgang', reciteTrack: 'Volg recitatie', autoscroll: 'Scrollen', search: 'Zoeken', settings: 'Opties'},
+    settings: {
+      title: 'Mushaf-instellingen',
+      sectionAppLanguage: '7. App-taal',
+      deviceStrong: 'Krachtig apparaat',
+      deviceWeak: 'Licht apparaat',
+      restartIntroBtn: 'Introductie opnieuw starten',
+    },
+    search: {title: 'Snel zoeken', openPage: 'Openen'},
+    bookmarks: {tabBookmarks: 'Bladwijzers', tabKhatmah: 'Khatmah', savePositionBtn: 'Opslaan'},
+    onboarding: {
+      stepTag: 'Stap 1',
+      pickCountryShort: 'Kies je land',
+      globeTitle: 'Kies je land op de globe',
+      globeSubtitle: 'Draai de aarde en tik op je land om de taal te kiezen.',
+      confirmBtn: 'Bevestigen',
+      backBtn: 'Terug',
+      nextBtn: 'Volgende',
+      step2Prompt: 'Sleep de woorden naar het midden',
+      step2ReadyTitle: 'Boslah',
+      step2Words: ['Soepele flow', 'Vertrouwen', 'Prestaties', 'Comfort'],
+      selectedCountryLabel: 'Land',
+      selectedLanguageLabel: 'Taal',
+    },
+  }),
+  ru: mergeLocale('Русский', 'Russian', 'ltr', {
+    dock: {bookmarks: 'Прогресс', reciteTrack: 'Слежение', autoscroll: 'Прокрутка', search: 'Поиск', settings: 'Настройки'},
+    settings: {
+      title: 'Настройки Мусхафа',
+      sectionAppLanguage: '7. Язык приложения',
+      deviceStrong: 'Мощное устройство',
+      deviceWeak: 'Слабое устройство',
+      restartIntroBtn: 'Перезапустить вступление',
+    },
+    search: {title: 'Поиск и переход', openPage: 'Открыть'},
+    bookmarks: {tabBookmarks: 'Закладки', tabKhatmah: 'Хатм', savePositionBtn: 'Сохранить'},
+    onboarding: {
+      stepTag: 'Шаг 1',
+      pickCountryShort: 'Выберите страну',
+      globeTitle: 'Выберите страну на глобусе',
+      globeSubtitle: 'Вращайте Землю и нажмите на страну для выбора языка.',
+      confirmBtn: 'Подтвердить',
+      backBtn: 'Назад',
+      nextBtn: 'Далее',
+      step2Prompt: 'Перетяните слова в центр',
+      step2ReadyTitle: 'Босла',
+      step2Words: ['Плавность', 'Доверие', 'Скорость', 'Уют'],
+      selectedCountryLabel: 'Страна',
+      selectedLanguageLabel: 'Язык',
+    },
+  }),
+  tr: mergeLocale('Türkçe', 'Turkish', 'ltr', {
+    dock: {bookmarks: 'İlerleme', reciteTrack: 'Canlı Takip', autoscroll: 'Kaydır', search: 'Ara', settings: 'Ayarlar'},
+    settings: {
+      title: 'Mushaf Ayarları',
+      sectionAppLanguage: '7. Uygulama Dili',
+      deviceStrong: 'Güçlü Cihaz',
+      deviceWeak: 'Hafif Cihaz',
+      restartIntroBtn: 'Tanıtımı baştan başlat',
+    },
+    search: {title: 'Kuran Arama ve Geçiş', openPage: 'Sayfayı Aç'},
+    bookmarks: {tabBookmarks: 'Yer İmleri', tabKhatmah: 'Hatim', savePositionBtn: 'Kaydet'},
+    onboarding: {
+      stepTag: 'Adım 1',
+      pickCountryShort: 'Ülkenizi seçin',
+      globeTitle: 'Ülkenizi küreden seçin',
+      globeSubtitle: 'Dünyayı döndürün ve uygulama dilini seçmek için ülkenize dokunun.',
+      confirmBtn: 'Onayla',
+      backBtn: 'Geri',
+      nextBtn: 'İleri',
+      step2Prompt: 'Kelimeleri merkeze sürükleyin',
+      step2ReadyTitle: 'Boslah',
+      step2Words: ['Akıcılık', 'Güven', 'Performans', 'Rahatlık'],
+      selectedCountryLabel: 'Ülke',
+      selectedLanguageLabel: 'Dil',
+    },
+  }),
+  id: mergeLocale('Bahasa Indonesia', 'Indonesian', 'ltr', {
+    dock: {bookmarks: 'Progres', reciteTrack: 'Ikuti Bacaan', autoscroll: 'Gulir', search: 'Cari', settings: 'Setelan'},
+    settings: {
+      title: 'Pengaturan Mushaf',
+      sectionAppLanguage: '7. Bahasa Aplikasi',
+      deviceStrong: 'Perangkat Kuat',
+      deviceWeak: 'Perangkat Ringan',
+      restartIntroBtn: 'Mulai ulang pengenalan',
+    },
+    search: {title: 'Cari & Lompat Halaman', openPage: 'Buka'},
+    bookmarks: {tabBookmarks: 'Penanda', tabKhatmah: 'Khatam', savePositionBtn: 'Simpan'},
+    onboarding: {
+      stepTag: 'Langkah 1',
+      pickCountryShort: 'Pilih negara',
+      globeTitle: 'Pilih negara Anda di bola dunia',
+      globeSubtitle: 'Putar bumi lalu ketuk negara untuk memilih bahasa aplikasi.',
+      confirmBtn: 'Konfirmasi',
+      backBtn: 'Kembali',
+      nextBtn: 'Berikutnya',
+      step2Prompt: 'Seret kata ke tengah',
+      step2ReadyTitle: 'Boslah',
+      step2Words: ['Kehalusan', 'Kepercayaan', 'Performa', 'Kenyamanan'],
+      selectedCountryLabel: 'Negara',
+      selectedLanguageLabel: 'Bahasa',
+    },
+  }),
+  ur: mergeLocale('اردو', 'Urdu', 'rtl', {
+    dock: {bookmarks: 'پیش رفت', reciteTrack: 'تلاوت تعاقب', autoscroll: 'اسکرول', search: 'تلاش', settings: 'ترتیبات'},
+    settings: {
+      title: 'مصحف کی ترتیبات',
+      sectionAppLanguage: '٧۔ ایپ کی زبان',
+      deviceStrong: 'طاقتور ڈیوائس',
+      deviceWeak: 'ہلکی ڈیوائس',
+      restartIntroBtn: 'تعارف شروع سے دوبارہ چلائیں',
+    },
+    search: {title: 'تلاش اور فوری رسائی', openPage: 'صفحہ کھولیں'},
+    bookmarks: {tabBookmarks: 'نشانات', tabKhatmah: 'ختم قرآن', savePositionBtn: 'محفوظ کریں'},
+    onboarding: {
+      stepTag: 'مرحلہ ١',
+      pickCountryShort: 'اپنا ملک منتخب کریں',
+      globeTitle: 'گلوب پر اپنا ملک منتخب کریں',
+      globeSubtitle: 'زمین کو گھمائیں اور ایپ کی زبان منتخب کرنے کے لیے ملک پر ٹیپ کریں۔',
+      confirmBtn: 'تصدیق کریں',
+      backBtn: 'واپس',
+      nextBtn: 'اگلا',
+      step2Prompt: 'الفاظ کو درمیان میں کھینچیں',
+      step2ReadyTitle: 'بوصلہ',
+      step2Words: ['روانی', 'اعتماد', 'کارکردگی', 'آرام'],
+      selectedCountryLabel: 'ملک',
+      selectedLanguageLabel: 'زبان',
+    },
+  }),
+  bn: mergeLocale('বাংলা', 'Bengali', 'ltr', {
+    dock: {bookmarks: 'অগ্রগতি', reciteTrack: 'সরাসরি অনুসরণ', autoscroll: 'স্ক্রল', search: 'খুঁজুন', settings: 'সেটিংস'},
+    settings: {
+      title: 'মুসহাফ সেটিংস',
+      sectionAppLanguage: '৭. অ্যাপের ভাষা',
+      deviceStrong: 'শক্তিশালী ডিভাইস',
+      deviceWeak: 'হালকা ডিভাইস',
+      restartIntroBtn: 'শুরু থেকে ভূমিকা আবার চালু করুন',
+    },
+    search: {title: 'সূরা ও পৃষ্ঠা খুঁজুন', openPage: 'খুলুন'},
+    bookmarks: {tabBookmarks: 'সংরক্ষিত', tabKhatmah: 'খতম', savePositionBtn: 'সংরক্ষণ'},
+    onboarding: {
+      stepTag: 'ধাপ ১',
+      pickCountryShort: 'আপনার দেশ বাছুন',
+      globeTitle: 'গ্লোব থেকে আপনার দেশ বেছে নিন',
+      globeSubtitle: 'পৃথিবী ঘোরান এবং ভাষা ঠিক করতে দেশে ট্যাপ করুন।',
+      confirmBtn: 'নিশ্চিত করুন',
+      backBtn: 'পেছনে',
+      nextBtn: 'পরবর্তী',
+      step2Prompt: 'শব্দগুলো কেন্দ্রে টেনে আনুন',
+      step2ReadyTitle: 'বোসলাহ',
+      step2Words: ['সহজতা', 'আস্থা', 'গতি', 'স্বস্তি'],
+      selectedCountryLabel: 'দেশ',
+      selectedLanguageLabel: 'ভাষা',
+    },
+  }),
+};
+
+export const APP_LANGUAGE_STORAGE_KEY = 'boslah_app_language_v1';
+export const ONBOARDING_STEP1_STORAGE_KEY = 'boslah_onboarding_step1_v1';
+
+export function isSupportedAppLanguage(val: unknown): val is AppLanguage {
+  return typeof val === 'string' && val in APP_LOCALES;
+}
+
+export function getAppStrings(lang: AppLanguage): AppStrings {
+  return APP_LOCALES[lang] ?? APP_LOCALES.en;
+}
+
+export function loadAppLanguage(): AppLanguage {
+  try {
+    const raw = localStorage.getItem(APP_LANGUAGE_STORAGE_KEY);
+    if (isSupportedAppLanguage(raw)) return raw;
+  } catch {
+    // Ignore storage read errors
+  }
+  return 'ar';
+}
+
+export function saveAppLanguage(lang: AppLanguage): void {
+  try {
+    localStorage.setItem(APP_LANGUAGE_STORAGE_KEY, lang);
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+export function hasCompletedOnboardingStep1(): boolean {
+  try {
+    return localStorage.getItem(ONBOARDING_STEP1_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markOnboardingStep1Completed(): void {
+  try {
+    localStorage.setItem(ONBOARDING_STEP1_STORAGE_KEY, '1');
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+export function clearOnboardingStep1(): void {
+  try {
+    localStorage.removeItem(ONBOARDING_STEP1_STORAGE_KEY);
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+/**
+ * Maps an AppLanguage choice to matching Tafsir/Translation settings automatically.
+ */
+export function resolveTafsirPatchForLanguage(lang: AppLanguage): {
+  tafsirLanguageMode: TafsirLanguageMode;
+  foreignTranslationEdition: string;
+} {
+  if (lang === 'ar') {
+    return {
+      tafsirLanguageMode: 'arabic',
+      foreignTranslationEdition: getTrustedTranslationById('en.sahih').identifier,
+    };
+  }
+  const matched =
+    TRUSTED_QURAN_TRANSLATIONS.find((tr) => tr.languageCode === lang) ??
+    getTrustedTranslationById('en.sahih');
+  return {
+    tafsirLanguageMode: 'foreign',
+    foreignTranslationEdition: matched.identifier,
+  };
+}

@@ -1,17 +1,31 @@
 import {
+  Bell,
   BookOpen,
   CheckCircle2,
+  Cpu,
   Download,
-  Mic,
+  Languages,
   MonitorDown,
+  Moon,
   Pause,
   Play,
+  RotateCcw,
   ShieldCheck,
+  SunDim,
   Trash2,
   X,
 } from 'lucide-react';
+import {AnimatePresence, motion} from 'motion/react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {usePWAInstall} from '../hooks/usePWAInstall';
+import {
+  APP_LOCALES,
+  getAppStrings,
+  resolveTafsirPatchForLanguage,
+  type AppLanguage,
+  type AppStrings,
+} from '../lib/i18n';
+import {IOS_TAB_PILL_SPRING} from '../lib/iosMotion';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
 import {
   clearAllOfflineMushafData,
@@ -21,12 +35,20 @@ import {
 } from '../lib/mushafStore';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import {
+  getBrowserNotificationPermission,
+  loadReadingActivity,
+  patchReadingActivity,
+  requestBoslahNotificationPermission,
+} from '../lib/readingMotivation';
+import {
   MUSHAF_THEMES,
+  TRUSTED_QURAN_TRANSLATIONS,
   mushafIndex,
   toArabicIndic,
   type MushafThemeId,
   type ReadingSettings,
 } from '../types/mushaf';
+import {GenieMotionBox} from './GenieMotion';
 import {LiquidGlassSurface} from './LiquidGlassSurface';
 
 interface Props {
@@ -34,12 +56,14 @@ interface Props {
   currentPage: number;
   settings: ReadingSettings;
   performanceProfile: PerformanceProfile;
-  recitationOpen: boolean;
+  appLanguage?: AppLanguage;
+  strings?: AppStrings;
+  onChangeAppLanguage?: (lang: AppLanguage) => void;
   onUpdateSettings: (patch: Partial<ReadingSettings>) => void;
-  onUpdatePerformanceProfile: (profile: PerformanceProfile) => void;
+  onUpdatePerformanceProfile?: (profile: PerformanceProfile) => void;
   onSetZoomLevel: (zoom: number) => void;
   onSelectPage: (page: number) => void;
-  onToggleRecitation: () => void;
+  onRestartIntro?: () => void;
   onClose: () => void;
 }
 
@@ -48,12 +72,14 @@ export function FloatingSettingsSheet({
   currentPage,
   settings,
   performanceProfile,
-  recitationOpen,
+  appLanguage = 'ar',
+  strings = getAppStrings('ar'),
+  onChangeAppLanguage,
   onUpdateSettings,
   onUpdatePerformanceProfile,
   onSetZoomLevel,
   onSelectPage,
-  onToggleRecitation,
+  onRestartIntro,
   onClose,
 }: Props) {
   const {isInstallable, isInstalled, isIOS, install} = usePWAInstall();
@@ -63,14 +89,18 @@ export function FloatingSettingsSheet({
   const [surahSearch, setSurahSearch] = useState('');
   const [pageInput, setPageInput] = useState(String(currentPage));
 
-  const [tajweedNotice, setTajweedNotice] = useState(false);
-
   const [savedPages, setSavedPages] = useState<number[]>([]);
   const [savedTafsir, setSavedTafsir] = useState<number[]>([]);
   const [downloadingPack, setDownloadingPack] = useState(false);
   const [activeDownloadPage, setActiveDownloadPage] = useState<number | null>(null);
   const [lastSha, setLastSha] = useState<string>('');
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [notifEnabled, setNotifEnabled] = useState<boolean>(
+    () =>
+      getBrowserNotificationPermission() === 'granted' &&
+      loadReadingActivity().notificationsEnabled
+  );
+  const [notifPerm, setNotifPerm] = useState(() => getBrowserNotificationPermission());
   const abortDownloadRef = useRef(false);
 
   const refreshInventory = useCallback(async () => {
@@ -82,6 +112,11 @@ export function FloatingSettingsSheet({
   useEffect(() => {
     if (open) {
       setPageInput(String(currentPage));
+      setNotifPerm(getBrowserNotificationPermission());
+      setNotifEnabled(
+        getBrowserNotificationPermission() === 'granted' &&
+          loadReadingActivity().notificationsEnabled
+      );
       void refreshInventory();
     }
   }, [open, currentPage, refreshInventory]);
@@ -153,37 +188,45 @@ export function FloatingSettingsSheet({
     setLastSha('');
   };
 
-  if (!open) return null;
-
   const packPct = Math.round((Math.min(savedPages.length, savedTafsir.length) / 604) * 100);
 
+  const isRtl = strings.dir === 'rtl';
+
   return (
-    <div
-      className="fixed inset-x-0 top-0 bottom-[70px] z-35 flex items-end justify-center px-3 sm:px-4 pb-2"
-      onClick={onClose}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{color: LIQUID_GLASS.textPrimary}}
-        className="liquid-glass-frosted glass-panel-enter relative w-full max-w-lg max-h-[68dvh] rounded-[28px] border flex flex-col overflow-hidden"
-      >
-        <LiquidGlassSurface
-          performanceProfile={performanceProfile}
-          tier="frosted"
-          cornerRadius={28}
-        />
+    <AnimatePresence>
+      {open && (
+        <div
+          key="settings-sheet-backdrop"
+          dir={strings.dir}
+          className="fixed inset-x-0 top-0 bottom-[74px] z-35 flex items-end justify-center px-3 sm:px-4 pb-2"
+          onClick={onClose}
+        >
+          <GenieMotionBox
+            dockAction="settings"
+            anchorEdge="bottom"
+            travelPx={52}
+            performanceProfile={performanceProfile}
+            onClick={(e) => e.stopPropagation()}
+            style={{color: LIQUID_GLASS.textPrimary}}
+            className="liquid-glass-frosted lg-rim-edge relative w-full max-w-lg max-h-[68dvh] rounded-[28px] border flex flex-col overflow-hidden"
+          >
+            <LiquidGlassSurface
+              performanceProfile={performanceProfile}
+              tier="frosted"
+              cornerRadius={28}
+            />
 
         <div
           className="relative z-10 flex items-center justify-between px-5 pt-4 pb-3 border-b"
           style={{borderColor: LIQUID_GLASS.divider}}
         >
           <div className="text-sm font-bold" style={{color: LIQUID_GLASS.textPrimary}}>
-            إعدادات المصحف
+            {strings.settings.title}
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="إغلاق الإعدادات"
+            aria-label={strings.settings.closeAria}
             style={{color: LIQUID_GLASS.textMuted}}
             className="liquid-glass-interactive w-10 h-10 rounded-full flex items-center justify-center"
           >
@@ -192,122 +235,199 @@ export function FloatingSettingsSheet({
         </div>
 
         <div className="relative z-10 flex-1 overflow-y-auto liquid-glass-scroll px-5 py-4 space-y-6 text-xs sm:text-sm min-h-0">
-          {/* 1. Theme selection */}
+          {/* 1. Theme selection & Focused Night Mode */}
           <section className="space-y-2.5">
             <div className="font-bold text-xs" style={{color: LIQUID_GLASS.textSecondary}}>
-              ١. خلفيات المصحف الشريف
+              {strings.settings.sectionThemes}
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              {(['classic-dark', 'classic-light'] as MushafThemeId[]).map((id) => {
-                const item = MUSHAF_THEMES[id];
-                const active = settings.themeId === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => onUpdateSettings({themeId: id})}
-                    style={{
-                      backgroundColor: item.bg,
-                      backgroundImage: item.bgGradient,
-                      color: item.ink,
-                      borderColor: active ? LIQUID_GLASS.accent : LIQUID_GLASS.borderHairline,
-                      boxShadow: active
-                        ? `0 0 0 2px ${LIQUID_GLASS.accent}`
-                        : 'none',
-                    }}
-                    className="liquid-glass-interactive relative overflow-hidden px-3.5 py-3 rounded-[18px] border text-right text-xs font-semibold flex items-center justify-between"
-                  >
-                    <span className="relative z-10 truncate">{item.label}</span>
-                    <span
-                      className="relative z-10 w-3 h-3 rounded-full shrink-0"
-                      style={{backgroundColor: item.ornament}}
-                    />
-                  </button>
-                );
-              })}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {(['classic-dark', 'classic-light'] as MushafThemeId[]).map(
+                (id) => {
+                  const item = MUSHAF_THEMES[id];
+                  const active = settings.themeId === id && !settings.focusedNightMode;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({
+                          themeId: id,
+                          focusedNightMode: false,
+                        })
+                      }
+                      style={{
+                        backgroundColor: item.bg,
+                        backgroundImage: item.previewGradient,
+                        color: item.ink,
+                        borderColor: active ? LIQUID_GLASS.accent : LIQUID_GLASS.borderHairline,
+                        boxShadow: active
+                          ? `0 0 0 2px ${LIQUID_GLASS.accent}`
+                          : 'none',
+                      }}
+                      className="liquid-glass-interactive relative overflow-hidden px-3 py-3 rounded-[18px] border text-right text-xs font-semibold flex items-center justify-between gap-2"
+                    >
+                      <div className="relative z-10 min-w-0 text-start">
+                        <div className="truncate">
+                          {id === 'classic-dark'
+                            ? strings.settings.themeDarkLabel
+                            : strings.settings.themeLightLabel}
+                        </div>
+                        <div className="text-[10px] font-normal opacity-75 truncate">
+                          {id === 'classic-dark'
+                            ? strings.settings.themeDarkSub
+                            : strings.settings.themeLightSub}
+                        </div>
+                      </div>
+                      <span
+                        className="relative z-10 w-3 h-3 rounded-full shrink-0"
+                        style={{backgroundColor: item.ornament}}
+                      />
+                    </button>
+                  );
+                }
+              )}
+            </div>
+
+            <div className="liquid-glass-nested p-3.5 rounded-[20px] border space-y-2.5">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateSettings({
+                    focusedNightMode: !settings.focusedNightMode,
+                    themeId: !settings.focusedNightMode ? 'classic-dark' : settings.themeId,
+                  })
+                }
+                aria-pressed={settings.focusedNightMode}
+                className="w-full flex items-center justify-between gap-2 text-right"
+              >
+                <span className="flex items-center gap-2 text-xs font-semibold">
+                  <Moon className="w-4 h-4 shrink-0" strokeWidth={1.85} />
+                  <span>{strings.settings.focusedNight}</span>
+                </span>
+                <span
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                    settings.focusedNightMode
+                      ? 'liquid-glass-pill-active text-amber-500'
+                      : 'border-transparent'
+                  }`}
+                  style={
+                    !settings.focusedNightMode ? {color: LIQUID_GLASS.textMuted} : undefined
+                  }
+                >
+                  {settings.focusedNightMode ? strings.settings.enabled : strings.settings.disabled}
+                </span>
+              </button>
+
+              {settings.focusedNightMode && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center justify-between text-[11px] font-semibold">
+                    <span className="flex items-center gap-1.5" style={{color: LIQUID_GLASS.textSecondary}}>
+                      <SunDim className="w-3.5 h-3.5" strokeWidth={1.85} />
+                      {strings.settings.dimLevel}
+                    </span>
+                    <span className="font-mono tabular-nums">
+                      {isRtl
+                        ? `${toArabicIndic(Math.round(settings.nightDimLevel * 100))}٪`
+                        : `${Math.round(settings.nightDimLevel * 100)}%`}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.15}
+                    max={0.85}
+                    step={0.05}
+                    value={settings.nightDimLevel}
+                    onChange={(e) => onUpdateSettings({nightDimLevel: Number(e.target.value)})}
+                    style={{accentColor: LIQUID_GLASS.accent}}
+                    className="w-full cursor-pointer"
+                    aria-label={strings.settings.dimLevel}
+                  />
+                </div>
+              )}
             </div>
           </section>
 
-          {/* 2. Performance Profile (Light vs Performance Mode) */}
-          <section className="space-y-2.5">
+          {/* 2. Active Clean SVG Mushaf */}
+          <section className="space-y-2">
             <div className="font-bold text-xs" style={{color: LIQUID_GLASS.textSecondary}}>
-              ٢. مستوى أداء الجهاز
+              {strings.settings.sectionMushaf}
+            </div>
+            <div className="liquid-glass-nested p-3.5 rounded-[20px] border flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-xs font-bold" style={{color: LIQUID_GLASS.textPrimary}}>
+                  {strings.settings.cleanMushafTitle}
+                </div>
+                <div className="text-[11px] mt-0.5 leading-relaxed" style={{color: LIQUID_GLASS.textMuted}}>
+                  {strings.settings.cleanMushafDesc}
+                </div>
+              </div>
+              <CheckCircle2
+                className="w-4 h-4 shrink-0"
+                style={{color: LIQUID_GLASS.textPrimary}}
+                strokeWidth={2}
+              />
+            </div>
+          </section>
+
+          {/* 3. Device Performance Mode: Strong vs Weak Device */}
+          <section className="space-y-2.5">
+            <div className="font-bold text-xs flex items-center gap-1.5" style={{color: LIQUID_GLASS.textSecondary}}>
+              <Cpu className="w-3.5 h-3.5" strokeWidth={1.85} />
+              <span>{strings.settings.sectionDevice}</span>
             </div>
             <div className="liquid-glass-nested p-1 rounded-[20px] border grid grid-cols-2 gap-1.5">
               <button
                 type="button"
-                onClick={() => onUpdatePerformanceProfile('light')}
-                style={{
-                  color:
-                    performanceProfile === 'light'
-                      ? LIQUID_GLASS.textPrimary
-                      : LIQUID_GLASS.textMuted,
-                }}
-                className={`liquid-glass-interactive py-2.5 px-3 rounded-2xl border text-xs font-semibold text-center ${
-                  performanceProfile === 'light'
-                    ? 'liquid-glass-pill-active'
-                    : 'border-transparent'
-                }`}
-              >
-                جهاز ضعيف (Light Mode)
-              </button>
-              <button
-                type="button"
-                onClick={() => onUpdatePerformanceProfile('performance')}
+                onClick={() => onUpdatePerformanceProfile?.('performance')}
                 style={{
                   color:
                     performanceProfile === 'performance'
                       ? LIQUID_GLASS.textPrimary
                       : LIQUID_GLASS.textMuted,
                 }}
-                className={`liquid-glass-interactive py-2.5 px-3 rounded-2xl border text-xs font-semibold text-center ${
+                className={`liquid-glass-interactive relative py-2.5 px-3 rounded-2xl border text-xs font-semibold text-center ${
                   performanceProfile === 'performance'
                     ? 'liquid-glass-pill-active'
                     : 'border-transparent'
                 }`}
               >
-                جهاز قوي (Performance)
-              </button>
-            </div>
-          </section>
-
-          {/* 3. Tajweed Mushaf availability */}
-          <section className="space-y-2">
-            <div className="font-bold text-xs" style={{color: LIQUID_GLASS.textSecondary}}>
-              ٣. مصحف التجويد
-            </div>
-            <div className="liquid-glass-nested p-3.5 rounded-[20px] border flex items-center justify-between gap-3">
-              <div>
-                <div className="text-xs font-semibold">التحويل إلى مصحف التجويد الملون</div>
-                <div className="text-[11px] mt-0.5" style={{color: LIQUID_GLASS.textMuted}}>
-                  المتاح حالياً: مصحف المدينة برواية حفص (الأصلي)
+                <div className="font-bold">{strings.settings.deviceStrong}</div>
+                <div className="text-[10px] opacity-75 mt-0.5">
+                  {strings.settings.deviceStrongDesc}
                 </div>
-              </div>
+              </button>
               <button
                 type="button"
-                onClick={() => setTajweedNotice((v) => !v)}
-                style={{color: LIQUID_GLASS.textPrimary}}
-                className="liquid-glass-pill-active liquid-glass-interactive px-3 py-1.5 rounded-full border text-xs font-semibold whitespace-nowrap"
+                onClick={() => onUpdatePerformanceProfile?.('light')}
+                style={{
+                  color:
+                    performanceProfile === 'light'
+                      ? LIQUID_GLASS.textPrimary
+                      : LIQUID_GLASS.textMuted,
+                }}
+                className={`liquid-glass-interactive relative py-2.5 px-3 rounded-2xl border text-xs font-semibold text-center ${
+                  performanceProfile === 'light'
+                    ? 'liquid-glass-pill-active'
+                    : 'border-transparent'
+                }`}
               >
-                فحص الملفات
+                <div className="font-bold">{strings.settings.deviceWeak}</div>
+                <div className="text-[10px] opacity-75 mt-0.5">
+                  {strings.settings.deviceWeakDesc}
+                </div>
               </button>
             </div>
-            {tajweedNotice && (
-              <p className="text-[11px] leading-relaxed px-1" style={{color: LIQUID_GLASS.textMuted}}>
-                ملفات مصحف التجويد الملون بصيغة SVG غير مدمجة بعد في المصدر المعتمد؛ يعمل التطبيق حالياً بنسخة مجمع الملك فهد الأصلية دون تلوين مصطنع.
-              </p>
-            )}
           </section>
 
-          {/* 4. Mushaf display settings */}
+          {/* 4. Mushaf layout & reading preferences */}
           <section className="space-y-2.5">
             <div className="font-bold text-xs" style={{color: LIQUID_GLASS.textSecondary}}>
-              ٤. إعدادات عرض المصحف
+              {strings.settings.sectionDisplay}
             </div>
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <label className="liquid-glass-nested flex items-center justify-between p-3.5 rounded-[20px] border cursor-pointer">
                 <span className="text-xs font-medium">
-                  إظهار المؤشرات الهامشية (السورة، الجزء، الصفحة)
+                  {strings.settings.marginalIndicators}
                 </span>
                 <input
                   type="checkbox"
@@ -317,6 +437,49 @@ export function FloatingSettingsSheet({
                   className="w-4 h-4"
                 />
               </label>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  if (notifEnabled) {
+                    patchReadingActivity({notificationsEnabled: false});
+                    setNotifEnabled(false);
+                    return;
+                  }
+                  const perm = await requestBoslahNotificationPermission();
+                  setNotifPerm(perm);
+                  setNotifEnabled(perm === 'granted');
+                }}
+                style={{color: LIQUID_GLASS.textPrimary}}
+                className="liquid-glass-nested liquid-glass-interactive w-full flex items-center justify-between gap-2 p-3.5 rounded-[20px] border text-right"
+              >
+                <span className="flex items-center gap-2 text-xs font-medium">
+                  <Bell className="w-4 h-4 shrink-0" strokeWidth={1.8} />
+                  <span>{strings.settings.notificationsLabel}</span>
+                </span>
+                <span
+                  className={`text-[11px] font-bold ${
+                    notifEnabled
+                      ? 'text-emerald-600 dark:text-emerald-300'
+                      : notifPerm === 'denied'
+                      ? 'text-amber-700 dark:text-amber-300'
+                      : ''
+                  }`}
+                  style={
+                    !notifEnabled && notifPerm !== 'denied'
+                      ? {color: LIQUID_GLASS.textMuted}
+                      : undefined
+                  }
+                >
+                  {notifEnabled
+                    ? strings.settings.enabled
+                    : notifPerm === 'denied'
+                    ? strings.settings.notifDenied
+                    : notifPerm === 'unsupported'
+                    ? strings.settings.notifUnsupported
+                    : strings.settings.notifActivate}
+                </span>
+              </button>
 
               <div className="liquid-glass-nested p-1 rounded-[20px] border grid grid-cols-2 gap-1.5">
                 <button
@@ -328,13 +491,18 @@ export function FloatingSettingsSheet({
                         ? LIQUID_GLASS.textPrimary
                         : LIQUID_GLASS.textMuted,
                   }}
-                  className={`liquid-glass-interactive py-2 px-3 rounded-2xl border text-xs font-semibold ${
-                    settings.fitMode === 'contain'
-                      ? 'liquid-glass-pill-active'
-                      : 'border-transparent'
-                  }`}
+                  className="liquid-glass-interactive relative py-2 px-3 rounded-2xl text-xs font-semibold"
                 >
-                  احتواء كامل الصفحة
+                  {settings.fitMode === 'contain' && (
+                    <motion.span
+                      layoutId={
+                        performanceProfile === 'performance' ? 'settings-fit-pill' : undefined
+                      }
+                      transition={IOS_TAB_PILL_SPRING}
+                      className="liquid-glass-pill-active absolute inset-0 rounded-2xl border"
+                    />
+                  )}
+                  <span className="relative z-10">{strings.settings.fitContain}</span>
                 </button>
                 <button
                   type="button"
@@ -345,68 +513,55 @@ export function FloatingSettingsSheet({
                         ? LIQUID_GLASS.textPrimary
                         : LIQUID_GLASS.textMuted,
                   }}
-                  className={`liquid-glass-interactive py-2 px-3 rounded-2xl border text-xs font-semibold ${
-                    settings.fitMode === 'fill-width'
-                      ? 'liquid-glass-pill-active'
-                      : 'border-transparent'
-                  }`}
+                  className="liquid-glass-interactive relative py-2 px-3 rounded-2xl text-xs font-semibold"
                 >
-                  ملء العرض (مع تمرير عمودي)
+                  {settings.fitMode === 'fill-width' && (
+                    <motion.span
+                      layoutId={
+                        performanceProfile === 'performance' ? 'settings-fit-pill' : undefined
+                      }
+                      transition={IOS_TAB_PILL_SPRING}
+                      className="liquid-glass-pill-active absolute inset-0 rounded-2xl border"
+                    />
+                  )}
+                  <span className="relative z-10">{strings.settings.fitFillWidth}</span>
                 </button>
               </div>
 
               <div className="liquid-glass-nested p-1 rounded-[20px] border grid grid-cols-3 gap-1">
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({displayMode: 'single'})}
-                  style={{
-                    color:
-                      settings.displayMode === 'single'
-                        ? LIQUID_GLASS.textPrimary
-                        : LIQUID_GLASS.textMuted,
-                  }}
-                  className={`liquid-glass-interactive py-2 px-2 rounded-2xl border text-xs font-semibold ${
-                    settings.displayMode === 'single'
-                      ? 'liquid-glass-pill-active'
-                      : 'border-transparent'
-                  }`}
-                >
-                  صفحة واحدة
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({displayMode: 'spread'})}
-                  style={{
-                    color:
-                      settings.displayMode === 'spread'
-                        ? LIQUID_GLASS.textPrimary
-                        : LIQUID_GLASS.textMuted,
-                  }}
-                  className={`liquid-glass-interactive py-2 px-2 rounded-2xl border text-xs font-semibold ${
-                    settings.displayMode === 'spread'
-                      ? 'liquid-glass-pill-active'
-                      : 'border-transparent'
-                  }`}
-                >
-                  صفحتان
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onUpdateSettings({displayMode: 'vertical'})}
-                  style={{
-                    color:
-                      settings.displayMode === 'vertical'
-                        ? LIQUID_GLASS.textPrimary
-                        : LIQUID_GLASS.textMuted,
-                  }}
-                  className={`liquid-glass-interactive py-2 px-2 rounded-2xl border text-xs font-semibold ${
-                    settings.displayMode === 'vertical'
-                      ? 'liquid-glass-pill-active'
-                      : 'border-transparent'
-                  }`}
-                >
-                  تصفح عمودي
-                </button>
+                {(
+                  [
+                    {id: 'single', label: strings.settings.modeSingle},
+                    {id: 'spread', label: strings.settings.modeSpread},
+                    {id: 'vertical', label: strings.settings.modeVertical},
+                  ] as const
+                ).map((item) => {
+                  const active = settings.displayMode === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({displayMode: item.id})}
+                      style={{
+                        color: active ? LIQUID_GLASS.textPrimary : LIQUID_GLASS.textMuted,
+                      }}
+                      className="liquid-glass-interactive relative py-2 px-2 rounded-2xl text-xs font-semibold"
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId={
+                            performanceProfile === 'performance'
+                              ? 'settings-display-pill'
+                              : undefined
+                          }
+                          transition={IOS_TAB_PILL_SPRING}
+                          className="liquid-glass-pill-active absolute inset-0 rounded-2xl border"
+                        />
+                      )}
+                      <span className="relative z-10">{item.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </section>
@@ -415,7 +570,7 @@ export function FloatingSettingsSheet({
           <section className="space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="font-bold text-xs" style={{color: LIQUID_GLASS.textSecondary}}>
-                ٥. حجم العرض والتكبير
+                {strings.settings.sectionZoom}
               </span>
               <span
                 className="font-mono text-xs font-semibold tabular-nums"
@@ -456,10 +611,10 @@ export function FloatingSettingsSheet({
             </div>
           </section>
 
-          {/* 6. Reading, Surah/Page jump & Offline Full Pack (604 pages + Ayahs + Tafsir) */}
+          {/* 6. Reading, Surah/Page jump & Offline Full Pack */}
           <section className="space-y-3">
             <div className="font-bold text-xs" style={{color: LIQUID_GLASS.textSecondary}}>
-              ٦. الفهرس والعمل دون إنترنت
+              {strings.settings.sectionOffline}
             </div>
 
             <div className="liquid-glass-nested p-1 rounded-[20px] border grid grid-cols-3 gap-1">
@@ -474,7 +629,7 @@ export function FloatingSettingsSheet({
                 }`}
               >
                 <BookOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
-                السور
+                {strings.settings.tabSurahs}
               </button>
               <button
                 type="button"
@@ -486,7 +641,7 @@ export function FloatingSettingsSheet({
                   navTab === 'juzs' ? 'liquid-glass-pill-active' : 'border-transparent'
                 }`}
               >
-                الأجزاء
+                {strings.settings.tabJuzs}
               </button>
               <button
                 type="button"
@@ -498,7 +653,7 @@ export function FloatingSettingsSheet({
                   navTab === 'page' ? 'liquid-glass-pill-active' : 'border-transparent'
                 }`}
               >
-                رقم الصفحة
+                {strings.settings.tabPage}
               </button>
             </div>
 
@@ -717,43 +872,157 @@ export function FloatingSettingsSheet({
             )}
           </section>
 
-          {/* 7. Microphone recitation analyzer & upcoming tools */}
-          <section className="space-y-2.5 pb-3">
-            <div className="font-bold text-xs" style={{color: LIQUID_GLASS.textSecondary}}>
-              ٧. أدوات التلاوة والتحديثات
+          {/* 7. App UI Language Selector */}
+          <section className="space-y-2.5">
+            <div className="font-bold text-xs flex items-center gap-1.5" style={{color: LIQUID_GLASS.textSecondary}}>
+              <Languages className="w-3.5 h-3.5" strokeWidth={1.8} />
+              <span>{strings.settings.sectionAppLanguage}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                onToggleRecitation();
-                onClose();
-              }}
-              style={{color: LIQUID_GLASS.textPrimary}}
-              className={`liquid-glass-interactive w-full p-3.5 rounded-[20px] border flex items-center justify-between gap-2 text-xs font-semibold ${
-                recitationOpen ? 'liquid-glass-pill-active' : 'liquid-glass-nested'
-              }`}
-            >
-              <span className="flex items-center gap-2">
-                <Mic
-                  className="w-4 h-4 shrink-0"
-                  style={{color: LIQUID_GLASS.textPrimary}}
-                  strokeWidth={1.8}
-                />
-                <span>تحليل التلاوة بالميكروفون</span>
-              </span>
-              <span style={{color: LIQUID_GLASS.textSecondary}}>
-                {recitationOpen ? 'مفعّل' : 'فتح'}
-              </span>
-            </button>
-            <div
-              className="liquid-glass-nested p-3.5 rounded-[20px] border text-xs"
-              style={{color: LIQUID_GLASS.textMuted}}
-            >
-              تخصيص تنبيهات الورد اليومي ومقارنة التلاوات قيد التطوير.
+            <div className="liquid-glass-nested rounded-[20px] border p-2 grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+              {(Object.keys(APP_LOCALES) as AppLanguage[]).map((code) => {
+                const loc = APP_LOCALES[code];
+                const selected = appLanguage === code;
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => {
+                      onChangeAppLanguage?.(code);
+                      onUpdateSettings(resolveTafsirPatchForLanguage(code));
+                    }}
+                    style={{
+                      color: selected ? LIQUID_GLASS.textPrimary : LIQUID_GLASS.textMuted,
+                      borderColor: selected ? LIQUID_GLASS.accent : 'transparent',
+                    }}
+                    className={`liquid-glass-interactive px-2.5 py-2 rounded-xl border text-xs font-semibold truncate ${
+                      selected ? 'liquid-glass-pill-active' : 'lg-hover-surface'
+                    }`}
+                  >
+                    {loc.nativeName}
+                  </button>
+                );
+              })}
             </div>
           </section>
+
+          {/* 8. Tafsir & Foreign Translation Language Selector */}
+          <section className="space-y-2.5">
+            <div className="font-bold text-xs flex items-center gap-1.5" style={{color: LIQUID_GLASS.textSecondary}}>
+              <Languages className="w-3.5 h-3.5" strokeWidth={1.8} />
+              <span>{strings.settings.sectionTafsirLang}</span>
+            </div>
+
+            <div className="liquid-glass-nested p-1 rounded-[20px] border grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({tafsirLanguageMode: 'arabic'})}
+                style={{
+                  color:
+                    settings.tafsirLanguageMode === 'arabic'
+                      ? LIQUID_GLASS.textPrimary
+                      : LIQUID_GLASS.textMuted,
+                }}
+                className={`liquid-glass-interactive py-2.5 px-3 rounded-2xl border text-xs font-semibold text-center ${
+                  settings.tafsirLanguageMode === 'arabic'
+                    ? 'liquid-glass-pill-active'
+                    : 'border-transparent'
+                }`}
+              >
+                {strings.settings.tafsirArabicBtn}
+              </button>
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({tafsirLanguageMode: 'foreign'})}
+                style={{
+                  color:
+                    settings.tafsirLanguageMode === 'foreign'
+                      ? LIQUID_GLASS.textPrimary
+                      : LIQUID_GLASS.textMuted,
+                }}
+                className={`liquid-glass-interactive py-2.5 px-3 rounded-2xl border text-xs font-semibold text-center ${
+                  settings.tafsirLanguageMode === 'foreign'
+                    ? 'liquid-glass-pill-active'
+                    : 'border-transparent'
+                }`}
+              >
+                {strings.settings.tafsirForeignBtn}
+              </button>
+            </div>
+
+            {settings.tafsirLanguageMode === 'foreign' && (
+              <div className="liquid-glass-nested rounded-[20px] border p-2.5 space-y-1.5">
+                <div className="text-[11px] px-1.5 pb-1" style={{color: LIQUID_GLASS.textMuted}}>
+                  {strings.settings.tafsirForeignHint}
+                </div>
+                <div className="max-h-52 overflow-y-auto liquid-glass-scroll space-y-1 pr-0.5">
+                  {TRUSTED_QURAN_TRANSLATIONS.map((tr) => {
+                    const selected = settings.foreignTranslationEdition === tr.identifier;
+                    return (
+                      <button
+                        key={tr.identifier}
+                        type="button"
+                        onClick={() =>
+                          onUpdateSettings({
+                            tafsirLanguageMode: 'foreign',
+                            foreignTranslationEdition: tr.identifier,
+                          })
+                        }
+                        style={{
+                          color: selected ? LIQUID_GLASS.textPrimary : LIQUID_GLASS.textSecondary,
+                          borderColor: selected ? LIQUID_GLASS.accent : 'transparent',
+                        }}
+                        className={`liquid-glass-interactive w-full px-3 py-2 rounded-xl border text-start flex items-center justify-between gap-2 ${
+                          selected ? 'liquid-glass-pill-active' : 'lg-hover-surface'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold truncate">{tr.languageNameAr}</div>
+                          <div
+                            className="text-[10.5px] truncate"
+                            style={{color: LIQUID_GLASS.textMuted}}
+                          >
+                            {tr.translatorAr}
+                          </div>
+                        </div>
+                        {selected && (
+                          <CheckCircle2
+                            className="w-4 h-4 shrink-0"
+                            style={{color: LIQUID_GLASS.textPrimary}}
+                            strokeWidth={2}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* 9. Restart Intro Option */}
+          {onRestartIntro && (
+            <section className="pt-1 pb-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onRestartIntro();
+                }}
+                style={{
+                  color: LIQUID_GLASS.textPrimary,
+                  borderColor: LIQUID_GLASS.borderHairline,
+                }}
+                className="liquid-glass-nested liquid-glass-interactive w-full py-3 px-4 rounded-[20px] border text-xs font-semibold flex items-center justify-center gap-2"
+              >
+                <RotateCcw className="w-4 h-4 shrink-0" strokeWidth={1.85} />
+                <span>{strings.settings.restartIntroBtn}</span>
+              </button>
+            </section>
+          )}
         </div>
-      </div>
+      </GenieMotionBox>
     </div>
+      )}
+    </AnimatePresence>
   );
 }

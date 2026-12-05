@@ -120,6 +120,10 @@ export function MushafBackdropProvider({
     });
   }, [emitListeners]);
 
+  const REFRACTION_INTERVAL_MS = 1000 / 16;
+  const lastFlushTsRef = useRef<number>(0);
+  const trailingFlushTimerRef = useRef<number | null>(null);
+
   const subscribeOffset = useCallback((listener: (offset: BackdropOffset) => void) => {
     listenersRef.current.add(listener);
     return () => {
@@ -129,35 +133,56 @@ export function MushafBackdropProvider({
 
   const getOffset = useCallback(() => offsetRef.current, []);
 
-  // Coalesce high-frequency scroll/drag updates cleanly to 1 VSync rAF flush per frame
+  // Coalesce high-frequency scroll/drag updates strictly to 15 FPS max for lightweight refraction
+  const flushLatestOffset = useCallback(() => {
+    const latest = offsetRef.current;
+    const last = lastEmittedRef.current;
+    if (Math.abs(latest.x - last.x) < 0.45 && Math.abs(latest.y - last.y) < 0.45) {
+      return;
+    }
+    lastFlushTsRef.current = performance.now();
+    lastEmittedRef.current = latest;
+    syncCompositorScene();
+    emitListeners(latest);
+  }, [syncCompositorScene, emitListeners]);
+
   const setLiveOffset = useCallback(
     (offset: BackdropOffset) => {
       const prev = offsetRef.current;
-      if (Math.abs(prev.x - offset.x) < 0.75 && Math.abs(prev.y - offset.y) < 0.75) {
+      if (Math.abs(prev.x - offset.x) < 0.45 && Math.abs(prev.y - offset.y) < 0.45) {
         return;
       }
       offsetRef.current = offset;
-      if (rafIdRef.current !== null) return;
 
-      rafIdRef.current = requestAnimationFrame(() => {
-        rafIdRef.current = null;
-        const latest = offsetRef.current;
-        const last = lastEmittedRef.current;
-        if (Math.abs(latest.x - last.x) < 0.75 && Math.abs(latest.y - last.y) < 0.75) {
-          return;
-        }
-        lastEmittedRef.current = latest;
-        syncCompositorScene();
-        emitListeners(latest);
-      });
+      if (rafIdRef.current !== null || trailingFlushTimerRef.current !== null) return;
+
+      const elapsed = performance.now() - lastFlushTsRef.current;
+      if (elapsed >= REFRACTION_INTERVAL_MS) {
+        rafIdRef.current = requestAnimationFrame(() => {
+          rafIdRef.current = null;
+          flushLatestOffset();
+        });
+      } else {
+        const waitMs = Math.max(8, Math.ceil(REFRACTION_INTERVAL_MS - elapsed));
+        trailingFlushTimerRef.current = window.setTimeout(() => {
+          trailingFlushTimerRef.current = null;
+          rafIdRef.current = requestAnimationFrame(() => {
+            rafIdRef.current = null;
+            flushLatestOffset();
+          });
+        }, waitMs);
+      }
     },
-    [syncCompositorScene, emitListeners]
+    [flushLatestOffset, REFRACTION_INTERVAL_MS]
   );
 
   useEffect(() => {
     return () => {
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current);
+      }
+      if (trailingFlushTimerRef.current !== null) {
+        window.clearTimeout(trailingFlushTimerRef.current);
       }
     };
   }, []);

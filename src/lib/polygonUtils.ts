@@ -183,6 +183,135 @@ export function getAyahAnchorNormalized(
   };
 }
 
+export interface ViewportAyahMenuPosition {
+  xPx: number;
+  yPx: number;
+  placement: 'above' | 'below';
+}
+
+/**
+ * Resolves the top-line horizontal center and vertical bounds of an Ayah in SVG space
+ * so floating action buttons anchor cleanly over the first line instead of the verse-end medallion.
+ */
+export function getAyahPrimaryAnchorBounds(ayah: RawAyahEntry): AyahBounds {
+  const subpaths = parsePolygonSubpaths(ayah.polygon);
+  const overall = computeSubpathsBounds(subpaths);
+  if (!overall) {
+    return {
+      minX: ayah.x - 18,
+      minY: ayah.y - 14,
+      maxX: ayah.x + 18,
+      maxY: ayah.y + 14,
+    };
+  }
+  // Pick the highest subpath (first line of multi-line Ayahs) for horizontal centering
+  let topLineBounds = overall;
+  let bestMinY = Infinity;
+  for (const poly of subpaths) {
+    const b = computeSubpathsBounds([poly]);
+    if (b && b.minY < bestMinY) {
+      bestMinY = b.minY;
+      topLineBounds = b;
+    }
+  }
+  return {
+    minX: topLineBounds.minX,
+    minY: overall.minY,
+    maxX: topLineBounds.maxX,
+    maxY: overall.maxY,
+  };
+}
+
+/**
+ * Projects SVG-space Ayah bounds into viewport CSS pixel coordinates using exact SVG "xMidYMid meet" fit math.
+ */
+export function projectAyahBoxToViewport(params: {
+  ayah: RawAyahEntry;
+  viewBox: SvgViewBox;
+  innerLeft: number;
+  innerTop: number;
+  innerWidth: number;
+  innerHeight: number;
+}): {centerXPx: number; topYPx: number; bottomYPx: number} {
+  const {ayah, viewBox, innerLeft, innerTop, innerWidth, innerHeight} = params;
+  const bounds = getAyahPrimaryAnchorBounds(ayah);
+  const safeW = Math.max(1, innerWidth);
+  const safeH = Math.max(1, innerHeight);
+  const scale = Math.min(safeW / viewBox.width, safeH / viewBox.height);
+  const drawnW = viewBox.width * scale;
+  const drawnH = viewBox.height * scale;
+  const originX = innerLeft + (safeW - drawnW) / 2;
+  const originY = innerTop + (safeH - drawnH) / 2;
+
+  const centerSvgX = (bounds.minX + bounds.maxX) / 2;
+  return {
+    centerXPx: originX + (centerSvgX - viewBox.minX) * scale,
+    topYPx: originY + (bounds.minY - viewBox.minY) * scale,
+    bottomYPx: originY + (bounds.maxY - viewBox.minY) * scale,
+  };
+}
+
+/**
+ * Clamps floating Ayah micro-action coordinates strictly inside the visible viewport
+ * while avoiding the top header strip and the bottom control dock.
+ */
+export function computeViewportClampedMenuPosition(params: {
+  centerXPx: number;
+  topYPx: number;
+  bottomYPx: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  edgeMarginX?: number;
+  topSafeY?: number;
+  bottomSafeOffset?: number;
+  menuHeight?: number;
+  gapY?: number;
+}): ViewportAyahMenuPosition {
+  const {
+    centerXPx,
+    topYPx,
+    bottomYPx,
+    viewportWidth,
+    viewportHeight,
+    edgeMarginX = 48,
+    topSafeY = 48,
+    bottomSafeOffset = 84,
+    menuHeight = 38,
+    gapY = 10,
+  } = params;
+
+  const maxBottomY = Math.max(topSafeY + menuHeight, viewportHeight - bottomSafeOffset);
+  const safeEdgeX = Math.min(edgeMarginX, viewportWidth / 2);
+  const xPx = Math.max(safeEdgeX, Math.min(viewportWidth - safeEdgeX, centerXPx));
+
+  const aboveAnchorY = topYPx - gapY;
+  const aboveTopY = aboveAnchorY - menuHeight;
+  if (aboveTopY >= topSafeY && aboveAnchorY <= maxBottomY) {
+    return {
+      xPx,
+      yPx: aboveAnchorY,
+      placement: 'above',
+    };
+  }
+
+  const belowAnchorY = bottomYPx + gapY;
+  if (belowAnchorY >= topSafeY && belowAnchorY + menuHeight <= maxBottomY) {
+    return {
+      xPx,
+      yPx: belowAnchorY,
+      placement: 'below',
+    };
+  }
+
+  // Fallback clamp inside visible vertical reading safe window
+  const clampedAboveY = Math.max(topSafeY + menuHeight, Math.min(maxBottomY, aboveAnchorY));
+  return {
+    xPx,
+    yPx: clampedAboveY,
+    placement: 'above',
+  };
+}
+
 export interface AyahGlassRect {
   x: number;
   y: number;

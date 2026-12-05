@@ -27,6 +27,8 @@ interface Props {
   active?: boolean;
   /** Optional surface tint override for readable frosted sheets */
   frostedTint?: boolean;
+  /** Live audio volume activity (0..1) for sound-synchronized glass ripples and pulses */
+  audioActivity?: number;
 }
 
 interface BoxRect {
@@ -42,6 +44,7 @@ export function LiquidGlassSurface({
   cornerRadius = 'pill',
   active = true,
   frostedTint,
+  audioActivity = 0,
 }: Props) {
   const backdrop = useMushafBackdrop();
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -65,12 +68,38 @@ export function LiquidGlassSurface({
   const measureBoxNow = useCallback((): BoxRect | null => {
     const el = hostRef.current;
     if (!el) return null;
+    const ow = el.offsetWidth;
+    const oh = el.offsetHeight;
     const rect = el.getBoundingClientRect();
-    const w = Math.max(0, Math.round(rect.width));
-    const h = Math.max(0, Math.round(rect.height));
-    const left = Math.round(rect.left * 10) / 10;
-    const top = Math.round(rect.top * 10) / 10;
-    return {left, top, width: w, height: h};
+
+    const w = ow > 0 ? Math.round(ow) : Math.max(0, Math.round(rect.width));
+    const h = oh > 0 ? Math.round(oh) : Math.max(0, Math.round(rect.height));
+
+    let left = rect.left;
+    let top = rect.top;
+
+    // Resolve untransformed screen position while ancestor Genie transform scales/tilts the container
+    const parent = el.parentElement;
+    if (
+      parent &&
+      ow > 0 &&
+      oh > 0 &&
+      (Math.abs(rect.width - ow) > 1.5 || Math.abs(rect.height - oh) > 1.5)
+    ) {
+      const op = parent.offsetParent as HTMLElement | null;
+      if (op) {
+        const opRect = op.getBoundingClientRect();
+        left = opRect.left + parent.offsetLeft;
+        top = opRect.top + parent.offsetTop;
+      }
+    }
+
+    return {
+      left: Math.round(left * 10) / 10,
+      top: Math.round(top * 10) / 10,
+      width: w,
+      height: h,
+    };
   }, []);
 
   const measureBox = useCallback(() => {
@@ -138,8 +167,14 @@ export function LiquidGlassSurface({
     active,
   };
 
+  const REFRACTION_FRAME_MS = 1000 / 16;
+  const compositeRafRef = useRef<number | null>(null);
+  const compositeTrailingTimerRef = useRef<number | null>(null);
+  const lastCompositeTsRef = useRef<number>(0);
+  const compositeSyncRectRef = useRef<boolean>(false);
+
   const compositeSurfaceNow = useCallback(
-    (syncRect = false) => {
+    (syncRect = false, syncBackdrop = false) => {
       if (!isEnabled || !webglSupported || !backdrop) return;
       const targetCanvas = canvasRef.current;
       if (!targetCanvas) return;
@@ -148,13 +183,15 @@ export function LiquidGlassSurface({
       if (currentBox.width < 12 || currentBox.height < 12) return;
       boxRef.current = currentBox;
 
-      backdrop.syncCompositorScene();
-      const dpr =
-        typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
+      lastCompositeTsRef.current = performance.now();
+      if (syncBackdrop) {
+        backdrop.syncCompositorScene();
+      }
 
+      const targetDpr = renderParamsRef.current.effectiveTier === 'frosted' ? 0.5 : 0.7;
       sharedOpticalCompositor.renderSurfaceToCanvas({
         targetCanvas,
-        dpr,
+        dpr: targetDpr,
         box: currentBox,
         cornerRadius: renderParamsRef.current.effectiveRadius,
         tier: renderParamsRef.current.effectiveTier,
@@ -165,10 +202,53 @@ export function LiquidGlassSurface({
     [isEnabled, webglSupported, backdrop, measureBoxNow]
   );
 
-  // Re-composite immediately whenever geometry, theme, or active visibility changes
+  const scheduleComposite = useCallback(
+    (syncRect = false) => {
+      if (syncRect) compositeSyncRectRef.current = true;
+      if (compositeRafRef.current !== null || compositeTrailingTimerRef.current !== null) {
+        return;
+      }
+
+      const elapsed = performance.now() - lastCompositeTsRef.current;
+      const flush = () => {
+        compositeRafRef.current = requestAnimationFrame(() => {
+          compositeRafRef.current = null;
+          const shouldSync = compositeSyncRectRef.current;
+          compositeSyncRectRef.current = false;
+          compositeSurfaceNow(shouldSync, false);
+        });
+      };
+
+      if (elapsed >= REFRACTION_FRAME_MS) {
+        flush();
+      } else {
+        const waitMs = Math.max(4, Math.ceil(REFRACTION_FRAME_MS - elapsed));
+        compositeTrailingTimerRef.current = window.setTimeout(() => {
+          compositeTrailingTimerRef.current = null;
+          flush();
+        }, waitMs);
+      }
+    },
+    [compositeSurfaceNow, REFRACTION_FRAME_MS]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (compositeRafRef.current !== null) {
+        cancelAnimationFrame(compositeRafRef.current);
+        compositeRafRef.current = null;
+      }
+      if (compositeTrailingTimerRef.current !== null) {
+        window.clearTimeout(compositeTrailingTimerRef.current);
+        compositeTrailingTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Re-composite cleanly whenever geometry, theme, or active visibility changes
   useLayoutEffect(() => {
     if (!isEnabled || !webglSupported || !active) return;
-    compositeSurfaceNow(true);
+    compositeSurfaceNow(true, true);
   }, [
     isEnabled,
     webglSupported,
@@ -183,76 +263,23 @@ export function LiquidGlassSurface({
     compositeSurfaceNow,
   ]);
 
-  // Synchronize live optical refraction whenever Mushaf scrolls, pans, zooms, or decodes
+  // Synchronize live optical refraction whenever Mushaf scrolls, pans, zooms, or decodes (16 FPS capped)
   useEffect(() => {
     if (!isEnabled || !webglSupported || !backdrop || !active) return;
     return backdrop.subscribeOffset(() => {
-      compositeSurfaceNow(false);
+      scheduleComposite(false);
     });
-  }, [isEnabled, webglSupported, backdrop, active, compositeSurfaceNow]);
+  }, [isEnabled, webglSupported, backdrop, active, scheduleComposite]);
 
-  // Brief ~240ms transition/enter-animation tracker + gentle capped CC Light Sweep for compact pills/lenses
-  useEffect(() => {
-    if (!isEnabled || !webglSupported || !active) return;
-
-    const cfg = getOpticalTierConfig(effectiveTier, box.width, box.height);
-    const reducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const shouldAnimateSweep = cfg.animateSweep && !reducedMotion;
-
-    const mountStart = performance.now();
-    let rafId: number | null = null;
-    let lastRenderTs = mountStart;
-
-    const tick = (now: number) => {
-      const withinEnterAnimation = now - mountStart < 250;
-      const isVisibleDoc =
-        typeof document === 'undefined' || document.visibilityState === 'visible';
-
-      if (withinEnterAnimation) {
-        compositeSurfaceNow(true);
-        lastRenderTs = now;
-      } else if (shouldAnimateSweep && isVisibleDoc) {
-        const dtMs = now - lastRenderTs;
-        // Cap gentle Light Sweep update to ~24 FPS (only updates u_sweepPhase, 0 backdrop redraws)
-        if (dtMs >= 42) {
-          sweepPhaseRef.current =
-            (sweepPhaseRef.current + (dtMs / 1000) * cfg.sweepSpeedRadPerSec) %
-            (Math.PI * 2);
-          lastRenderTs = now;
-          compositeSurfaceNow(false);
-        }
-      }
-
-      if (withinEnterAnimation || shouldAnimateSweep) {
-        rafId = requestAnimationFrame(tick);
-      } else {
-        rafId = null;
-      }
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => {
-      if (rafId !== null) {
-        cancelAnimationFrame(rafId);
-      }
-    };
-  }, [
-    isEnabled,
-    webglSupported,
-    active,
-    effectiveTier,
-    box.width,
-    box.height,
-    compositeSurfaceNow,
-  ]);
-
-  // Fallback SVG offset sync ONLY when WebGL is unavailable
+  // Fallback SVG offset sync ONLY when WebGL is unavailable (15 FPS capped)
   useLayoutEffect(() => {
     if (!isEnabled || webglSupported || isFrostedSheet || !backdrop) return;
 
+    let lastSvgTs = 0;
     const applyTransform = (offset: BackdropOffset) => {
+      const now = performance.now();
+      if (lastSvgTs !== 0 && now - lastSvgTs < REFRACTION_FRAME_MS) return;
+      lastSvgTs = now;
       const g = sceneGroupRef.current;
       if (!g) return;
       const dx = offset.x - boxRef.current.left;
@@ -262,7 +289,7 @@ export function LiquidGlassSurface({
 
     applyTransform(backdrop.getOffset());
     return backdrop.subscribeOffset(applyTransform);
-  }, [isEnabled, webglSupported, isFrostedSheet, backdrop, box.left, box.top, box.width, box.height]);
+  }, [isEnabled, webglSupported, isFrostedSheet, backdrop, box.left, box.top, box.width, box.height, REFRACTION_FRAME_MS]);
 
   const fallbackMaps = useMemo(() => {
     if (!isEnabled || webglSupported || box.width < 12 || box.height < 12) return null;
@@ -278,7 +305,14 @@ export function LiquidGlassSurface({
     return null;
   }
 
-  // Primary Path: Full 9-stage WebGL Optical Compositing (Track-Matted inside borderRadius)
+  const soundScale = (performanceProfile as string) !== 'light' && typeof audioActivity === 'number' && audioActivity > 0.02
+    ? 1 + Math.min(0.018, audioActivity * 0.018)
+    : 1;
+  const soundGlow = (performanceProfile as string) !== 'light' && typeof audioActivity === 'number' && audioActivity > 0.02
+    ? `0 0 ${Math.round(6 + audioActivity * 18)}px rgba(251, 191, 36, ${Math.min(0.4, audioActivity * 0.45)})`
+    : undefined;
+
+  // Primary Path: Full 9-stage WebGL Optical Compositing + GPU-only Apple iOS 26-27 specular sheen
   if (webglSupported) {
     return (
       <div
@@ -286,8 +320,9 @@ export function LiquidGlassSurface({
         aria-hidden="true"
         style={{
           borderRadius: 'inherit',
-          willChange: 'transform',
-          transform: 'translateZ(0)',
+          transform: soundScale !== 1 ? `scale(${soundScale})` : undefined,
+          boxShadow: soundGlow,
+          transition: 'transform 80ms ease-out, box-shadow 150ms ease-out',
         }}
         className="pointer-events-none absolute inset-0 overflow-hidden"
       >
@@ -328,8 +363,9 @@ export function LiquidGlassSurface({
       aria-hidden="true"
       style={{
         borderRadius: 'inherit',
-        willChange: 'transform',
-        transform: 'translateZ(0)',
+        transform: soundScale !== 1 ? `scale(${soundScale})` : undefined,
+        boxShadow: soundGlow,
+        transition: 'transform 80ms ease-out, box-shadow 150ms ease-out',
       }}
       className="pointer-events-none absolute inset-0 overflow-hidden"
     >
