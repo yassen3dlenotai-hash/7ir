@@ -81,6 +81,7 @@ interface Props {
   activeAyahKey?: string;
   trackedWord?: MushafWordBox | null;
   trackedAudioLevel?: number;
+  trackedGlideDurationMs?: number;
   onViewportLayoutChange: (viewport: ViewportSize, base: PageBaseLayout) => void;
   onZoomPanChange: (zoom: number, pan: PanOffset) => void;
   onInteractionModeChange: (mode: ReadingInteractionMode) => void;
@@ -118,6 +119,7 @@ export const MushafSvgStage = memo(function MushafSvgStage({
   activeAyahKey,
   trackedWord = null,
   trackedAudioLevel = 0,
+  trackedGlideDurationMs = 145,
   onViewportLayoutChange,
   onZoomPanChange,
   onInteractionModeChange,
@@ -1238,6 +1240,8 @@ export const MushafSvgStage = memo(function MushafSvgStage({
                       theme={theme}
                       performanceProfile={performanceProfile}
                       audioLevel={trackedAudioLevel}
+                      glideDurationMs={trackedGlideDurationMs}
+                      clipToPage
                     />
                   )}
                 </div>
@@ -1302,6 +1306,8 @@ export const MushafSvgStage = memo(function MushafSvgStage({
                       theme={theme}
                       performanceProfile={performanceProfile}
                       audioLevel={trackedAudioLevel}
+                      glideDurationMs={trackedGlideDurationMs}
+                      clipToPage
                     />
                   )}
                 </div>
@@ -1430,6 +1436,8 @@ export const MushafSvgStage = memo(function MushafSvgStage({
                 theme={theme}
                 performanceProfile={performanceProfile}
                 audioLevel={trackedAudioLevel}
+                glideDurationMs={trackedGlideDurationMs}
+                clipToPage={false}
               />
             </div>
           </div>

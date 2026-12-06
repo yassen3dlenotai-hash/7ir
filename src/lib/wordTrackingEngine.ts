@@ -236,12 +236,16 @@ function findConfirmedAnchorPath(
           bestPath = path;
         }
       } else if (!requireMultiWord && tokens.length === 1 && path.length === 1) {
-        // Immediate single-word cold lock ONLY if it is page start (index 0) or long unique Ayah start
+        // Immediate single-word cold lock if page start, long Ayah start, or distinctive 6+ char word
         const w = expectedWords[eStart];
         const isPageFirstWord = eStart === 0 && w.norm.length >= 3 && m0.score >= 0.90;
         const isLongAyahStart = w.wordIndexInAyah === 0 && w.norm.length >= 5 && m0.score >= 0.92;
-        if (isPageFirstWord || isLongAyahStart) {
-          const rank = 1 + m0.score + (isPageFirstWord ? 0.4 : 0.25);
+        const isDistinctiveWord = w.norm.length >= 6 && m0.score >= 0.90;
+        if (isPageFirstWord || isLongAyahStart || isDistinctiveWord) {
+          const rank =
+            1 +
+            m0.score +
+            (isPageFirstWord ? 0.4 : isLongAyahStart ? 0.25 : 0.12);
           if (rank > bestScore) {
             bestScore = rank;
             bestPath = path;
@@ -293,7 +297,7 @@ export function advanceWordTracker(
       expectedWords.length - 1,
       visiblePageSet,
       false,
-      5
+      3
     );
     if (!anchorPath || anchorPath.length === 0) {
       return {
@@ -318,11 +322,12 @@ export function advanceWordTracker(
     };
   }
 
-  // Case 2: Already anchored — align rolling window strictly around [cursorIndex - 4 .. cursorIndex + 4]
+  // Case 2: Already anchored — align rolling window around [cursorIndex - 4 .. cursorIndex + 12]
+  // to absorb 1.5-2.5s browser WASM decoding latency without dropping the reciter's cadence
   const curIdx = prevState.cursorIndex;
   const currentPage = expectedWords[curIdx].page;
   const localBackStart = Math.max(0, curIdx - 4);
-  const localForwardEnd = Math.min(expectedWords.length - 1, curIdx + 4);
+  const localForwardEnd = Math.min(expectedWords.length - 1, curIdx + 12);
 
   let bestChain: number[] = [];
   let bestChainRank = 0;
@@ -359,7 +364,7 @@ export function advanceWordTracker(
           }
         }
 
-        for (const step of [1, 2]) {
+        for (const step of [1, 2, 3]) {
           if (eCur + step >= expectedWords.length) break;
           const nextExpIdx = eCur + step;
           if (expectedWords[nextExpIdx].page !== currentPage && nextExpIdx - curIdx > 2) break;
@@ -395,6 +400,21 @@ export function advanceWordTracker(
               break;
             }
           }
+
+          if (step === 3) {
+            const hasConfirmAfter =
+              tCur + mNext.consumedTokens < tokens.length &&
+              eCur + 4 < expectedWords.length &&
+              matchTokenAt(tokens, tCur + mNext.consumedTokens, expectedWords, eCur + 4).score >= 0.78;
+            if (mNext.score >= 0.86 && hasConfirmAfter) {
+              eCur = nextExpIdx;
+              chain.push(eCur);
+              scoreSum += mNext.score - 0.24;
+              tCur += mNext.consumedTokens;
+              stepped = true;
+              break;
+            }
+          }
         }
         if (!stepped) break;
       }
@@ -403,7 +423,18 @@ export function advanceWordTracker(
       if (forwardIndices.length === 0) continue;
 
       const firstForward = forwardIndices[0];
-      if (forwardIndices.length === 1 && firstForward - curIdx > 2) continue;
+      if (forwardIndices.length === 1 && firstForward - curIdx > 2) {
+        if (firstForward - curIdx > 6) continue;
+        const tokIdxForFirst = chain.indexOf(firstForward);
+        const matchObj = matchTokenAt(
+          tokens,
+          tStart + tokIdxForFirst,
+          expectedWords,
+          firstForward
+        );
+        const targetNormLen = expectedWords[firstForward]?.norm.length ?? 0;
+        if (targetNormLen < 5 || matchObj.score < 0.90) continue;
+      }
       if (forwardIndices.length === 1 && firstForward - curIdx === 2) {
         const skippedLen = expectedWords[curIdx + 1]?.norm.length ?? 4;
         const tokIdxForFirst = chain.indexOf(firstForward);
@@ -462,7 +493,7 @@ export function advanceWordTracker(
     samePageEnd,
     samePageSet,
     true,
-    7
+    5
   );
   if (samePageRecovery && samePageRecovery.length >= 2) {
     const advancedWords = samePageRecovery.map((idx) => expectedWords[idx]);
@@ -480,9 +511,9 @@ export function advanceWordTracker(
     };
   }
 
-  // Case 4: Stall unfreeze (>4.5s without any match while speaking) -> allow confirmed >=3 word phrase
+  // Case 4: Stall unfreeze (>2.4s without any match while speaking) -> allow confirmed >=2 word phrase
   // anywhere on currently visible page(s) so a stalled cursor never stays permanently frozen.
-  if (prevState.lastMatchedAtMs > 0 && nowMs - prevState.lastMatchedAtMs > 4500 && tokens.length >= 3) {
+  if (prevState.lastMatchedAtMs > 0 && nowMs - prevState.lastMatchedAtMs > 2400 && tokens.length >= 2) {
     const resyncPath = findConfirmedAnchorPath(
       tokens,
       expectedWords,
@@ -490,9 +521,9 @@ export function advanceWordTracker(
       expectedWords.length - 1,
       visiblePageSet,
       true,
-      9
+      5
     );
-    if (resyncPath && resyncPath.length >= 3) {
+    if (resyncPath && resyncPath.length >= 2) {
       const advancedWords = resyncPath.map((idx) => expectedWords[idx]);
       const finalIdx = resyncPath[resyncPath.length - 1];
       return {

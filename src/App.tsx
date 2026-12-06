@@ -1,19 +1,41 @@
 import {CheckCircle2} from 'lucide-react';
 import {AnimatePresence, motion, MotionConfig} from 'motion/react';
-import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {IOS_SCRIM_TRANSITION} from './lib/iosMotion';
 import {AutoScrollPill, type AutoScrollSpeed} from './components/AutoScrollPill';
-import {BookmarksFloatingPanel} from './components/BookmarksFloatingPanel';
 import {BottomControlDock, type DockAction} from './components/BottomControlDock';
-import {ContinuousMushafStage} from './components/ContinuousMushafStage';
-import {FloatingSettingsSheet} from './components/FloatingSettingsSheet';
 import {GenieMotionBox} from './components/GenieMotion';
 import {LiquidGlassSurface} from './components/LiquidGlassSurface';
 import {MotivationalBanner} from './components/MotivationalBanner';
 import {MushafSvgStage} from './components/MushafSvgStage';
-import {OnboardingStepOne} from './components/OnboardingStepOne';
-import {QuranSearchPanel} from './components/QuranSearchPanel';
-import {TafsirFloatingCard} from './components/TafsirFloatingCard';
+
+const BookmarksFloatingPanel = lazy(() =>
+  import('./components/BookmarksFloatingPanel').then((m) => ({default: m.BookmarksFloatingPanel}))
+);
+const ContinuousMushafStage = lazy(() =>
+  import('./components/ContinuousMushafStage').then((m) => ({default: m.ContinuousMushafStage}))
+);
+const FloatingSettingsSheet = lazy(() =>
+  import('./components/FloatingSettingsSheet').then((m) => ({default: m.FloatingSettingsSheet}))
+);
+const OnboardingStepOne = lazy(() =>
+  import('./components/OnboardingStepOne').then((m) => ({default: m.OnboardingStepOne}))
+);
+const QuranSearchPanel = lazy(() =>
+  import('./components/QuranSearchPanel').then((m) => ({default: m.QuranSearchPanel}))
+);
+const TafsirFloatingCard = lazy(() =>
+  import('./components/TafsirFloatingCard').then((m) => ({default: m.TafsirFloatingCard}))
+);
 import {MushafBackdropProvider} from './contexts/MushafBackdropContext';
 import {useOnlineStatus} from './hooks/usePWAInstall';
 import {createProgressBookmark} from './lib/bookmarks';
@@ -70,8 +92,8 @@ import {
   deleteBookmarkById,
   getAllBookmarks,
   loadPageResilient,
+  loadPageWordsTextResilient,
   loadReadingSettings,
-  loadTafsirResilient,
   MushafLruCache,
   saveBookmark,
   saveReadingSettings,
@@ -183,6 +205,36 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const [settingsSheetOpen, setSettingsSheetOpen] = useState<boolean>(false);
   const [introOpen, setIntroOpen] = useState<boolean>(false);
+  const [mountedModals, setMountedModals] = useState({
+    bookmarks: false,
+    search: false,
+    settings: false,
+    tafsir: false,
+  });
+
+  useEffect(() => {
+    if (bookmarksOpen && !mountedModals.bookmarks) {
+      setMountedModals((m) => (m.bookmarks ? m : {...m, bookmarks: true}));
+    }
+  }, [bookmarksOpen, mountedModals.bookmarks]);
+
+  useEffect(() => {
+    if (searchOpen && !mountedModals.search) {
+      setMountedModals((m) => (m.search ? m : {...m, search: true}));
+    }
+  }, [searchOpen, mountedModals.search]);
+
+  useEffect(() => {
+    if (settingsSheetOpen && !mountedModals.settings) {
+      setMountedModals((m) => (m.settings ? m : {...m, settings: true}));
+    }
+  }, [settingsSheetOpen, mountedModals.settings]);
+
+  useEffect(() => {
+    if (tafsirState !== null && !mountedModals.tafsir) {
+      setMountedModals((m) => (m.tafsir ? m : {...m, tafsir: true}));
+    }
+  }, [tafsirState, mountedModals.tafsir]);
 
   // Live streaming recitation word-tracking state
   const [reciteTrackActive, setReciteTrackActive] = useState<boolean>(false);
@@ -194,6 +246,8 @@ export default function App() {
   } | null>(null);
   const [reciteTrackAudioLevel, setReciteTrackAudioLevel] = useState<number>(0);
   const [trackedWord, setTrackedWord] = useState<MushafWordBox | null>(null);
+  const [trackedGlideDurationMs, setTrackedGlideDurationMs] = useState<number>(145);
+  const [reciteTrackLastText, setReciteTrackLastText] = useState<string>('');
 
   const streamerRef = useRef<RecitationAudioStreamer | null>(null);
   const trackerStateRef = useRef<WordTrackerState>(createInitialWordTrackerState());
@@ -202,6 +256,7 @@ export default function App() {
   const trackedPageKeyRef = useRef<string>('');
   const wordGlideQueueRef = useRef<MushafWordBox[]>([]);
   const glideTimerRef = useRef<number | null>(null);
+  const lastTranscriptDelayMsRef = useRef<number>(0);
   const trackedWordRef = useRef<MushafWordBox | null>(null);
   const reciteTrackActiveRef = useRef<boolean>(false);
 
@@ -951,21 +1006,45 @@ export default function App() {
     wordGlideQueueRef.current = [];
   }, []);
 
+  const computeAdaptiveStepMs = useCallback((remainingQueueLen: number): number => {
+    const asrDelay = lastTranscriptDelayMsRef.current;
+    // Heavy delay or large queue backlog -> speed up ~58-70% to catch up smoothly
+    if (remainingQueueLen >= 9 || asrDelay > 1750) return 44;
+    if (remainingQueueLen >= 6 || asrDelay > 1400) return 56;
+    if (remainingQueueLen >= 4) return 68;
+    // Moderate delay or small backlog -> speed up ~28-40%
+    if (remainingQueueLen >= 2 || asrDelay > 850) return 90;
+    if (remainingQueueLen === 1) return 112;
+    // Normal caught-up reading cadence -> calm liquid glide
+    return 145;
+  }, []);
+
   const pumpWordGlideQueue = useCallback(() => {
     glideTimerRef.current = null;
     if (!reciteTrackActiveRef.current) {
       wordGlideQueueRef.current = [];
       return;
     }
+    const prevWord = trackedWordRef.current;
     const nextWord = wordGlideQueueRef.current.shift();
     if (!nextWord) return;
+
+    const qLen = wordGlideQueueRef.current.length;
+    const stepMs = computeAdaptiveStepMs(qLen);
+    setTrackedGlideDurationMs(stepMs);
     applyActiveTrackedWord(nextWord);
-    if (wordGlideQueueRef.current.length > 0) {
-      const qLen = wordGlideQueueRef.current.length;
-      const stepDelay = qLen > 5 ? 35 : qLen > 2 ? 50 : 80;
-      glideTimerRef.current = window.setTimeout(pumpWordGlideQueue, stepDelay);
+
+    if (qLen > 0) {
+      const isLineWrap =
+        Boolean(prevWord) &&
+        prevWord!.page === nextWord.page &&
+        nextWord.rect.y - prevWord!.rect.y >=
+          Math.min(prevWord!.rect.height, nextWord.rect.height) * 0.45;
+      const speedRatio = Math.max(0.42, Math.min(1.1, stepMs / 145));
+      const holdMs = isLineWrap ? Math.round(270 * speedRatio) : stepMs;
+      glideTimerRef.current = window.setTimeout(pumpWordGlideQueue, holdMs);
     }
-  }, [applyActiveTrackedWord]);
+  }, [applyActiveTrackedWord, computeAdaptiveStepMs]);
 
   const enqueueTrackedWords = useCallback(
     (words: MushafWordBox[]) => {
@@ -999,6 +1078,7 @@ export default function App() {
       visibleAnchorPagesRef.current = [];
       trackedPageKeyRef.current = '';
       setTrackedWord(null);
+      setReciteTrackLastText('');
       setReciteTrackAudioLevel(0);
       setLivingGlassListening(false);
       setReciteTrackProgress(null);
@@ -1016,6 +1096,7 @@ export default function App() {
     clearWordGlideQueue();
     trackerStateRef.current = createInitialWordTrackerState();
     setTrackedWord(null);
+    setReciteTrackLastText('');
     setReciteTrackAudioLevel(0);
     setReciteTrackStatus('connecting');
     setReciteTrackProgress(null);
@@ -1049,19 +1130,34 @@ export default function App() {
       },
       onTranscript: (msg) => {
         if (!reciteTrackActiveRef.current || !msg.transcript) return;
+        const cleanTranscript = msg.transcript.trim();
+        if (cleanTranscript) {
+          setReciteTrackLastText(cleanTranscript);
+        }
+        if (typeof msg.latencyMs === 'number' && Number.isFinite(msg.latencyMs)) {
+          lastTranscriptDelayMsRef.current = msg.latencyMs;
+        }
         const words = visibleWordsRef.current;
         if (words.length === 0) return;
 
+        const prevCursorIdx = trackerStateRef.current.cursorIndex;
         const update = advanceWordTracker(
           trackerStateRef.current,
-          msg.transcript,
+          cleanTranscript,
           words,
           Date.now(),
           {visiblePages: visibleAnchorPagesRef.current}
         );
         trackerStateRef.current = update.state;
         if (update.matched && update.advancedWords.length > 0) {
-          enqueueTrackedWords(update.advancedWords);
+          const newCursorIdx = update.state.cursorIndex;
+          const sequentialBridge =
+            prevCursorIdx >= 0 &&
+            newCursorIdx > prevCursorIdx &&
+            newCursorIdx - prevCursorIdx <= 32
+              ? words.slice(prevCursorIdx + 1, newCursorIdx + 1)
+              : update.advancedWords;
+          enqueueTrackedWords(sequentialBridge);
         }
       },
       onError: (msg) => {
@@ -1108,87 +1204,137 @@ export default function App() {
       return currentPage < 604 ? [currentPage, currentPage + 1] : [currentPage];
     })();
 
+    const lookaheadPages = pages.filter((p) => !anchorPages.includes(p));
     const pageKey = pages.join(',');
+
+    const loadPageEstimated = async (p: number) => {
+      const [payload, textPayload] = await Promise.all([
+        fetchWithLru(p),
+        loadPageWordsTextResilient(p),
+      ]);
+      const estimated = buildEstimatedPageWordLayout(payload, textPayload.ayahs);
+      return {payload, estimated};
+    };
+
+    const applyPageResults = (
+      pageResults: Array<{
+        payload: MushafPagePayload;
+        estimated: ReturnType<typeof buildEstimatedPageWordLayout>;
+      }>
+    ) => {
+      if (cancelled || !reciteTrackActiveRef.current || pageResults.length === 0) return;
+
+      const combined: MushafWordBox[] = [];
+      for (const {estimated} of pageResults) {
+        for (const w of estimated.words) {
+          combined.push({...w, globalWordIndex: combined.length});
+        }
+      }
+
+      // Preserve anchored cursor if current tracked word stays on visible page(s); otherwise reset cleanly
+      const currentTrackedId = trackerStateRef.current.currentWord?.id;
+      const preservedIdx = currentTrackedId
+        ? combined.findIndex((w) => w.id === currentTrackedId)
+        : -1;
+
+      visibleWordsRef.current = combined;
+      visibleAnchorPagesRef.current = anchorPages;
+      trackedPageKeyRef.current = pageKey;
+
+      if (preservedIdx >= 0) {
+        trackerStateRef.current = {
+          ...trackerStateRef.current,
+          cursorIndex: preservedIdx,
+          currentWord: combined[preservedIdx],
+        };
+      } else if (currentTrackedId) {
+        clearWordGlideQueue();
+        trackerStateRef.current = createInitialWordTrackerState();
+        setTrackedWord(null);
+      }
+
+      // Refine word boxes against rendered SVG calligraphy ink in background without interrupting tracking
+      for (const {payload, estimated} of pageResults) {
+        void refinePageWordLayoutWithSvgInk(payload, estimated)
+          .then((refined) => {
+            if (
+              cancelled ||
+              !reciteTrackActiveRef.current ||
+              trackedPageKeyRef.current !== pageKey ||
+              !refined.refinedByInk
+            ) {
+              return;
+            }
+            const rectById = new Map(refined.words.map((w) => [w.id, w.rect]));
+            visibleWordsRef.current = visibleWordsRef.current.map((w) => {
+              const nextRect = rectById.get(w.id);
+              return nextRect ? {...w, rect: nextRect} : w;
+            });
+
+            const anchorId = trackerStateRef.current.currentWord?.id;
+            if (anchorId) {
+              const updatedAnchor = visibleWordsRef.current.find((w) => w.id === anchorId);
+              if (updatedAnchor) {
+                trackerStateRef.current = {
+                  ...trackerStateRef.current,
+                  currentWord: updatedAnchor,
+                };
+              }
+            }
+
+            setTrackedWord((prev) => {
+              if (!prev) return prev;
+              const nextRect = rectById.get(prev.id);
+              return nextRect ? {...prev, rect: nextRect} : prev;
+            });
+          })
+          .catch(() => {});
+      }
+    };
 
     void (async () => {
       try {
-        const pageResults = await Promise.all(
-          pages.map(async (p) => {
-            const [payload, tafsir] = await Promise.all([
-              fetchWithLru(p),
-              loadTafsirResilient(p),
-            ]);
-            const estimated = buildEstimatedPageWordLayout(payload, tafsir.ayahs);
-            return {payload, estimated};
-          })
-        );
+        // Phase 1: Immediately load visible anchor page(s) so word tracking activates with zero lookahead wait
+        const anchorSettled = await Promise.allSettled(anchorPages.map(loadPageEstimated));
         if (cancelled || !reciteTrackActiveRef.current) return;
 
-        const combined: MushafWordBox[] = [];
-        for (const {estimated} of pageResults) {
-          for (const w of estimated.words) {
-            combined.push({...w, globalWordIndex: combined.length});
+        const anchorResults = anchorSettled
+          .filter(
+            (
+              r
+            ): r is PromiseFulfilledResult<{
+              payload: MushafPagePayload;
+              estimated: ReturnType<typeof buildEstimatedPageWordLayout>;
+            }> => r.status === 'fulfilled'
+          )
+          .map((r) => r.value);
+
+        if (anchorResults.length > 0) {
+          applyPageResults(anchorResults);
+        }
+
+        // Phase 2: Quietly load next-page lookahead in the background for seamless page-turn spillover
+        if (lookaheadPages.length > 0) {
+          const lookaheadSettled = await Promise.allSettled(lookaheadPages.map(loadPageEstimated));
+          if (cancelled || !reciteTrackActiveRef.current) return;
+
+          const lookaheadResults = lookaheadSettled
+            .filter(
+              (
+                r
+              ): r is PromiseFulfilledResult<{
+                payload: MushafPagePayload;
+                estimated: ReturnType<typeof buildEstimatedPageWordLayout>;
+              }> => r.status === 'fulfilled'
+            )
+            .map((r) => r.value);
+
+          if (lookaheadResults.length > 0) {
+            const orderedResults = [...anchorResults, ...lookaheadResults].sort(
+              (a, b) => a.payload.page - b.payload.page
+            );
+            applyPageResults(orderedResults);
           }
-        }
-
-        // Preserve anchored cursor if current tracked word stays on visible page(s); otherwise reset cleanly
-        const currentTrackedId = trackerStateRef.current.currentWord?.id;
-        const preservedIdx = currentTrackedId
-          ? combined.findIndex((w) => w.id === currentTrackedId)
-          : -1;
-
-        visibleWordsRef.current = combined;
-        visibleAnchorPagesRef.current = anchorPages;
-        trackedPageKeyRef.current = pageKey;
-
-        if (preservedIdx >= 0) {
-          trackerStateRef.current = {
-            ...trackerStateRef.current,
-            cursorIndex: preservedIdx,
-            currentWord: combined[preservedIdx],
-          };
-        } else if (currentTrackedId) {
-          clearWordGlideQueue();
-          trackerStateRef.current = createInitialWordTrackerState();
-          setTrackedWord(null);
-        }
-
-        // Refine word boxes against rendered SVG calligraphy ink in background without interrupting tracking
-        for (const {payload, estimated} of pageResults) {
-          void refinePageWordLayoutWithSvgInk(payload, estimated)
-            .then((refined) => {
-              if (
-                cancelled ||
-                !reciteTrackActiveRef.current ||
-                trackedPageKeyRef.current !== pageKey ||
-                !refined.refinedByInk
-              ) {
-                return;
-              }
-              const rectById = new Map(refined.words.map((w) => [w.id, w.rect]));
-              visibleWordsRef.current = visibleWordsRef.current.map((w) => {
-                const nextRect = rectById.get(w.id);
-                return nextRect ? {...w, rect: nextRect} : w;
-              });
-
-              const anchorId = trackerStateRef.current.currentWord?.id;
-              if (anchorId) {
-                const updatedAnchor = visibleWordsRef.current.find((w) => w.id === anchorId);
-                if (updatedAnchor) {
-                  trackerStateRef.current = {
-                    ...trackerStateRef.current,
-                    currentWord: updatedAnchor,
-                  };
-                }
-              }
-
-              setTrackedWord((prev) => {
-                if (!prev) return prev;
-                const nextRect = rectById.get(prev.id);
-                return nextRect ? {...prev, rect: nextRect} : prev;
-              });
-            })
-            .catch(() => {});
         }
       } catch {
         // Keep current visible word list if offline and a neighbor page isn't cached
@@ -1304,11 +1450,14 @@ export default function App() {
         </span>
       </motion.div>
 
-      {/* Brief non-blocking confirmation toast or live model download counter */}
+      {/* Brief non-blocking confirmation toast or live recitation tracking glass pill */}
       <AnimatePresence>
-        {reciteTrackActive && reciteTrackStatus === 'loading_model' ? (
+        {reciteTrackActive &&
+        (reciteTrackStatus === 'connecting' ||
+          reciteTrackStatus === 'loading_model' ||
+          (reciteTrackStatus === 'listening' && !bookmarkToast)) ? (
           <div
-            key="recite-model-loading-backdrop"
+            key="recite-track-glass-backdrop"
             dir={strings.dir}
             className="fixed inset-x-0 top-9 z-50 px-4 flex justify-center pointer-events-none"
           >
@@ -1321,38 +1470,75 @@ export default function App() {
               style={{color: LIQUID_GLASS.textPrimary}}
               className="liquid-glass-lens lg-rim-edge relative rounded-full border overflow-hidden max-w-full"
             >
-              <LiquidGlassSurface performanceProfile={performanceProfile} tier="lens" cornerRadius="pill" />
-              <div className="relative z-10 px-4 py-2 flex items-center gap-2 text-xs font-semibold whitespace-nowrap">
-                <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
-                <span>{isRtlUi ? 'جاري تحميل النموذج' : 'Loading Quran model'}</span>
-                <span
-                  style={{color: LIQUID_GLASS.textPrimary}}
-                  className="tabular-nums font-bold px-1.5 py-0.5 rounded-full bg-white/10"
-                >
-                  {isRtlUi
-                    ? `${toArabicIndic(reciteTrackProgress?.progress ?? 0)}٪`
-                    : `${reciteTrackProgress?.progress ?? 0}%`}
-                </span>
-                {reciteTrackProgress?.totalBytes && reciteTrackProgress.totalBytes > 0 ? (
-                  <span
-                    style={{color: LIQUID_GLASS.textSecondary}}
-                    className="tabular-nums text-[11px] font-medium"
-                  >
-                    {isRtlUi
-                      ? `(${toArabicIndic(Math.round((reciteTrackProgress.loadedBytes ?? 0) / 1048576))} / ${toArabicIndic(Math.round(reciteTrackProgress.totalBytes / 1048576))} م.ب)`
-                      : `(${Math.round((reciteTrackProgress.loadedBytes ?? 0) / 1048576)}/${Math.round(reciteTrackProgress.totalBytes / 1048576)} MB)`}
+              <LiquidGlassSurface
+                performanceProfile={performanceProfile}
+                tier="lens"
+                cornerRadius="pill"
+                audioActivity={reciteTrackStatus === 'listening' ? reciteTrackAudioLevel : 0}
+              />
+              {reciteTrackStatus === 'connecting' ? (
+                <div className="relative z-10 px-4 py-2 flex items-center gap-2 text-xs font-semibold whitespace-nowrap">
+                  <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                  <span>
+                    {isRtlUi ? 'جاري تهيئة متابعة التلاوة...' : 'Preparing live recitation...'}
                   </span>
-                ) : null}
-              </div>
-              <div
-                aria-hidden="true"
-                className="relative z-10 h-[2px] bg-white/10 w-full"
-              >
-                <div
-                  className="h-full bg-amber-300/80 transition-[width] duration-150"
-                  style={{width: `${Math.max(2, reciteTrackProgress?.progress ?? 0)}%`}}
-                />
-              </div>
+                </div>
+              ) : reciteTrackStatus === 'loading_model' ? (
+                <>
+                  <div className="relative z-10 px-4 py-2 flex items-center gap-2 text-xs font-semibold whitespace-nowrap">
+                    <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                    <span>{isRtlUi ? 'جاري تحميل النموذج' : 'Loading Quran model'}</span>
+                    <span
+                      style={{color: LIQUID_GLASS.textPrimary}}
+                      className="tabular-nums font-bold px-1.5 py-0.5 rounded-full bg-white/10"
+                    >
+                      {isRtlUi
+                        ? `${toArabicIndic(reciteTrackProgress?.progress ?? 0)}٪`
+                        : `${reciteTrackProgress?.progress ?? 0}%`}
+                    </span>
+                    {reciteTrackProgress?.totalBytes && reciteTrackProgress.totalBytes > 0 ? (
+                      <span
+                        style={{color: LIQUID_GLASS.textSecondary}}
+                        className="tabular-nums text-[11px] font-medium"
+                      >
+                        {isRtlUi
+                          ? `(${toArabicIndic(Math.round((reciteTrackProgress.loadedBytes ?? 0) / 1048576))} / ${toArabicIndic(Math.round(reciteTrackProgress.totalBytes / 1048576))} م.ب)`
+                          : `(${Math.round((reciteTrackProgress.loadedBytes ?? 0) / 1048576)}/${Math.round(reciteTrackProgress.totalBytes / 1048576)} MB)`}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div
+                    aria-hidden="true"
+                    className="relative z-10 h-[2px] bg-white/10 w-full"
+                  >
+                    <div
+                      className="h-full bg-amber-300/80 transition-[width] duration-150"
+                      style={{width: `${Math.max(2, reciteTrackProgress?.progress ?? 0)}%`}}
+                    />
+                  </div>
+                </>
+              ) : (
+                <div className="relative z-10 px-4 py-1.5 flex items-center gap-2 text-xs font-semibold max-w-[88vw]">
+                  <span
+                    className="inline-block w-2 h-2 rounded-full bg-emerald-400 shrink-0 transition-transform duration-100"
+                    style={{
+                      transform: `scale(${(1 + reciteTrackAudioLevel * 0.55).toFixed(2)})`,
+                      boxShadow: '0 0 8px rgba(52, 211, 153, 0.75)',
+                    }}
+                  />
+                  <span className="truncate">
+                    {trackedWord
+                      ? isRtlUi
+                        ? `يتابع: ${trackedWord.text}`
+                        : `Tracking: ${trackedWord.text}`
+                      : reciteTrackLastText
+                        ? `«${reciteTrackLastText.length > 34 ? reciteTrackLastText.slice(-34) : reciteTrackLastText}»`
+                        : isRtlUi
+                          ? 'نموذج التلاوة نشط · يستمع الآن...'
+                          : 'Quran model active · Listening...'}
+                  </span>
+                </div>
+              )}
             </GenieMotionBox>
           </div>
         ) : bookmarkToast ? (
@@ -1387,36 +1573,67 @@ export default function App() {
       {/* Main Reading Viewport: always authentic RTL Mushaf navigation & typography */}
       <main dir="rtl" className="w-full h-full">
         {isContinuousStage ? (
-          <ContinuousMushafStage
-            initialPage={continuousEntryPage}
-            initialIntraPageRatio={continuousEntryRatio}
-            jumpRequest={continuousJump}
-            theme={theme}
-            mushafEdition={settings.mushafEdition}
-            zoom={settings.zoom}
-            fitMode={settings.fitMode}
-            performanceProfile={performanceProfile}
-            highlightedAyah={continuousHighlight}
-            contextMenuTarget={continuousContextMenu}
-            trackedWord={reciteTrackActive ? trackedWord : null}
-            trackedAudioLevel={reciteTrackAudioLevel}
-            stepHandlerRef={continuousStepRef}
-            fetchPage={fetchWithLru}
-            onReadingPositionChange={handleContinuousReadingPositionChange}
-            onQuickTap={handleQuickTapAyah}
-            onLongPressAyah={handleContinuousLongPressAyah}
-            onSaveBookmark={handleContinuousSaveBookmark}
-            onOpenTafsir={handleContinuousOpenTafsir}
-          />
+          <Suspense
+            fallback={
+              <div
+                dir={strings.dir}
+                className="w-full h-full flex flex-col items-center justify-center gap-3.5 select-none"
+              >
+                <div
+                  className="w-9 h-9 rounded-full border-2 border-amber-600/30 border-t-amber-400 animate-spin"
+                  aria-hidden="true"
+                />
+              </div>
+            }
+          >
+            <ContinuousMushafStage
+              initialPage={continuousEntryPage}
+              initialIntraPageRatio={continuousEntryRatio}
+              jumpRequest={continuousJump}
+              theme={theme}
+              mushafEdition={settings.mushafEdition}
+              zoom={settings.zoom}
+              fitMode={settings.fitMode}
+              performanceProfile={performanceProfile}
+              highlightedAyah={continuousHighlight}
+              contextMenuTarget={continuousContextMenu}
+              trackedWord={reciteTrackActive ? trackedWord : null}
+              trackedAudioLevel={reciteTrackAudioLevel}
+              trackedGlideDurationMs={trackedGlideDurationMs}
+              stepHandlerRef={continuousStepRef}
+              fetchPage={fetchWithLru}
+              onReadingPositionChange={handleContinuousReadingPositionChange}
+              onQuickTap={handleQuickTapAyah}
+              onLongPressAyah={handleContinuousLongPressAyah}
+              onSaveBookmark={handleContinuousSaveBookmark}
+              onOpenTafsir={handleContinuousOpenTafsir}
+            />
+          </Suspense>
         ) : (
           <>
             {loading && !pageData && (
               <div
                 dir={strings.dir}
-                style={{color: theme.muted}}
-                className="w-full h-full flex items-center justify-center text-sm"
+                className="w-full h-full flex flex-col items-center justify-center gap-3.5 select-none"
               >
-                {strings.margins.loadingPage} {fmtUiNum(currentPage)}...
+                <div
+                  className="w-9 h-9 rounded-full border-2 border-amber-600/30 border-t-amber-400 animate-spin"
+                  aria-hidden="true"
+                />
+                <div className="flex flex-col items-center gap-1 text-center">
+                  <span
+                    style={{color: theme.ink}}
+                    className="text-sm font-semibold tracking-wide"
+                  >
+                    {strings.margins.loadingPage} {fmtUiNum(currentPage)}
+                  </span>
+                  <span
+                    style={{color: theme.muted}}
+                    className="text-xs"
+                  >
+                    بوصلة — مصحف المدينة المنورة
+                  </span>
+                </div>
               </div>
             )}
 
@@ -1457,6 +1674,7 @@ export default function App() {
                 interactionMode={interactionMode}
                 trackedWord={reciteTrackActive ? trackedWord : null}
                 trackedAudioLevel={reciteTrackAudioLevel}
+                trackedGlideDurationMs={trackedGlideDurationMs}
                 onViewportLayoutChange={handleViewportLayoutChange}
                 onZoomPanChange={handleZoomPanChange}
                 onInteractionModeChange={handleInteractionModeChange}
@@ -1525,131 +1743,111 @@ export default function App() {
       />
 
       {/* Saved Progress Bookmarks & Khatmah Manager anchored above dock */}
-      <BookmarksFloatingPanel
-        open={bookmarksOpen}
-        bookmarks={bookmarks}
-        currentPosition={readingPosition}
-        performanceProfile={performanceProfile}
-        khatmahPlan={khatmahPlan}
-        strings={strings}
-        onSaveCurrentPosition={() => {
-          const pos = readingPositionRef.current;
-          void handleSaveBookmarkFromAyah(pos.page, {
-            surahNumber: pos.surahNumber,
-            ayahNumber: pos.ayahNumber,
-            x: 0,
-            y: 0,
-            polygon: '',
-          });
-        }}
-        onJumpToBookmark={handleJumpToBookmark}
-        onDeleteBookmark={(id) => {
-          void handleDeleteBookmark(id);
-        }}
-        onJumpToPage={(page) => handleJumpToTarget({page})}
-        onStartKhatmahPlan={handleStartKhatmahPlan}
-        onCompleteTodayKhatmah={handleCompleteTodayKhatmah}
-        onResetKhatmahPlan={handleResetKhatmahPlan}
-        onClose={() => setBookmarksOpen(false)}
-      />
+      {(mountedModals.bookmarks || bookmarksOpen) && (
+        <Suspense fallback={null}>
+          <BookmarksFloatingPanel
+            open={bookmarksOpen}
+            bookmarks={bookmarks}
+            currentPosition={readingPosition}
+            performanceProfile={performanceProfile}
+            khatmahPlan={khatmahPlan}
+            strings={strings}
+            onSaveCurrentPosition={() => {
+              const pos = readingPositionRef.current;
+              void handleSaveBookmarkFromAyah(pos.page, {
+                surahNumber: pos.surahNumber,
+                ayahNumber: pos.ayahNumber,
+                x: 0,
+                y: 0,
+                polygon: '',
+              });
+            }}
+            onJumpToBookmark={handleJumpToBookmark}
+            onDeleteBookmark={(id) => {
+              void handleDeleteBookmark(id);
+            }}
+            onJumpToPage={(page) => handleJumpToTarget({page})}
+            onStartKhatmahPlan={handleStartKhatmahPlan}
+            onCompleteTodayKhatmah={handleCompleteTodayKhatmah}
+            onResetKhatmahPlan={handleResetKhatmahPlan}
+            onClose={() => setBookmarksOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Quran Search Panel anchored above dock */}
-      <QuranSearchPanel
-        open={searchOpen}
-        currentPage={currentPage}
-        performanceProfile={performanceProfile}
-        strings={strings}
-        onJumpToTarget={handleJumpToTarget}
-        onClose={() => setSearchOpen(false)}
-      />
-
-      {/* Continuous Vertical Auto-Scroll Speed & Pause/Resume Controller */}
-      <AutoScrollPill
-        active={autoScrollActive}
-        running={autoScrollRunning}
-        speedLevel={autoScrollSpeed}
-        canScrollVertically={true}
-        bottomOffsetClass={autoScrollBottomOffset}
-        performanceProfile={performanceProfile}
-        strings={strings}
-        onStepVerticalScroll={handleStepContinuousScroll}
-        onToggleRunning={() => setAutoScrollRunning((r) => !r)}
-        onChangeSpeed={(lvl) => setAutoScrollSpeed(lvl)}
-        onClose={exitContinuousAutoScroll}
-      />
+      {(mountedModals.search || searchOpen) && (
+        <Suspense fallback={null}>
+          <QuranSearchPanel
+            open={searchOpen}
+            currentPage={currentPage}
+            performanceProfile={performanceProfile}
+            strings={strings}
+            onJumpToTarget={handleJumpToTarget}
+            onClose={() => setSearchOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Floating settings sub-panel anchored above dock */}
-      <FloatingSettingsSheet
-        open={settingsSheetOpen}
-        currentPage={currentPage}
-        settings={settings}
-        performanceProfile={performanceProfile}
-        appLanguage={appLanguage}
-        strings={strings}
-        onChangeAppLanguage={handleChangeAppLanguage}
-        onUpdateSettings={updateSettings}
-        onUpdatePerformanceProfile={(nextProfile) => {
-          savePerformanceProfile(nextProfile);
-          setPerformanceProfile(nextProfile);
-        }}
-        onSetZoomLevel={handleSetZoomFromSlider}
-        onSelectPage={(p) => handleJumpToTarget({page: p})}
-        onRestartIntro={() => {
-          clearOnboardingStep1();
-          setIntroOpen(true);
-        }}
-        onClose={() => setSettingsSheetOpen(false)}
-      />
+      {(mountedModals.settings || settingsSheetOpen) && (
+        <Suspense fallback={null}>
+          <FloatingSettingsSheet
+            open={settingsSheetOpen}
+            currentPage={currentPage}
+            settings={settings}
+            performanceProfile={performanceProfile}
+            appLanguage={appLanguage}
+            strings={strings}
+            onChangeAppLanguage={handleChangeAppLanguage}
+            onUpdateSettings={updateSettings}
+            onUpdatePerformanceProfile={(nextProfile) => {
+              savePerformanceProfile(nextProfile);
+              setPerformanceProfile(nextProfile);
+            }}
+            onSetZoomLevel={handleSetZoomFromSlider}
+            onSelectPage={(p) => handleJumpToTarget({page: p})}
+            onRestartIntro={() => {
+              clearOnboardingStep1();
+              setIntroOpen(true);
+            }}
+            onClose={() => setSettingsSheetOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Tafsir Al-Muyassar or Trusted Foreign Translation floating card */}
-      <TafsirFloatingCard
-        page={tafsirState?.page ?? currentPage}
-        ayah={tafsirState?.ayah ?? null}
-        performanceProfile={performanceProfile}
-        tafsirLanguageMode={settings.tafsirLanguageMode}
-        foreignTranslationEdition={settings.foreignTranslationEdition}
-        strings={strings}
-        onClose={() => setTafsirState(null)}
-      />
-
-      {/* Focused Night Mode hardware-safe dimming veil (dims Mushaf evenly while keeping semicircular controls usable) */}
-      <AnimatePresence>
-        {settings.focusedNightMode && (
-          <motion.div
-            key="focused-night-veil"
-            aria-hidden="true"
-            initial={{opacity: 0}}
-            animate={{opacity: nightOverlayOpacity}}
-            exit={{opacity: 0}}
-            transition={IOS_SCRIM_TRANSITION}
-            className="pointer-events-none fixed inset-0 z-30 bg-black"
+      {(mountedModals.tafsir || tafsirState !== null) && (
+        <Suspense fallback={null}>
+          <TafsirFloatingCard
+            page={tafsirState?.page ?? currentPage}
+            ayah={tafsirState?.ayah ?? null}
+            performanceProfile={performanceProfile}
+            tafsirLanguageMode={settings.tafsirLanguageMode}
+            foreignTranslationEdition={settings.foreignTranslationEdition}
+            strings={strings}
+            onClose={() => setTafsirState(null)}
           />
-        )}
-      </AnimatePresence>
-
-      <MotivationalBanner
-        open={showMotivationalBanner}
-        motivation={readingMotivation}
-        performanceProfile={performanceProfile}
-        strings={strings}
-        onDismiss={() => setMotivationBannerDismissed(true)}
-      />
+        </Suspense>
+      )}
 
       {/* Intro Replay Modal (Country & Language Selector) */}
       <AnimatePresence>
         {introOpen && (
-          <OnboardingStepOne
-            key="onboarding-step-one"
-            initialLanguage={appLanguage}
-            performanceProfile={performanceProfile}
-            onConfirm={(selectedLang) => {
-              handleChangeAppLanguage(selectedLang);
-              updateSettings(resolveTafsirPatchForLanguage(selectedLang));
-              markOnboardingStep1Completed();
-              setIntroOpen(false);
-            }}
-            onDismiss={() => setIntroOpen(false)}
-          />
+          <Suspense fallback={null}>
+            <OnboardingStepOne
+              key="onboarding-step-one"
+              initialLanguage={appLanguage}
+              performanceProfile={performanceProfile}
+              onConfirm={(selectedLang) => {
+                handleChangeAppLanguage(selectedLang);
+                updateSettings(resolveTafsirPatchForLanguage(selectedLang));
+                markOnboardingStep1Completed();
+                setIntroOpen(false);
+              }}
+              onDismiss={() => setIntroOpen(false)}
+            />
+          </Suspense>
         )}
       </AnimatePresence>
     </div>

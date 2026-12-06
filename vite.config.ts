@@ -11,5 +11,15 @@ export default defineConfig({
   server: {
     hmr: false,
     watch: null,
+    warmup: {
+      clientFiles: ['./src/main.tsx', './src/App.tsx', './src/index.css'],
+    },
+  },
+  environments: {
+    client: {
+      dev: {
+        sourcemap: false,
+      },
+    },
   },
 });

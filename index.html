@@ -112,7 +112,40 @@
     </noscript>
   </head>
   <body style="background-color:#141412;color:#E5DEC9" class="bg-[#141412] text-[#E5DEC9] antialiased overflow-hidden select-none">
-    <div id="root"></div>
+    <div id="root">
+      <div id="boslah-boot-shell" style="width:100%;height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background-color:#141412;color:#E5DEC9;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:24px;box-sizing:border-box;">
+        <div style="width:36px;height:36px;border-radius:9999px;border:2px solid rgba(217,119,6,0.28);border-top-color:#fbbf24;animation:boslahSpin 0.8s linear infinite;"></div>
+        <div id="boslah-boot-status" style="font-size:14px;font-weight:600;letter-spacing:0.01em;color:#E5DEC9;">جاري فتح المصحف...</div>
+        <div style="font-size:12px;color:#A89F8D;">بوصلة — بوصلتك للخير</div>
+        <button id="boslah-boot-retry" type="button" onclick="window.location.reload()" style="display:none;margin-top:8px;padding:10px 20px;border-radius:9999px;border:1px solid rgba(229,222,201,0.25);background:rgba(255,255,255,0.08);color:#E5DEC9;font-size:12px;font-weight:600;cursor:pointer;">إعادة المحاولة</button>
+      </div>
+      <style>@keyframes boslahSpin{to{transform:rotate(360deg)}}</style>
+    </div>
+    <script>
+      (function () {
+        function showBootRetry(msg) {
+          var shell = document.getElementById('boslah-boot-shell');
+          if (!shell) return;
+          var st = document.getElementById('boslah-boot-status');
+          var btn = document.getElementById('boslah-boot-retry');
+          if (st && msg) st.textContent = msg;
+          if (btn) btn.style.display = 'inline-block';
+        }
+        window.addEventListener('error', function (ev) {
+          var shell = document.getElementById('boslah-boot-shell');
+          if (!shell) return;
+          var msg = (ev && (ev.message || (ev.error && ev.error.message))) || '';
+          if (msg && msg.indexOf('WebSocket') === -1 && msg.indexOf('vite-hmr') === -1) {
+            showBootRetry('تعذر إكمال التحميل: ' + msg);
+          }
+        });
+        setTimeout(function () {
+          if (document.getElementById('boslah-boot-shell')) {
+            showBootRetry('يستغرق التحميل وقتاً أطول من المعتاد...');
+          }
+        }, 10000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

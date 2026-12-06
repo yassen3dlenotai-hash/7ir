@@ -23,7 +23,7 @@ const DEFAULT_SETTINGS: ReadingSettings = {
   zoom: 1,
   showMarginalIndicators: true,
   fitMode: 'contain',
-  displayMode: 'spread',
+  displayMode: 'single',
   tasmeeMode: false,
   keepScreenAwake: false,
   focusedNightMode: false,
@@ -32,27 +32,46 @@ const DEFAULT_SETTINGS: ReadingSettings = {
   foreignTranslationEdition: 'en.sahih',
 };
 
+let dbPromise: Promise<IDBDatabase> | null = null;
+
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_PAGES)) {
-        db.createObjectStore(STORE_PAGES, {keyPath: 'page'});
+  if (typeof indexedDB === 'undefined') {
+    return Promise.reject(new Error('IndexedDB not supported'));
+  }
+  if (!dbPromise) {
+    dbPromise = new Promise((resolve, reject) => {
+      try {
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE_PAGES)) {
+            db.createObjectStore(STORE_PAGES, {keyPath: 'page'});
+          }
+          if (!db.objectStoreNames.contains(STORE_TAFSIR)) {
+            db.createObjectStore(STORE_TAFSIR, {keyPath: 'page'});
+          }
+          if (!db.objectStoreNames.contains(STORE_META)) {
+            db.createObjectStore(STORE_META, {keyPath: 'key'});
+          }
+          if (!db.objectStoreNames.contains(STORE_BOOKMARKS)) {
+            db.createObjectStore(STORE_BOOKMARKS, {keyPath: 'id'});
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => {
+          dbPromise = null;
+          reject(req.error);
+        };
+        req.onblocked = () => {
+          console.warn('IndexedDB database upgrade blocked');
+        };
+      } catch (err) {
+        dbPromise = null;
+        reject(err);
       }
-      if (!db.objectStoreNames.contains(STORE_TAFSIR)) {
-        db.createObjectStore(STORE_TAFSIR, {keyPath: 'page'});
-      }
-      if (!db.objectStoreNames.contains(STORE_META)) {
-        db.createObjectStore(STORE_META, {keyPath: 'key'});
-      }
-      if (!db.objectStoreNames.contains(STORE_BOOKMARKS)) {
-        db.createObjectStore(STORE_BOOKMARKS, {keyPath: 'id'});
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
+    });
+  }
+  return dbPromise;
 }
 
 async function computeSha256Hex(text: string): Promise<string> {
@@ -206,50 +225,122 @@ async function safeReadFetchJson<T>(res: Response, errorLabel: string): Promise<
   return safeParseJsonText<T>(raw, errorLabel);
 }
 
+async function fetchWithRateRetry(url: string): Promise<Response> {
+  let lastRes: Response | null = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await fetch(url);
+    lastRes = res;
+    if (res.status !== 429 && res.status !== 503) {
+      return res;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 650 * (attempt + 1)));
+  }
+  return lastRes!;
+}
+
+const inFlightWordsText = new Map<number, Promise<TafsirPagePayload>>();
+
+const QURAN_SVG_CDN_ENDPOINTS = [
+  'https://cdn.jsdelivr.net/gh/quran-ws/quran-svg@main/mushafs/hafs/kfqc',
+  'https://raw.githubusercontent.com/quran-ws/quran-svg/main/mushafs/hafs/kfqc',
+];
+
+async function fetchFromCdnWithFallback(relPath: string): Promise<Response> {
+  const attempts = QURAN_SVG_CDN_ENDPOINTS.map(async (base) => {
+    const res = await fetch(`${base}/${relPath}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res;
+  });
+  try {
+    return await Promise.any(attempts);
+  } catch {
+    for (const base of QURAN_SVG_CDN_ENDPOINTS) {
+      try {
+        const res = await fetch(`${base}/${relPath}`);
+        if (res.ok) return res;
+      } catch {}
+    }
+    throw new Error(`تعذر تنزيل بيانات المصحف: ${relPath}`);
+  }
+}
+
+const inFlightPages = new Map<number, Promise<MushafPagePayload>>();
+
 /**
- * Fetches an untouched original King Fahd Clean Mushaf SVG page with SHA-256 parity verification:
- * 1. IndexedDB local cache (verified against stored sha256Svg)
- * 2. Direct upstream fetch from quran-ws/quran-svg raw vector files
+ * Fetches an authentic King Fahd Clean Mushaf SVG page with multi-CDN resilience and instant offline cache:
+ * 1. IndexedDB local cache (instant return without blocking crypto hashing)
+ * 2. Parallel multi-CDN fetch (fastest edge server wins)
  */
 export async function loadPageResilient(page: number): Promise<MushafPagePayload> {
-  const local = await getOfflinePage(page);
-  if (local && local.svg.includes('<svg') && Array.isArray(local.ayahs)) {
-    if (!local.sha256Svg) {
-      return local;
+  const existing = inFlightPages.get(page);
+  if (existing) return existing;
+
+  const task = (async (): Promise<MushafPagePayload> => {
+    // 1. Try offline cache first with a short 150ms race so cold/blocked IDB never stalls network
+    try {
+      const local = await Promise.race([
+        getOfflinePage(page),
+        new Promise<null>((r) => setTimeout(() => r(null), 150)),
+      ]);
+      if (
+        local &&
+        typeof local.svg === 'string' &&
+        local.svg.includes('<svg') &&
+        Array.isArray(local.ayahs)
+      ) {
+        return local;
+      }
+    } catch {
+      // Ignore cache read errors and proceed to CDN
     }
-    const digest = await computeSha256Hex(local.svg);
-    if (!digest || digest === local.sha256Svg) {
-      return local;
-    }
+    const code = String(page).padStart(3, '0');
+    const [svgRes, jsonRes] = await Promise.all([
+      fetchFromCdnWithFallback(`svg/${code}.svg`),
+      fetchFromCdnWithFallback(`json/${code}.json`),
+    ]);
+
+    const svg = await svgRes.text();
+    const jsonRaw = await jsonRes.text();
+    const parsedAyahs = await safeParseJsonText<MushafPagePayload['ayahs']>(
+      jsonRaw,
+      `تعذر قراءة بيانات إحداثيات الصفحة ${page}`
+    );
+
+    const payload: MushafPagePayload = {
+      page,
+      svg,
+      ayahs: parsedAyahs,
+      sha256Svg: '',
+      sha256Json: '',
+      cached: false,
+    };
+
+    // Save to IndexedDB and compute verification hashes asynchronously in background
+    void (async () => {
+      try {
+        const [shaSvg, shaJson] = await Promise.all([
+          computeSha256Hex(svg),
+          computeSha256Hex(jsonRaw),
+        ]);
+        await saveOfflinePage({
+          ...payload,
+          sha256Svg: shaSvg,
+          sha256Json: shaJson,
+        });
+      } catch {
+        // Ignore background offline save errors
+      }
+    })();
+
+    return payload;
+  })();
+
+  inFlightPages.set(page, task);
+  try {
+    return await task;
+  } finally {
+    inFlightPages.delete(page);
   }
-
-  const code = String(page).padStart(3, '0');
-  const [svgRes, jsonRes] = await Promise.all([
-    fetch(`${QURAN_SVG_HAFS_UPSTREAM}/svg/${code}.svg`),
-    fetch(`${QURAN_SVG_HAFS_UPSTREAM}/json/${code}.json`),
-  ]);
-
-  if (!svgRes.ok || !jsonRes.ok) {
-    throw new Error(`تعذر تحميل صفحة المصحف رقم ${page}`);
-  }
-
-  const svg = await svgRes.text();
-  const jsonRaw = await jsonRes.text();
-  const parsedAyahs = await safeParseJsonText<MushafPagePayload['ayahs']>(
-    jsonRaw,
-    `تعذر قراءة بيانات إحداثيات الصفحة ${page}`
-  );
-  const payload: MushafPagePayload = {
-    page,
-    svg,
-    ayahs: parsedAyahs,
-    sha256Svg: await computeSha256Hex(svg),
-    sha256Json: await computeSha256Hex(jsonRaw),
-    cached: false,
-  };
-
-  await saveOfflinePage(payload);
-  return payload;
 }
 
 /**
@@ -327,6 +418,97 @@ export async function loadTafsirResilient(page: number): Promise<TafsirPagePaylo
   };
   await saveOfflineTafsir(payload);
   return payload;
+}
+
+/**
+ * Fast page-text loader for live recitation tracking:
+ * 1. Returns offline Tafsir/Uthmani payload immediately if cached.
+ * 2. Checks lightweight uthmani-only IndexedDB cache in STORE_META.
+ * 3. Fetches ONLY quran-uthmani (single request, no ar.muyassar wait) and caches in STORE_META.
+ */
+export async function loadPageWordsTextResilient(page: number): Promise<TafsirPagePayload> {
+  const localTafsir = await getOfflineTafsir(page);
+  if (localTafsir && Array.isArray(localTafsir.ayahs) && localTafsir.ayahs.length > 0) {
+    return localTafsir;
+  }
+
+  const cacheKey = `uthmani:${page}`;
+  try {
+    const db = await openDb();
+    const cached = await new Promise<{key: string; value: TafsirPagePayload} | null>(
+      (resolve, reject) => {
+        const tx = db.transaction(STORE_META, 'readonly');
+        const req = tx.objectStore(STORE_META).get(cacheKey);
+        req.onsuccess = () =>
+          resolve((req.result as {key: string; value: TafsirPagePayload}) ?? null);
+        req.onerror = () => reject(req.error);
+      }
+    );
+    if (cached?.value && Array.isArray(cached.value.ayahs) && cached.value.ayahs.length > 0) {
+      return cached.value;
+    }
+  } catch {
+    // Ignore cache read error and fetch from network
+  }
+
+  const existing = inFlightWordsText.get(page);
+  if (existing) return existing;
+
+  const task = (async (): Promise<TafsirPagePayload> => {
+    const uthmaniRes = await fetchWithRateRetry(`${ALQURAN_UPSTREAM}/page/${page}/quran-uthmani`);
+    if (!uthmaniRes.ok) {
+      throw new Error(`تعذر تحميل نص آيات الصفحة ${page}`);
+    }
+
+    const uthmaniJson = await safeReadFetchJson<{
+      data?: {
+        ayahs?: Array<{
+          number: number;
+          numberInSurah: number;
+          text: string;
+          surah: {number: number; name: string};
+        }>;
+      };
+    }>(uthmaniRes, `تعذر قراءة نص آيات الصفحة ${page}`);
+
+    const uAyahs = uthmaniJson?.data?.ayahs ?? [];
+    const ayahs = uAyahs.map((item) => ({
+      globalNumber: item.number,
+      surahNumber: item.surah.number,
+      surahName: item.surah.name,
+      ayahNumber: item.numberInSurah,
+      text: item.text,
+      tafsirMuyassar: '',
+    }));
+
+    const payload: TafsirPagePayload = {
+      page,
+      edition: 'quran-uthmani',
+      ayahs,
+      sha256: await computeSha256Hex(JSON.stringify(ayahs)),
+    };
+
+    try {
+      const db = await openDb();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_META, 'readwrite');
+        tx.objectStore(STORE_META).put({key: cacheKey, value: payload});
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {
+      // Ignore cache write error
+    }
+
+    return payload;
+  })();
+
+  inFlightWordsText.set(page, task);
+  try {
+    return await task;
+  } finally {
+    inFlightWordsText.delete(page);
+  }
 }
 
 /**
@@ -486,4 +668,23 @@ export class MushafLruCache {
     }
     this.map.set(page, payload);
   }
+}
+
+// Pre-warm initial Quran page immediately as soon as module loads in the browser
+if (typeof window !== 'undefined') {
+  void (async () => {
+    try {
+      const rawPos = localStorage.getItem('boslah-reading-position-v1');
+      let targetPage = 1;
+      if (rawPos) {
+        const parsed = JSON.parse(rawPos) as {page?: number};
+        if (typeof parsed.page === 'number' && parsed.page >= 1 && parsed.page <= 604) {
+          targetPage = parsed.page;
+        }
+      }
+      await loadPageResilient(targetPage);
+    } catch {
+      // Ignore background pre-warm errors
+    }
+  })();
 }

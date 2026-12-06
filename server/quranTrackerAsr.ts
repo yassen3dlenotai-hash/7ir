@@ -1,12 +1,16 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import {env, pipeline} from '@huggingface/transformers';
 
 export const QURAN_WHISPER_SOURCE_MODEL = 'tarteel-ai/whisper-base-ar-quran';
-export const QURAN_WHISPER_ONNX_REPO = 'Mustanad/whisper-base-ar-quran-onnx';
+export const QURAN_WHISPER_ONNX_REPO = 'eventhorizon0/tarteel-ai-onnx-whisper-base-ar-quran';
 export const TARGET_SAMPLE_RATE = 16000;
-export const MAX_WINDOW_SAMPLES = TARGET_SAMPLE_RATE * 3.2; // Low-latency bounded 3.2s decode slice per inference
-export const MAX_RING_BUFFER_SAMPLES = TARGET_SAMPLE_RATE * 6.5; // Caps worst-case lag cleanly without dropping active Ayah
-export const OVERLAP_TAIL_SAMPLES = TARGET_SAMPLE_RATE * 0.75; // Preserve 0.75s word-boundary overlap
+export const MAX_WINDOW_SAMPLES = TARGET_SAMPLE_RATE * 3.2; // Legacy upper-bound export
+export const MAX_RING_BUFFER_SAMPLES = TARGET_SAMPLE_RATE * 6.5; // Legacy ring-bound export
+export const OVERLAP_TAIL_SAMPLES = TARGET_SAMPLE_RATE * 0.75; // Legacy overlap export
+const STREAM_WINDOW_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 2.1); // Low-latency 2.1s decode slice
+const STREAM_RING_BUFFER_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 5.0);
+const STREAM_OVERLAP_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.5);
 
 export interface VadDiagnostics {
   isSpeech: boolean;
@@ -122,30 +126,70 @@ export async function ensureQuranAsrLoaded(): Promise<AsrPipelineFn> {
         process.env.HF_ACCESS_TOKEN = process.env.HF_TOKEN;
       }
 
-      const loaded = (await pipeline(
-        'automatic-speech-recognition',
-        QURAN_WHISPER_ONNX_REPO,
-        {
+      const localModelDir = path.resolve(
+        process.cwd(),
+        '.mushaf-cache',
+        'hf-models',
+        ...QURAN_WHISPER_ONNX_REPO.split('/')
+      );
+      const hasLocalQuantizedCache =
+        fs.existsSync(path.join(localModelDir, 'config.json')) &&
+        fs.existsSync(path.join(localModelDir, 'onnx', 'encoder_model_quantized.onnx')) &&
+        fs.existsSync(path.join(localModelDir, 'onnx', 'decoder_model_merged_quantized.onnx'));
+
+      const progressCallback = (info: {
+        status?: string;
+        progress?: number;
+        loaded?: number;
+        total?: number;
+      }) => {
+        if (info?.status !== 'progress_total' && info?.status !== 'progress') return;
+        const pct = Math.max(0, Math.min(99, Math.round(info.progress ?? 0)));
+        const now = Date.now();
+        if (pct === asrProgress && now - lastEmitAt < 250) return;
+        asrProgress = pct;
+        asrLoadedBytes = typeof info.loaded === 'number' ? info.loaded : asrLoadedBytes;
+        asrTotalBytes = typeof info.total === 'number' ? info.total : asrTotalBytes;
+        lastEmitAt = now;
+        notifyLoadProgress();
+      };
+
+      const loadPipeline = async (localOnly: boolean): Promise<AsrPipelineFn> =>
+        (await pipeline('automatic-speech-recognition', QURAN_WHISPER_ONNX_REPO, {
           dtype: 'q8',
           device: 'cpu',
-          progress_callback: (info: {
-            status?: string;
-            progress?: number;
-            loaded?: number;
-            total?: number;
-          }) => {
-            if (info?.status !== 'progress_total' && info?.status !== 'progress') return;
-            const pct = Math.max(0, Math.min(99, Math.round(info.progress ?? 0)));
-            const now = Date.now();
-            if (pct === asrProgress && now - lastEmitAt < 250) return;
-            asrProgress = pct;
-            asrLoadedBytes = typeof info.loaded === 'number' ? info.loaded : asrLoadedBytes;
-            asrTotalBytes = typeof info.total === 'number' ? info.total : asrTotalBytes;
-            lastEmitAt = now;
-            notifyLoadProgress();
-          },
+          local_files_only: localOnly,
+          progress_callback: progressCallback,
+        })) as unknown as AsrPipelineFn;
+
+      let loaded: AsrPipelineFn | null = null;
+      if (hasLocalQuantizedCache) {
+        try {
+          loaded = await loadPipeline(true);
+        } catch {
+          loaded = null;
         }
-      )) as unknown as AsrPipelineFn;
+      }
+
+      if (!loaded) {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            loaded = await loadPipeline(false);
+            break;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err ?? '');
+            if (attempt < 2 && /rate\s*exceeded|429|too many requests/i.test(msg)) {
+              await new Promise((resolve) => setTimeout(resolve, 1200 * (attempt + 1)));
+              continue;
+            }
+            throw err;
+          }
+        }
+      }
+
+      if (!loaded) {
+        throw new Error('Failed to load Whisper Quran model');
+      }
 
       // Warmup 1s silent pass once so first spoken word doesn't incur JIT/graph setup delay
       try {
@@ -168,7 +212,10 @@ export async function ensureQuranAsrLoaded(): Promise<AsrPipelineFn> {
       asrReady = false;
       asrProgress = null;
       asrPipelinePromise = null;
-      lastLoadError = err instanceof Error ? err.message : 'Failed to load Whisper Quran model';
+      const rawMsg = err instanceof Error ? err.message : 'Failed to load Whisper Quran model';
+      lastLoadError = /rate\s*exceeded|429|too many requests/i.test(rawMsg)
+        ? 'تم تجاوز حد الطلبات مؤقتاً أثناء تحميل النموذج — يرجى المحاولة بعد قليل.'
+        : rawMsg;
       notifyLoadProgress();
       throw err;
     }
@@ -353,12 +400,51 @@ export function conditionSpeechWindow(samples: Float32Array, vad: VadDiagnostics
   return out;
 }
 
+function trimSpeechEdges(samples: Float32Array): Float32Array {
+  const minSamples = Math.round(TARGET_SAMPLE_RATE * 0.42);
+  if (samples.length <= minSamples) return samples;
+
+  const frameSize = 320; // 20ms at 16kHz
+  const padSamples = Math.round(TARGET_SAMPLE_RATE * 0.14);
+  let firstActive = -1;
+  let lastActive = -1;
+
+  for (let off = 0; off + frameSize <= samples.length; off += frameSize) {
+    let sq = 0;
+    for (let j = 0; j < frameSize; j++) {
+      const s = samples[off + j];
+      sq += s * s;
+    }
+    const rms = Math.sqrt(sq / frameSize);
+    if (rms >= 0.0065) {
+      if (firstActive < 0) firstActive = off;
+      lastActive = off + frameSize;
+    }
+  }
+
+  if (firstActive < 0) return samples;
+
+  let start = Math.max(0, firstActive - padSamples);
+  let end = Math.min(samples.length, lastActive + padSamples);
+  if (end - start < minSamples) {
+    const deficit = minSamples - (end - start);
+    const addBefore = Math.floor(deficit / 2);
+    start = Math.max(0, start - addBefore);
+    end = Math.min(samples.length, start + minSamples);
+    if (end - start < minSamples) {
+      start = Math.max(0, end - minSamples);
+    }
+  }
+  return start === 0 && end === samples.length ? samples : samples.slice(start, end);
+}
+
 export async function transcribeQuranAudioWindow(samples: Float32Array): Promise<{
   transcript: string;
   latencyMs: number;
   vad: VadDiagnostics;
 }> {
-  const vad = evaluateAudioBufferVad(samples);
+  const trimmed = trimSpeechEdges(samples);
+  const vad = evaluateAudioBufferVad(trimmed);
   if (!vad.isSpeech) {
     return {
       transcript: '',
@@ -368,12 +454,13 @@ export async function transcribeQuranAudioWindow(samples: Float32Array): Promise
   }
 
   const transcriber = await ensureQuranAsrLoaded();
-  const conditioned = conditionSpeechWindow(samples, vad);
+  const conditioned = conditionSpeechWindow(trimmed, vad);
   const t0 = Date.now();
   const res = await transcriber(conditioned, {
-    max_new_tokens: 28,
+    max_new_tokens: 16,
     num_beams: 1,
     do_sample: false,
+    return_timestamps: false,
   });
   const latencyMs = Date.now() - t0;
 
@@ -399,7 +486,8 @@ export function int16BufferToFloat32(buf: Buffer): Float32Array {
  * runs concurrently while queuing the latest frames for immediate follow-up execution.
  */
 export class StreamingQuranAsrSession {
-  private buffer = new Float32Array(0);
+  private pcmQueue: Float32Array[] = [];
+  private pcmQueueSamples = 0;
   private totalSamplesReceived = 0;
   private windowOffsetSamples = 0;
   private lastInferredEndSamples = 0;
@@ -414,8 +502,41 @@ export class StreamingQuranAsrSession {
     this.emit = emit;
   }
 
+  private compactQueueIntoContiguous(): Float32Array {
+    if (this.pcmQueue.length === 0) return new Float32Array(0);
+    if (this.pcmQueue.length === 1) return this.pcmQueue[0];
+    const merged = new Float32Array(this.pcmQueueSamples);
+    let off = 0;
+    for (const chunk of this.pcmQueue) {
+      merged.set(chunk, off);
+      off += chunk.length;
+    }
+    this.pcmQueue = [merged];
+    return merged;
+  }
+
+  private dropSamplesFromQueueFront(dropCount: number): void {
+    if (dropCount <= 0) return;
+    let remaining = dropCount;
+    while (remaining > 0 && this.pcmQueue.length > 0) {
+      const head = this.pcmQueue[0];
+      if (head.length <= remaining) {
+        this.pcmQueue.shift();
+        this.pcmQueueSamples -= head.length;
+        this.windowOffsetSamples += head.length;
+        remaining -= head.length;
+      } else {
+        this.pcmQueue[0] = head.subarray(remaining);
+        this.pcmQueueSamples -= remaining;
+        this.windowOffsetSamples += remaining;
+        remaining = 0;
+      }
+    }
+  }
+
   reset(): void {
-    this.buffer = new Float32Array(0);
+    this.pcmQueue = [];
+    this.pcmQueueSamples = 0;
     this.totalSamplesReceived = 0;
     this.windowOffsetSamples = 0;
     this.lastInferredEndSamples = 0;
@@ -435,18 +556,12 @@ export class StreamingQuranAsrSession {
     const incoming = int16BufferToFloat32(pcmChunk);
     if (incoming.length === 0) return;
 
-    const merged = new Float32Array(this.buffer.length + incoming.length);
-    merged.set(this.buffer, 0);
-    merged.set(incoming, this.buffer.length);
+    this.pcmQueue.push(incoming);
+    this.pcmQueueSamples += incoming.length;
     this.totalSamplesReceived += incoming.length;
 
-    // Keep enough backlog so un-decoded speech is never dropped while Whisper finishes an active cycle
-    if (merged.length > MAX_RING_BUFFER_SAMPLES) {
-      const drop = merged.length - MAX_RING_BUFFER_SAMPLES;
-      this.buffer = merged.slice(drop);
-      this.windowOffsetSamples += drop;
-    } else {
-      this.buffer = merged;
+    if (this.pcmQueueSamples > STREAM_RING_BUFFER_SAMPLES) {
+      this.dropSamplesFromQueueFront(this.pcmQueueSamples - STREAM_RING_BUFFER_SAMPLES);
     }
 
     // Schedule fast micro-pause flush if user pauses briefly mid-Ayah
@@ -455,15 +570,15 @@ export class StreamingQuranAsrSession {
     }
     this.pauseTimer = setTimeout(() => {
       this.pauseTimer = null;
-      if (!this.closed && this.buffer.length >= TARGET_SAMPLE_RATE * 0.35) {
+      if (!this.closed && this.pcmQueueSamples >= TARGET_SAMPLE_RATE * 0.3) {
         this.scheduleInference();
       }
-    }, 150);
+    }, 120);
 
     const newSamplesSinceLast = this.totalSamplesReceived - this.lastInferredEndSamples;
     const isInitialBurst =
-      this.lastInferredEndSamples === 0 && this.buffer.length >= TARGET_SAMPLE_RATE * 0.55;
-    const isSteadyStep = newSamplesSinceLast >= TARGET_SAMPLE_RATE * 0.48;
+      this.lastInferredEndSamples === 0 && this.pcmQueueSamples >= TARGET_SAMPLE_RATE * 0.42;
+    const isSteadyStep = newSamplesSinceLast >= TARGET_SAMPLE_RATE * 0.38;
 
     if (isInitialBurst || isSteadyStep) {
       this.scheduleInference();
@@ -471,7 +586,7 @@ export class StreamingQuranAsrSession {
   }
 
   flushNow(): void {
-    if (this.closed || this.buffer.length < TARGET_SAMPLE_RATE * 0.3) return;
+    if (this.closed || this.pcmQueueSamples < TARGET_SAMPLE_RATE * 0.28) return;
     this.scheduleInference();
   }
 
@@ -489,15 +604,25 @@ export class StreamingQuranAsrSession {
     this.inFlight = true;
     this.pendingTrigger = false;
 
-    // Always decode chronologically from the previous decoded tail (<= MAX_WINDOW_SAMPLES per pass)
-    const desiredStartSample =
+    const contiguous = this.compactQueueIntoContiguous();
+    const bufferedEndSample = this.windowOffsetSamples + contiguous.length;
+
+    // Decode from previous tail, jumping forward to live speech if CPU fell >2.2s behind
+    let desiredStartSample =
       this.lastInferredEndSamples > 0
-        ? Math.max(this.windowOffsetSamples, this.lastInferredEndSamples - OVERLAP_TAIL_SAMPLES)
+        ? Math.max(this.windowOffsetSamples, this.lastInferredEndSamples - STREAM_OVERLAP_SAMPLES)
         : this.windowOffsetSamples;
 
-    const relStart = Math.max(0, Math.min(this.buffer.length, desiredStartSample - this.windowOffsetSamples));
-    const relEnd = Math.min(this.buffer.length, relStart + MAX_WINDOW_SAMPLES);
-    const snapshot = this.buffer.slice(relStart, relEnd);
+    if (bufferedEndSample - this.lastInferredEndSamples > TARGET_SAMPLE_RATE * 2.2) {
+      desiredStartSample = Math.max(
+        this.windowOffsetSamples,
+        bufferedEndSample - STREAM_WINDOW_SAMPLES
+      );
+    }
+
+    const relStart = Math.max(0, Math.min(contiguous.length, desiredStartSample - this.windowOffsetSamples));
+    const relEnd = Math.min(contiguous.length, relStart + STREAM_WINDOW_SAMPLES);
+    const snapshot = contiguous.slice(relStart, relEnd);
 
     const startSample = this.windowOffsetSamples + relStart;
     const endSample = this.windowOffsetSamples + relEnd;
@@ -530,15 +655,13 @@ export class StreamingQuranAsrSession {
         });
       }
 
-      // Discard decoded audio strictly before endSample - OVERLAP_TAIL_SAMPLES without touching unread future tail
       const safeKeepFromSample = Math.max(
         this.windowOffsetSamples,
-        endSample - OVERLAP_TAIL_SAMPLES
+        endSample - STREAM_OVERLAP_SAMPLES
       );
       const drop = safeKeepFromSample - this.windowOffsetSamples;
-      if (drop > 0 && drop < this.buffer.length) {
-        this.buffer = this.buffer.slice(drop);
-        this.windowOffsetSamples += drop;
+      if (drop > 0) {
+        this.dropSamplesFromQueueFront(drop);
       }
     } catch (err) {
       if (!this.closed) {
@@ -550,9 +673,9 @@ export class StreamingQuranAsrSession {
       }
     } finally {
       this.inFlight = false;
-      const bufferedEndSample = this.windowOffsetSamples + this.buffer.length;
-      const unreadTail = bufferedEndSample - this.lastInferredEndSamples;
-      if ((this.pendingTrigger || unreadTail >= TARGET_SAMPLE_RATE * 0.4) && !this.closed) {
+      const latestEndSample = this.windowOffsetSamples + this.pcmQueueSamples;
+      const unreadTail = latestEndSample - this.lastInferredEndSamples;
+      if ((this.pendingTrigger || unreadTail >= TARGET_SAMPLE_RATE * 0.36) && !this.closed) {
         this.pendingTrigger = false;
         void this.runCycle();
       }

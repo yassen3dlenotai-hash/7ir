@@ -135,7 +135,13 @@ export function LiquidGlassSurface({
     parent?.addEventListener('animationend', onSettled);
     window.addEventListener('resize', measureBox);
 
+    // Re-measure after Motion Genie spring/ease completes (~360ms) so transformed panels snap to true rect
+    const midTimer = window.setTimeout(measureBox, 180);
+    const settleTimer = window.setTimeout(measureBox, 400);
+
     return () => {
+      window.clearTimeout(midTimer);
+      window.clearTimeout(settleTimer);
       ro.disconnect();
       parent?.removeEventListener('transitionend', onSettled);
       parent?.removeEventListener('animationend', onSettled);

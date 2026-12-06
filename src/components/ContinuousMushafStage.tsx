@@ -67,6 +67,7 @@ interface Props {
   activeAyahKey?: string;
   trackedWord?: MushafWordBox | null;
   trackedAudioLevel?: number;
+  trackedGlideDurationMs?: number;
   stepHandlerRef: React.MutableRefObject<((deltaPx: number) => boolean) | null>;
   fetchPage: (page: number) => Promise<MushafPagePayload>;
   onReadingPositionChange: (pos: ReadingPosition) => void;
@@ -97,6 +98,7 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
   activeAyahKey,
   trackedWord = null,
   trackedAudioLevel = 0,
+  trackedGlideDurationMs = 145,
   stepHandlerRef,
   fetchPage,
   onReadingPositionChange,
@@ -620,6 +622,7 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
                 activeAyahKey={activeAyahKey}
                 trackedWord={trackedWord && trackedWord.page === p ? trackedWord : null}
                 trackedAudioLevel={trackedAudioLevel}
+                trackedGlideDurationMs={trackedGlideDurationMs}
                 onPointerDown={handlePagePointerDown}
                 onPointerMove={handlePagePointerMove}
                 onPointerUp={handlePagePointerUp}
@@ -671,6 +674,7 @@ interface PageItemProps {
   activeAyahKey?: string;
   trackedWord: MushafWordBox | null;
   trackedAudioLevel: number;
+  trackedGlideDurationMs: number;
   onPointerDown: (
     e: React.PointerEvent<HTMLDivElement>,
     pageNumber: number,
@@ -697,6 +701,7 @@ const ContinuousPageItem = memo(function ContinuousPageItem({
   activeAyahKey,
   trackedWord,
   trackedAudioLevel,
+  trackedGlideDurationMs,
   onPointerDown,
   onPointerMove,
   onPointerUp,
@@ -778,6 +783,8 @@ const ContinuousPageItem = memo(function ContinuousPageItem({
                 theme={theme}
                 performanceProfile={performanceProfile}
                 audioLevel={trackedAudioLevel}
+                glideDurationMs={trackedGlideDurationMs}
+                clipToPage={false}
               />
             )}
           </div>

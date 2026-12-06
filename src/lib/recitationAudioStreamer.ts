@@ -118,6 +118,7 @@ export class RecitationAudioStreamer {
   private workletNode: AudioWorkletNode | null = null;
   private scriptNode: ScriptProcessorNode | null = null;
   private workletBlobUrl: string | null = null;
+  private workletWatchdogTimer: number | null = null;
   private ws: WebSocket | null = null;
   private wsConnected = false;
   private useHttpFallback = false;
@@ -156,11 +157,15 @@ export class RecitationAudioStreamer {
     if (typeof window === 'undefined' || typeof fetch !== 'function') {
       return {available: false};
     }
+    const host = window.location.hostname.toLowerCase();
+    if (host.endsWith('.github.io')) {
+      return {available: false};
+    }
     try {
       const res = await fetch(this.resolveAppUrl('api/recitation-track/status'), {
         method: 'GET',
         cache: 'no-store',
-        signal: AbortSignal.timeout(1500),
+        signal: AbortSignal.timeout(700),
       });
       if (!res.ok) return {available: false};
       const ct = res.headers.get('content-type') || '';
@@ -227,6 +232,30 @@ export class RecitationAudioStreamer {
     if (!this.active) {
       this.cleanupResources();
       return;
+    }
+
+    for (const track of this.stream.getAudioTracks()) {
+      track.onended = () => {
+        if (this.active) {
+          this.active = false;
+          this.callbacks.onAudioLevel(0);
+          this.cleanupResources();
+          this.callbacks.onStatusChange('error');
+          this.callbacks.onError('انقطع الاتصال بالميكروفون أثناء المتابعة.');
+        }
+      };
+    }
+
+    // Create and resume AudioContext immediately while user-tap activation is still fresh
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as {webkitAudioContext: typeof AudioContext}).webkitAudioContext;
+    if (AudioCtx) {
+      const ctx = new AudioCtx({latencyHint: 'interactive'});
+      this.audioCtx = ctx;
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
+      }
     }
 
     const probe = await probePromise;
@@ -407,11 +436,14 @@ export class RecitationAudioStreamer {
 
   private async setupAudioPipeline(): Promise<void> {
     if (!this.stream || !this.active) return;
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as {webkitAudioContext: typeof AudioContext}).webkitAudioContext;
-    const ctx = new AudioCtx({latencyHint: 'interactive'});
-    this.audioCtx = ctx;
+    let ctx = this.audioCtx;
+    if (!ctx) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as {webkitAudioContext: typeof AudioContext}).webkitAudioContext;
+      ctx = new AudioCtx({latencyHint: 'interactive'});
+      this.audioCtx = ctx;
+    }
 
     if (ctx.state === 'suspended') {
       await ctx.resume().catch(() => {});
@@ -436,9 +468,15 @@ export class RecitationAudioStreamer {
         if (!this.active) return;
 
         const node = new AudioWorkletNode(ctx, 'boslah-pcm-capture');
+        let workletFramesSeen = 0;
         node.port.onmessage = (ev) => {
           const floatSamples = ev.data as Float32Array;
           if (floatSamples) {
+            workletFramesSeen++;
+            if (workletFramesSeen === 1 && this.workletWatchdogTimer !== null) {
+              window.clearTimeout(this.workletWatchdogTimer);
+              this.workletWatchdogTimer = null;
+            }
             this.handleRawFloatFrame(floatSamples, inputSampleRate);
           }
         };
@@ -449,12 +487,41 @@ export class RecitationAudioStreamer {
         node.connect(mute);
         mute.connect(ctx.destination);
         this.workletNode = node;
+
+        // If AudioWorklet stalls silently on certain mobile/Safari builds, fall back cleanly to ScriptProcessorNode
+        this.workletWatchdogTimer = window.setTimeout(() => {
+          this.workletWatchdogTimer = null;
+          if (
+            !this.active ||
+            workletFramesSeen > 0 ||
+            this.workletNode !== node ||
+            !this.audioCtx
+          ) {
+            return;
+          }
+          try {
+            node.disconnect();
+          } catch {}
+          if (this.workletNode === node) {
+            this.workletNode = null;
+          }
+          this.attachScriptProcessor(this.audioCtx, highpass, inputSampleRate);
+        }, 1200);
         return;
       } catch {
         // Fall through cleanly to ScriptProcessorNode
       }
     }
 
+    this.attachScriptProcessor(ctx, highpass, inputSampleRate);
+  }
+
+  private attachScriptProcessor(
+    ctx: AudioContext,
+    highpass: BiquadFilterNode,
+    inputSampleRate: number
+  ): void {
+    if (!this.active || this.scriptNode) return;
     const script = ctx.createScriptProcessor(1024, 1, 1);
     script.onaudioprocess = (ev) => {
       const ch = ev.inputBuffer.getChannelData(0);
@@ -486,16 +553,16 @@ export class RecitationAudioStreamer {
       this.noiseFloor = this.noiseFloor * 0.96 + rms * 0.04;
     }
 
-    const threshold = Math.max(0.0085, this.noiseFloor * 2.35);
-    const voicedNow = rms >= threshold && peak >= 0.015;
-    const normLevel = voicedNow ? Math.min(1, Math.max(0, (rms - threshold * 0.4) / 0.14)) : 0;
+    const threshold = Math.max(0.0045, this.noiseFloor * 2.1);
+    const voicedNow = rms >= threshold && peak >= 0.009;
+    const normLevel = voicedNow ? Math.min(1, Math.max(0, (rms - threshold * 0.4) / 0.12)) : 0;
     this.callbacks.onAudioLevel(normLevel);
 
     const pcm16 = downsampleFloat32ToInt16(raw, sampleRate, 16000);
     if (pcm16.length === 0) return;
 
     if (voicedNow) {
-      this.speechHangoverFrames = 9; // ~190ms crisp tail without excessive lag
+      this.speechHangoverFrames = 6; // ~128ms crisp tail without excessive lag
       if (!this.inSpeech) {
         this.inSpeech = true;
         // Flush pre-roll queue first so opening letter is intact
@@ -629,6 +696,11 @@ export class RecitationAudioStreamer {
       this.ws = null;
     }
     this.wsConnected = false;
+
+    if (this.workletWatchdogTimer !== null) {
+      window.clearTimeout(this.workletWatchdogTimer);
+      this.workletWatchdogTimer = null;
+    }
 
     if (this.workletNode) {
       try {
