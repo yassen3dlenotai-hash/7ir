@@ -986,24 +986,27 @@ export default function App() {
     [pumpWordGlideQueue]
   );
 
-  const stopRecitationTracking = useCallback(() => {
-    const streamer = streamerRef.current;
-    streamerRef.current = null;
-    if (streamer) {
-      streamer.stop();
-    }
-    clearWordGlideQueue();
-    trackerStateRef.current = createInitialWordTrackerState();
-    visibleWordsRef.current = [];
-    visibleAnchorPagesRef.current = [];
-    trackedPageKeyRef.current = '';
-    setTrackedWord(null);
-    setReciteTrackAudioLevel(0);
-    setLivingGlassListening(false);
-    setReciteTrackStatus('idle');
-    setReciteTrackProgress(null);
-    setReciteTrackActive(false);
-  }, [clearWordGlideQueue]);
+  const stopRecitationTracking = useCallback(
+    (options?: {keepErrorStatus?: boolean}) => {
+      const streamer = streamerRef.current;
+      streamerRef.current = null;
+      if (streamer) {
+        streamer.stop();
+      }
+      clearWordGlideQueue();
+      trackerStateRef.current = createInitialWordTrackerState();
+      visibleWordsRef.current = [];
+      visibleAnchorPagesRef.current = [];
+      trackedPageKeyRef.current = '';
+      setTrackedWord(null);
+      setReciteTrackAudioLevel(0);
+      setLivingGlassListening(false);
+      setReciteTrackProgress(null);
+      setReciteTrackActive(false);
+      setReciteTrackStatus(options?.keepErrorStatus ? 'error' : 'idle');
+    },
+    [clearWordGlideQueue]
+  );
 
   const startRecitationTracking = useCallback(async () => {
     if (streamerRef.current) {
@@ -1021,7 +1024,7 @@ export default function App() {
 
     const streamer = new RecitationAudioStreamer({
       onStatusChange: (status) => {
-        if (!reciteTrackActiveRef.current && status !== 'idle') return;
+        if (!reciteTrackActiveRef.current && status !== 'idle' && status !== 'error') return;
         setReciteTrackStatus(status);
         if (status === 'loading_model') {
           setReciteTrackProgress((prev) => prev ?? {progress: 0});
@@ -1062,7 +1065,7 @@ export default function App() {
         }
       },
       onError: (msg) => {
-        stopRecitationTracking();
+        stopRecitationTracking({keepErrorStatus: true});
         showToast(msg, 3600);
       },
     });
@@ -1071,7 +1074,7 @@ export default function App() {
     try {
       await streamer.start();
     } catch (err) {
-      stopRecitationTracking();
+      stopRecitationTracking({keepErrorStatus: true});
       showToast(
         err instanceof Error
           ? err.message
@@ -1506,6 +1509,7 @@ export default function App() {
         reciteTrackLoading={
           reciteTrackStatus === 'connecting' || reciteTrackStatus === 'loading_model'
         }
+        reciteTrackStatus={reciteTrackStatus}
         reciteTrackProgress={
           reciteTrackActive && reciteTrackStatus === 'loading_model'
             ? (reciteTrackProgress?.progress ?? 0)
