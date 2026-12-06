@@ -39,7 +39,43 @@ interface AsrPipelineFn {
 let asrPipelinePromise: Promise<AsrPipelineFn> | null = null;
 let asrReady = false;
 let asrLoading = false;
+let asrProgress: number | null = null;
+let asrLoadedBytes: number | undefined;
+let asrTotalBytes: number | undefined;
 let lastLoadError: string | null = null;
+
+type LoadProgressListener = (status: {
+  ready: boolean;
+  loading: boolean;
+  progress: number | null;
+  loadedBytes?: number;
+  totalBytes?: number;
+}) => void;
+const loadProgressListeners = new Set<LoadProgressListener>();
+
+export function subscribeQuranAsrLoadProgress(listener: LoadProgressListener): () => void {
+  loadProgressListeners.add(listener);
+  return () => {
+    loadProgressListeners.delete(listener);
+  };
+}
+
+function notifyLoadProgress(): void {
+  const snapshot = {
+    ready: asrReady,
+    loading: asrLoading,
+    progress: asrProgress,
+    loadedBytes: asrLoadedBytes,
+    totalBytes: asrTotalBytes,
+  };
+  for (const listener of loadProgressListeners) {
+    try {
+      listener(snapshot);
+    } catch {
+      // Ignore closed client listener errors
+    }
+  }
+}
 
 // Configure HuggingFace cache strictly inside server workspace cache directory
 env.cacheDir = path.resolve(process.cwd(), '.mushaf-cache', 'hf-models');
@@ -48,6 +84,9 @@ env.allowLocalModels = true;
 export function getQuranAsrStatus(): {
   ready: boolean;
   loading: boolean;
+  progress: number | null;
+  loadedBytes?: number;
+  totalBytes?: number;
   model: string;
   onnxRepo: string;
   error: string | null;
@@ -55,6 +94,9 @@ export function getQuranAsrStatus(): {
   return {
     ready: asrReady,
     loading: asrLoading,
+    progress: asrProgress,
+    loadedBytes: asrLoadedBytes,
+    totalBytes: asrTotalBytes,
     model: QURAN_WHISPER_SOURCE_MODEL,
     onnxRepo: QURAN_WHISPER_ONNX_REPO,
     error: lastLoadError,
@@ -66,9 +108,14 @@ export async function ensureQuranAsrLoaded(): Promise<AsrPipelineFn> {
     return asrPipelinePromise;
   }
   asrLoading = true;
+  asrProgress = 0;
+  asrLoadedBytes = undefined;
+  asrTotalBytes = undefined;
   lastLoadError = null;
+  notifyLoadProgress();
 
   asrPipelinePromise = (async () => {
+    let lastEmitAt = 0;
     try {
       // Optional private HuggingFace token stays strictly server-side if provided
       if (process.env.HF_TOKEN && !process.env.HF_ACCESS_TOKEN) {
@@ -81,6 +128,22 @@ export async function ensureQuranAsrLoaded(): Promise<AsrPipelineFn> {
         {
           dtype: 'q8',
           device: 'cpu',
+          progress_callback: (info: {
+            status?: string;
+            progress?: number;
+            loaded?: number;
+            total?: number;
+          }) => {
+            if (info?.status !== 'progress_total' && info?.status !== 'progress') return;
+            const pct = Math.max(0, Math.min(99, Math.round(info.progress ?? 0)));
+            const now = Date.now();
+            if (pct === asrProgress && now - lastEmitAt < 250) return;
+            asrProgress = pct;
+            asrLoadedBytes = typeof info.loaded === 'number' ? info.loaded : asrLoadedBytes;
+            asrTotalBytes = typeof info.total === 'number' ? info.total : asrTotalBytes;
+            lastEmitAt = now;
+            notifyLoadProgress();
+          },
         }
       )) as unknown as AsrPipelineFn;
 
@@ -97,12 +160,16 @@ export async function ensureQuranAsrLoaded(): Promise<AsrPipelineFn> {
 
       asrReady = true;
       asrLoading = false;
+      asrProgress = 100;
+      notifyLoadProgress();
       return loaded;
     } catch (err) {
       asrLoading = false;
       asrReady = false;
+      asrProgress = null;
       asrPipelinePromise = null;
       lastLoadError = err instanceof Error ? err.message : 'Failed to load Whisper Quran model';
+      notifyLoadProgress();
       throw err;
     }
   })();

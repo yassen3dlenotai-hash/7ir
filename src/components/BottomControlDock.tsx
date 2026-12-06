@@ -23,6 +23,7 @@ interface Props {
   khatmahPending?: boolean;
   reciteTrackActive?: boolean;
   reciteTrackLoading?: boolean;
+  reciteTrackProgress?: number | null;
   reciteTrackAudioLevel?: number;
   autoScrollActive: boolean;
   searchOpen: boolean;
@@ -39,6 +40,7 @@ export const BottomControlDock = memo(function BottomControlDock({
   khatmahPending = false,
   reciteTrackActive = false,
   reciteTrackLoading = false,
+  reciteTrackProgress = null,
   reciteTrackAudioLevel = 0,
   autoScrollActive,
   searchOpen,
@@ -143,6 +145,17 @@ export const BottomControlDock = memo(function BottomControlDock({
                       className="absolute -top-1 -left-3 text-[9.5px] font-bold leading-none tabular-nums"
                     >
                       {strings.dir === 'rtl' ? toArabicIndic(bookmarkCount) : bookmarkCount}
+                    </span>
+                  )}
+                  {isTrackItem && reciteTrackLoading && typeof reciteTrackProgress === 'number' && (
+                    <span
+                      aria-label={`${reciteTrackProgress}%`}
+                      style={{color: LIQUID_GLASS.textPrimary}}
+                      className="absolute -top-1 -left-4 text-[9px] font-bold leading-none tabular-nums"
+                    >
+                      {strings.dir === 'rtl'
+                        ? `${toArabicIndic(reciteTrackProgress)}٪`
+                        : `${reciteTrackProgress}%`}
                     </span>
                   )}
                   {item.id === 'bookmarks' && khatmahPending && (

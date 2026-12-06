@@ -187,6 +187,11 @@ export default function App() {
   // Live streaming recitation word-tracking state
   const [reciteTrackActive, setReciteTrackActive] = useState<boolean>(false);
   const [reciteTrackStatus, setReciteTrackStatus] = useState<TrackerConnectionStatus>('idle');
+  const [reciteTrackProgress, setReciteTrackProgress] = useState<{
+    progress: number;
+    loadedBytes?: number;
+    totalBytes?: number;
+  } | null>(null);
   const [reciteTrackAudioLevel, setReciteTrackAudioLevel] = useState<number>(0);
   const [trackedWord, setTrackedWord] = useState<MushafWordBox | null>(null);
 
@@ -996,6 +1001,7 @@ export default function App() {
     setReciteTrackAudioLevel(0);
     setLivingGlassListening(false);
     setReciteTrackStatus('idle');
+    setReciteTrackProgress(null);
     setReciteTrackActive(false);
   }, [clearWordGlideQueue]);
 
@@ -1009,19 +1015,29 @@ export default function App() {
     setTrackedWord(null);
     setReciteTrackAudioLevel(0);
     setReciteTrackStatus('connecting');
+    setReciteTrackProgress(null);
     setReciteTrackActive(true);
     setLivingGlassListening(true);
-
-    let showedLoadingToast = false;
 
     const streamer = new RecitationAudioStreamer({
       onStatusChange: (status) => {
         if (!reciteTrackActiveRef.current && status !== 'idle') return;
         setReciteTrackStatus(status);
-        if (status === 'loading_model' && !showedLoadingToast) {
-          showedLoadingToast = true;
-          showToast('جاري تجهيز نموذج متابعة التلاوة... قد يستغرق التحميل الأول لحظات', 4800);
+        if (status === 'loading_model') {
+          setReciteTrackProgress((prev) => prev ?? {progress: 0});
+        } else if (status === 'listening' || status === 'idle' || status === 'error') {
+          setReciteTrackProgress(null);
         }
+      },
+      onProgress: (info) => {
+        if (!reciteTrackActiveRef.current) return;
+        if (typeof info.progress !== 'number') return;
+        const pct = Math.max(0, Math.min(100, Math.round(info.progress)));
+        setReciteTrackProgress({
+          progress: pct,
+          loadedBytes: info.loadedBytes,
+          totalBytes: info.totalBytes,
+        });
       },
       onAudioLevel: (lvl) => {
         if (!reciteTrackActiveRef.current) return;
@@ -1285,9 +1301,58 @@ export default function App() {
         </span>
       </motion.div>
 
-      {/* Brief non-blocking confirmation toast (Dynamic Island spring bloom) */}
+      {/* Brief non-blocking confirmation toast or live model download counter */}
       <AnimatePresence>
-        {bookmarkToast && (
+        {reciteTrackActive && reciteTrackStatus === 'loading_model' ? (
+          <div
+            key="recite-model-loading-backdrop"
+            dir={strings.dir}
+            className="fixed inset-x-0 top-9 z-50 px-4 flex justify-center pointer-events-none"
+          >
+            <GenieMotionBox
+              role="status"
+              anchorEdge="top"
+              anchorX={0.5}
+              travelPx={28}
+              performanceProfile={performanceProfile}
+              style={{color: LIQUID_GLASS.textPrimary}}
+              className="liquid-glass-lens lg-rim-edge relative rounded-full border overflow-hidden max-w-full"
+            >
+              <LiquidGlassSurface performanceProfile={performanceProfile} tier="lens" cornerRadius="pill" />
+              <div className="relative z-10 px-4 py-2 flex items-center gap-2 text-xs font-semibold whitespace-nowrap">
+                <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                <span>{isRtlUi ? 'جاري تحميل النموذج' : 'Loading Quran model'}</span>
+                <span
+                  style={{color: LIQUID_GLASS.textPrimary}}
+                  className="tabular-nums font-bold px-1.5 py-0.5 rounded-full bg-white/10"
+                >
+                  {isRtlUi
+                    ? `${toArabicIndic(reciteTrackProgress?.progress ?? 0)}٪`
+                    : `${reciteTrackProgress?.progress ?? 0}%`}
+                </span>
+                {reciteTrackProgress?.totalBytes && reciteTrackProgress.totalBytes > 0 ? (
+                  <span
+                    style={{color: LIQUID_GLASS.textSecondary}}
+                    className="tabular-nums text-[11px] font-medium"
+                  >
+                    {isRtlUi
+                      ? `(${toArabicIndic(Math.round((reciteTrackProgress.loadedBytes ?? 0) / 1048576))} / ${toArabicIndic(Math.round(reciteTrackProgress.totalBytes / 1048576))} م.ب)`
+                      : `(${Math.round((reciteTrackProgress.loadedBytes ?? 0) / 1048576)}/${Math.round(reciteTrackProgress.totalBytes / 1048576)} MB)`}
+                  </span>
+                ) : null}
+              </div>
+              <div
+                aria-hidden="true"
+                className="relative z-10 h-[2px] bg-white/10 w-full"
+              >
+                <div
+                  className="h-full bg-amber-300/80 transition-[width] duration-150"
+                  style={{width: `${Math.max(2, reciteTrackProgress?.progress ?? 0)}%`}}
+                />
+              </div>
+            </GenieMotionBox>
+          </div>
+        ) : bookmarkToast ? (
           <div
             key="dynamic-island-toast-backdrop"
             dir={strings.dir}
@@ -1313,7 +1378,7 @@ export default function App() {
               </div>
             </GenieMotionBox>
           </div>
-        )}
+        ) : null}
       </AnimatePresence>
 
       {/* Main Reading Viewport: always authentic RTL Mushaf navigation & typography */}
@@ -1440,6 +1505,11 @@ export default function App() {
         reciteTrackActive={reciteTrackActive}
         reciteTrackLoading={
           reciteTrackStatus === 'connecting' || reciteTrackStatus === 'loading_model'
+        }
+        reciteTrackProgress={
+          reciteTrackActive && reciteTrackStatus === 'loading_model'
+            ? (reciteTrackProgress?.progress ?? 0)
+            : null
         }
         reciteTrackAudioLevel={reciteTrackAudioLevel}
         autoScrollActive={autoScrollActive}

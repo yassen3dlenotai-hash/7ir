@@ -56,11 +56,15 @@ async function ensureBrowserAsrLoaded(): Promise<AsrPipelineFn> {
     seq: 0,
     ready: false,
     loading: true,
+    progress: 0,
     model: QURAN_WHISPER_SOURCE_MODEL,
     onnxRepo: QURAN_WHISPER_ONNX_REPO,
   });
 
   asrPipelinePromise = (async () => {
+    let lastProgress = -1;
+    let lastEmitAt = 0;
+
     try {
       // Mustanad/whisper-base-ar-quran-onnx is an 8-bit dynamic QUInt8 ONNX export of
       // tarteel-ai/whisper-base-ar-quran. It must run on WASM (WebGPU corrupts 8-bit quantized ops)
@@ -71,6 +75,33 @@ async function ensureBrowserAsrLoaded(): Promise<AsrPipelineFn> {
         {
           dtype: 'q8',
           device: 'wasm',
+          progress_callback: (info: {
+            status?: string;
+            progress?: number;
+            loaded?: number;
+            total?: number;
+          }) => {
+            if (info?.status !== 'progress_total' && info?.status !== 'progress') return;
+            const rawPct = typeof info.progress === 'number' ? info.progress : 0;
+            const pct = Math.max(0, Math.min(99, Math.round(rawPct)));
+            const now = Date.now();
+            if (pct === lastProgress && now - lastEmitAt < 250) return;
+            if (pct !== lastProgress || now - lastEmitAt >= 250) {
+              lastProgress = pct;
+              lastEmitAt = now;
+              postWorkerMessage({
+                type: 'status',
+                seq: 0,
+                ready: false,
+                loading: true,
+                progress: pct,
+                loadedBytes: typeof info.loaded === 'number' ? info.loaded : undefined,
+                totalBytes: typeof info.total === 'number' ? info.total : undefined,
+                model: QURAN_WHISPER_SOURCE_MODEL,
+                onnxRepo: QURAN_WHISPER_ONNX_REPO,
+              });
+            }
+          },
         }
       )) as unknown as AsrPipelineFn;
 
@@ -89,6 +120,7 @@ async function ensureBrowserAsrLoaded(): Promise<AsrPipelineFn> {
         seq: 0,
         ready: true,
         loading: false,
+        progress: 100,
         model: QURAN_WHISPER_SOURCE_MODEL,
         onnxRepo: QURAN_WHISPER_ONNX_REPO,
       });

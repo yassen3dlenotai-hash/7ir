@@ -24,6 +24,9 @@ export interface TrackerTranscriptMessage {
   windowEndMs?: number;
   ready?: boolean;
   loading?: boolean;
+  progress?: number;
+  loadedBytes?: number;
+  totalBytes?: number;
   model?: string;
   onnxRepo?: string;
   error?: string;
@@ -101,6 +104,7 @@ registerProcessor('boslah-pcm-capture', PcmCaptureProcessor);
 
 export interface RecitationAudioStreamerCallbacks {
   onStatusChange: (status: TrackerConnectionStatus) => void;
+  onProgress?: (info: {progress: number | null; loadedBytes?: number; totalBytes?: number}) => void;
   onTranscript: (msg: TrackerTranscriptMessage) => void;
   onAudioLevel: (level01: number) => void;
   onError: (message: string) => void;
@@ -300,6 +304,13 @@ export class RecitationAudioStreamer {
         if (!this.active || !ev.data) return;
         const msg = ev.data;
         if (msg.type === 'status') {
+          if (typeof msg.progress === 'number' || msg.ready) {
+            this.callbacks.onProgress?.({
+              progress: msg.ready ? 100 : (msg.progress ?? null),
+              loadedBytes: msg.loadedBytes,
+              totalBytes: msg.totalBytes,
+            });
+          }
           this.callbacks.onStatusChange(msg.ready ? 'listening' : 'loading_model');
         } else if (msg.type === 'transcript') {
           this.callbacks.onStatusChange('listening');
@@ -354,6 +365,13 @@ export class RecitationAudioStreamer {
         try {
           const msg = JSON.parse(ev.data) as TrackerTranscriptMessage;
           if (msg.type === 'status') {
+            if (typeof msg.progress === 'number' || msg.ready) {
+              this.callbacks.onProgress?.({
+                progress: msg.ready ? 100 : (msg.progress ?? null),
+                loadedBytes: msg.loadedBytes,
+                totalBytes: msg.totalBytes,
+              });
+            }
             this.callbacks.onStatusChange(msg.ready ? 'listening' : 'loading_model');
           } else if (msg.type === 'transcript') {
             this.callbacks.onStatusChange('listening');

@@ -10,6 +10,7 @@ import {
   getQuranAsrStatus,
   int16BufferToFloat32,
   StreamingQuranAsrSession,
+  subscribeQuranAsrLoadProgress,
   transcribeQuranAudioWindow,
 } from './server/quranTrackerAsr.ts';
 
@@ -84,12 +85,27 @@ async function startServer() {
       seq: 0,
       ready: status.ready,
       loading: status.loading,
+      progress: status.progress,
+      loadedBytes: status.loadedBytes,
+      totalBytes: status.totalBytes,
+    });
+
+    const unsubProgress = subscribeQuranAsrLoadProgress((prog) => {
+      sendJson({
+        type: 'status',
+        seq: 0,
+        ready: prog.ready,
+        loading: prog.loading,
+        progress: prog.progress,
+        loadedBytes: prog.loadedBytes,
+        totalBytes: prog.totalBytes,
+      });
     });
 
     if (!status.ready && !status.loading) {
       void ensureQuranAsrLoaded()
         .then(() => {
-          sendJson({type: 'status', seq: 0, ready: true, loading: false});
+          sendJson({type: 'status', seq: 0, ready: true, loading: false, progress: 100});
         })
         .catch((err) => {
           sendJson({
@@ -127,10 +143,12 @@ async function startServer() {
     });
 
     ws.on('close', () => {
+      unsubProgress();
       session.close();
     });
 
     ws.on('error', () => {
+      unsubProgress();
       session.close();
     });
   });
