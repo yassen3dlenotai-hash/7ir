@@ -1,8 +1,6 @@
 import {CheckCircle2} from 'lucide-react';
 import {AnimatePresence, motion, MotionConfig} from 'motion/react';
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -12,30 +10,17 @@ import {
 } from 'react';
 import {IOS_SCRIM_TRANSITION} from './lib/iosMotion';
 import {AutoScrollPill, type AutoScrollSpeed} from './components/AutoScrollPill';
+import {BookmarksFloatingPanel} from './components/BookmarksFloatingPanel';
 import {BottomControlDock, type DockAction} from './components/BottomControlDock';
+import {ContinuousMushafStage} from './components/ContinuousMushafStage';
+import {FloatingSettingsSheet} from './components/FloatingSettingsSheet';
 import {GenieMotionBox} from './components/GenieMotion';
 import {LiquidGlassSurface} from './components/LiquidGlassSurface';
 import {MotivationalBanner} from './components/MotivationalBanner';
 import {MushafSvgStage} from './components/MushafSvgStage';
-
-const BookmarksFloatingPanel = lazy(() =>
-  import('./components/BookmarksFloatingPanel').then((m) => ({default: m.BookmarksFloatingPanel}))
-);
-const ContinuousMushafStage = lazy(() =>
-  import('./components/ContinuousMushafStage').then((m) => ({default: m.ContinuousMushafStage}))
-);
-const FloatingSettingsSheet = lazy(() =>
-  import('./components/FloatingSettingsSheet').then((m) => ({default: m.FloatingSettingsSheet}))
-);
-const OnboardingStepOne = lazy(() =>
-  import('./components/OnboardingStepOne').then((m) => ({default: m.OnboardingStepOne}))
-);
-const QuranSearchPanel = lazy(() =>
-  import('./components/QuranSearchPanel').then((m) => ({default: m.QuranSearchPanel}))
-);
-const TafsirFloatingCard = lazy(() =>
-  import('./components/TafsirFloatingCard').then((m) => ({default: m.TafsirFloatingCard}))
-);
+import {OnboardingStepOne} from './components/OnboardingStepOne';
+import {QuranSearchPanel} from './components/QuranSearchPanel';
+import {TafsirFloatingCard} from './components/TafsirFloatingCard';
 import {MushafBackdropProvider} from './contexts/MushafBackdropContext';
 import {useOnlineStatus} from './hooks/usePWAInstall';
 import {createProgressBookmark} from './lib/bookmarks';
@@ -1573,42 +1558,28 @@ export default function App() {
       {/* Main Reading Viewport: always authentic RTL Mushaf navigation & typography */}
       <main dir="rtl" className="w-full h-full">
         {isContinuousStage ? (
-          <Suspense
-            fallback={
-              <div
-                dir={strings.dir}
-                className="w-full h-full flex flex-col items-center justify-center gap-3.5 select-none"
-              >
-                <div
-                  className="w-9 h-9 rounded-full border-2 border-amber-600/30 border-t-amber-400 animate-spin"
-                  aria-hidden="true"
-                />
-              </div>
-            }
-          >
-            <ContinuousMushafStage
-              initialPage={continuousEntryPage}
-              initialIntraPageRatio={continuousEntryRatio}
-              jumpRequest={continuousJump}
-              theme={theme}
-              mushafEdition={settings.mushafEdition}
-              zoom={settings.zoom}
-              fitMode={settings.fitMode}
-              performanceProfile={performanceProfile}
-              highlightedAyah={continuousHighlight}
-              contextMenuTarget={continuousContextMenu}
-              trackedWord={reciteTrackActive ? trackedWord : null}
-              trackedAudioLevel={reciteTrackAudioLevel}
-              trackedGlideDurationMs={trackedGlideDurationMs}
-              stepHandlerRef={continuousStepRef}
-              fetchPage={fetchWithLru}
-              onReadingPositionChange={handleContinuousReadingPositionChange}
-              onQuickTap={handleQuickTapAyah}
-              onLongPressAyah={handleContinuousLongPressAyah}
-              onSaveBookmark={handleContinuousSaveBookmark}
-              onOpenTafsir={handleContinuousOpenTafsir}
-            />
-          </Suspense>
+          <ContinuousMushafStage
+            initialPage={continuousEntryPage}
+            initialIntraPageRatio={continuousEntryRatio}
+            jumpRequest={continuousJump}
+            theme={theme}
+            mushafEdition={settings.mushafEdition}
+            zoom={settings.zoom}
+            fitMode={settings.fitMode}
+            performanceProfile={performanceProfile}
+            highlightedAyah={continuousHighlight}
+            contextMenuTarget={continuousContextMenu}
+            trackedWord={reciteTrackActive ? trackedWord : null}
+            trackedAudioLevel={reciteTrackAudioLevel}
+            trackedGlideDurationMs={trackedGlideDurationMs}
+            stepHandlerRef={continuousStepRef}
+            fetchPage={fetchWithLru}
+            onReadingPositionChange={handleContinuousReadingPositionChange}
+            onQuickTap={handleQuickTapAyah}
+            onLongPressAyah={handleContinuousLongPressAyah}
+            onSaveBookmark={handleContinuousSaveBookmark}
+            onOpenTafsir={handleContinuousOpenTafsir}
+          />
         ) : (
           <>
             {loading && !pageData && (
@@ -1744,110 +1715,100 @@ export default function App() {
 
       {/* Saved Progress Bookmarks & Khatmah Manager anchored above dock */}
       {(mountedModals.bookmarks || bookmarksOpen) && (
-        <Suspense fallback={null}>
-          <BookmarksFloatingPanel
-            open={bookmarksOpen}
-            bookmarks={bookmarks}
-            currentPosition={readingPosition}
-            performanceProfile={performanceProfile}
-            khatmahPlan={khatmahPlan}
-            strings={strings}
-            onSaveCurrentPosition={() => {
-              const pos = readingPositionRef.current;
-              void handleSaveBookmarkFromAyah(pos.page, {
-                surahNumber: pos.surahNumber,
-                ayahNumber: pos.ayahNumber,
-                x: 0,
-                y: 0,
-                polygon: '',
-              });
-            }}
-            onJumpToBookmark={handleJumpToBookmark}
-            onDeleteBookmark={(id) => {
-              void handleDeleteBookmark(id);
-            }}
-            onJumpToPage={(page) => handleJumpToTarget({page})}
-            onStartKhatmahPlan={handleStartKhatmahPlan}
-            onCompleteTodayKhatmah={handleCompleteTodayKhatmah}
-            onResetKhatmahPlan={handleResetKhatmahPlan}
-            onClose={() => setBookmarksOpen(false)}
-          />
-        </Suspense>
+        <BookmarksFloatingPanel
+          open={bookmarksOpen}
+          bookmarks={bookmarks}
+          currentPosition={readingPosition}
+          performanceProfile={performanceProfile}
+          khatmahPlan={khatmahPlan}
+          strings={strings}
+          onSaveCurrentPosition={() => {
+            const pos = readingPositionRef.current;
+            void handleSaveBookmarkFromAyah(pos.page, {
+              surahNumber: pos.surahNumber,
+              ayahNumber: pos.ayahNumber,
+              x: 0,
+              y: 0,
+              polygon: '',
+            });
+          }}
+          onJumpToBookmark={handleJumpToBookmark}
+          onDeleteBookmark={(id) => {
+            void handleDeleteBookmark(id);
+          }}
+          onJumpToPage={(page) => handleJumpToTarget({page})}
+          onStartKhatmahPlan={handleStartKhatmahPlan}
+          onCompleteTodayKhatmah={handleCompleteTodayKhatmah}
+          onResetKhatmahPlan={handleResetKhatmahPlan}
+          onClose={() => setBookmarksOpen(false)}
+        />
       )}
 
       {/* Quran Search Panel anchored above dock */}
       {(mountedModals.search || searchOpen) && (
-        <Suspense fallback={null}>
-          <QuranSearchPanel
-            open={searchOpen}
-            currentPage={currentPage}
-            performanceProfile={performanceProfile}
-            strings={strings}
-            onJumpToTarget={handleJumpToTarget}
-            onClose={() => setSearchOpen(false)}
-          />
-        </Suspense>
+        <QuranSearchPanel
+          open={searchOpen}
+          currentPage={currentPage}
+          performanceProfile={performanceProfile}
+          strings={strings}
+          onJumpToTarget={handleJumpToTarget}
+          onClose={() => setSearchOpen(false)}
+        />
       )}
 
       {/* Floating settings sub-panel anchored above dock */}
       {(mountedModals.settings || settingsSheetOpen) && (
-        <Suspense fallback={null}>
-          <FloatingSettingsSheet
-            open={settingsSheetOpen}
-            currentPage={currentPage}
-            settings={settings}
-            performanceProfile={performanceProfile}
-            appLanguage={appLanguage}
-            strings={strings}
-            onChangeAppLanguage={handleChangeAppLanguage}
-            onUpdateSettings={updateSettings}
-            onUpdatePerformanceProfile={(nextProfile) => {
-              savePerformanceProfile(nextProfile);
-              setPerformanceProfile(nextProfile);
-            }}
-            onSetZoomLevel={handleSetZoomFromSlider}
-            onSelectPage={(p) => handleJumpToTarget({page: p})}
-            onRestartIntro={() => {
-              clearOnboardingStep1();
-              setIntroOpen(true);
-            }}
-            onClose={() => setSettingsSheetOpen(false)}
-          />
-        </Suspense>
+        <FloatingSettingsSheet
+          open={settingsSheetOpen}
+          currentPage={currentPage}
+          settings={settings}
+          performanceProfile={performanceProfile}
+          appLanguage={appLanguage}
+          strings={strings}
+          onChangeAppLanguage={handleChangeAppLanguage}
+          onUpdateSettings={updateSettings}
+          onUpdatePerformanceProfile={(nextProfile) => {
+            savePerformanceProfile(nextProfile);
+            setPerformanceProfile(nextProfile);
+          }}
+          onSetZoomLevel={handleSetZoomFromSlider}
+          onSelectPage={(p) => handleJumpToTarget({page: p})}
+          onRestartIntro={() => {
+            clearOnboardingStep1();
+            setIntroOpen(true);
+          }}
+          onClose={() => setSettingsSheetOpen(false)}
+        />
       )}
 
       {/* Tafsir Al-Muyassar or Trusted Foreign Translation floating card */}
       {(mountedModals.tafsir || tafsirState !== null) && (
-        <Suspense fallback={null}>
-          <TafsirFloatingCard
-            page={tafsirState?.page ?? currentPage}
-            ayah={tafsirState?.ayah ?? null}
-            performanceProfile={performanceProfile}
-            tafsirLanguageMode={settings.tafsirLanguageMode}
-            foreignTranslationEdition={settings.foreignTranslationEdition}
-            strings={strings}
-            onClose={() => setTafsirState(null)}
-          />
-        </Suspense>
+        <TafsirFloatingCard
+          page={tafsirState?.page ?? currentPage}
+          ayah={tafsirState?.ayah ?? null}
+          performanceProfile={performanceProfile}
+          tafsirLanguageMode={settings.tafsirLanguageMode}
+          foreignTranslationEdition={settings.foreignTranslationEdition}
+          strings={strings}
+          onClose={() => setTafsirState(null)}
+        />
       )}
 
       {/* Intro Replay Modal (Country & Language Selector) */}
       <AnimatePresence>
         {introOpen && (
-          <Suspense fallback={null}>
-            <OnboardingStepOne
-              key="onboarding-step-one"
-              initialLanguage={appLanguage}
-              performanceProfile={performanceProfile}
-              onConfirm={(selectedLang) => {
-                handleChangeAppLanguage(selectedLang);
-                updateSettings(resolveTafsirPatchForLanguage(selectedLang));
-                markOnboardingStep1Completed();
-                setIntroOpen(false);
-              }}
-              onDismiss={() => setIntroOpen(false)}
-            />
-          </Suspense>
+          <OnboardingStepOne
+            key="onboarding-step-one"
+            initialLanguage={appLanguage}
+            performanceProfile={performanceProfile}
+            onConfirm={(selectedLang) => {
+              handleChangeAppLanguage(selectedLang);
+              updateSettings(resolveTafsirPatchForLanguage(selectedLang));
+              markOnboardingStep1Completed();
+              setIntroOpen(false);
+            }}
+            onDismiss={() => setIntroOpen(false)}
+          />
         )}
       </AnimatePresence>
     </div>
