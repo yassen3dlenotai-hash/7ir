@@ -24,6 +24,8 @@ export interface TrackerTranscriptMessage {
   windowEndMs?: number;
   ready?: boolean;
   loading?: boolean;
+  model?: string;
+  onnxRepo?: string;
   error?: string;
 }
 

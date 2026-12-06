@@ -9,7 +9,8 @@ import {
   TARGET_SAMPLE_RATE,
 } from '../lib/quranAudioVad';
 
-const QURAN_WHISPER_ONNX_REPO = 'eventhorizon0/tarteel-ai-onnx-whisper-base-ar-quran';
+export const QURAN_WHISPER_SOURCE_MODEL = 'tarteel-ai/whisper-base-ar-quran';
+export const QURAN_WHISPER_ONNX_REPO = 'Mustanad/whisper-base-ar-quran-onnx';
 
 // Static hosting (GitHub Pages / Netlify / offline PWA): download ONNX weights from HuggingFace CDN
 // once and persist cleanly inside browser Cache API across sessions.
@@ -43,59 +44,59 @@ let inFlight = false;
 let pendingTrigger = false;
 let pauseTimer: number | null = null;
 
-async function hasWebGpuAdapter(): Promise<boolean> {
-  try {
-    const nav = self.navigator as Navigator & {gpu?: {requestAdapter?: () => Promise<unknown>}};
-    if (!nav?.gpu?.requestAdapter) return false;
-    const adapter = await nav.gpu.requestAdapter();
-    return Boolean(adapter);
-  } catch {
-    return false;
-  }
-}
-
 async function ensureBrowserAsrLoaded(): Promise<AsrPipelineFn> {
   if (asrPipelinePromise) return asrPipelinePromise;
 
-  postWorkerMessage({type: 'status', seq: 0, ready: false, loading: true});
+  if (typeof self !== 'undefined' && !self.crossOriginIsolated && env.backends?.onnx?.wasm) {
+    env.backends.onnx.wasm.numThreads = 1;
+  }
+
+  postWorkerMessage({
+    type: 'status',
+    seq: 0,
+    ready: false,
+    loading: true,
+    model: QURAN_WHISPER_SOURCE_MODEL,
+    onnxRepo: QURAN_WHISPER_ONNX_REPO,
+  });
 
   asrPipelinePromise = (async () => {
-    const useWebGpu = await hasWebGpuAdapter();
-    const attempts: Array<{device: 'webgpu' | 'wasm'}> = useWebGpu
-      ? [{device: 'webgpu'}, {device: 'wasm'}]
-      : [{device: 'wasm'}];
-
-    let lastErr: unknown = null;
-    for (const attempt of attempts) {
-      try {
-        const loaded = (await pipeline(
-          'automatic-speech-recognition',
-          QURAN_WHISPER_ONNX_REPO,
-          {
-            dtype: 'q8',
-            device: attempt.device,
-          }
-        )) as unknown as AsrPipelineFn;
-
-        try {
-          await loaded(new Float32Array(TARGET_SAMPLE_RATE), {
-            max_new_tokens: 8,
-            num_beams: 1,
-            do_sample: false,
-          });
-        } catch {
-          // Ignore warmup failure
+    try {
+      // Mustanad/whisper-base-ar-quran-onnx is an 8-bit dynamic QUInt8 ONNX export of
+      // tarteel-ai/whisper-base-ar-quran. It must run on WASM (WebGPU corrupts 8-bit quantized ops)
+      // and must not pass language/task overrides.
+      const loaded = (await pipeline(
+        'automatic-speech-recognition',
+        QURAN_WHISPER_ONNX_REPO,
+        {
+          dtype: 'q8',
+          device: 'wasm',
         }
+      )) as unknown as AsrPipelineFn;
 
-        postWorkerMessage({type: 'status', seq: 0, ready: true, loading: false});
-        return loaded;
-      } catch (err) {
-        lastErr = err;
+      try {
+        await loaded(new Float32Array(TARGET_SAMPLE_RATE), {
+          max_new_tokens: 8,
+          num_beams: 1,
+          do_sample: false,
+        });
+      } catch {
+        // Ignore warmup failure
       }
-    }
 
-    asrPipelinePromise = null;
-    throw lastErr instanceof Error ? lastErr : new Error('تعذر تحميل نموذج التتبع داخل المتصفح.');
+      postWorkerMessage({
+        type: 'status',
+        seq: 0,
+        ready: true,
+        loading: false,
+        model: QURAN_WHISPER_SOURCE_MODEL,
+        onnxRepo: QURAN_WHISPER_ONNX_REPO,
+      });
+      return loaded;
+    } catch (err) {
+      asrPipelinePromise = null;
+      throw err instanceof Error ? err : new Error('تعذر تحميل نموذج التتبع داخل المتصفح.');
+    }
   })();
 
   return asrPipelinePromise;

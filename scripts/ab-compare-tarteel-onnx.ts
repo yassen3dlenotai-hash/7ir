@@ -16,7 +16,7 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {env, pipeline} from '@huggingface/transformers';
 import {conditionSpeechWindow, evaluateAudioBufferVad} from '../src/lib/quranAudioVad';
-import {normalizeQuranicWord} from '../src/lib/quranComparisonEngine';
+import {normalizeQuranicWord, normalizeQuranicWordExpanded} from '../src/lib/quranComparisonEngine';
 import {scoreSpokenVsExpectedWord} from '../src/lib/wordTrackingEngine';
 
 const SOURCE_MODEL = 'tarteel-ai/whisper-base-ar-quran';
@@ -99,7 +99,11 @@ function alignWords(expectedStr: string, gotStr: string) {
     for (let j = 1; j <= m; j++) {
       const eN = normalizeQuranicWord(exp[i - 1]);
       const gN = normalizeQuranicWord(got[j - 1]);
-      const ok = eN === gN || scoreSpokenVsExpectedWord({norm: gN}, {norm: eN}) >= 0.78;
+      const eE = normalizeQuranicWordExpanded(exp[i - 1]);
+      const gE = normalizeQuranicWordExpanded(got[j - 1]);
+      const ok =
+        eN === gN ||
+        scoreSpokenVsExpectedWord({norm: gN, expanded: gE}, {norm: eN, expanded: eE}) >= 0.78;
       dp[i][j] = ok ? dp[i - 1][j - 1] + 1 : Math.max(dp[i - 1][j], dp[i][j - 1]);
     }
   }
@@ -177,7 +181,7 @@ async function runArm(label: string, repo: string, dtype: 'fp32' | 'q8', wavefor
     latTotal += ms;
   }
 
-  console.log({
+  const summary = {
     label,
     sourceModel: SOURCE_MODEL,
     repo,
@@ -190,7 +194,9 @@ async function runArm(label: string, repo: string, dtype: 'fp32' | 'q8', wavefor
     accuracyPct: Number(((matchTotal / Math.max(1, expTotal)) * 100).toFixed(1)),
     missedWords: missedTotal,
     wrongOrExtraWords: wrongTotal,
-  });
+  };
+  console.log(summary);
+  return summary;
 }
 
 async function main() {
@@ -205,11 +211,28 @@ async function main() {
   }
 
   const mode = process.argv[2] || 'all';
-  if (mode === 'fp32' || mode === 'all') {
-    await runArm('Tarteel Unquantized FP32 (Reference)', FP32_UNQUANTIZED_ONNX_REF, 'fp32', waveforms);
-  }
-  if (mode === 'mustanad' || mode === 'all') {
-    await runArm('Mustanad 8-bit ONNX (q8)', MUSTANAD_ONNX_REPO, 'q8', waveforms);
+  const ref =
+    mode === 'fp32' || mode === 'all'
+      ? await runArm('Tarteel Unquantized FP32 (Reference)', FP32_UNQUANTIZED_ONNX_REF, 'fp32', waveforms)
+      : null;
+  const onnx =
+    mode === 'mustanad' || mode === 'all'
+      ? await runArm('Mustanad 8-bit ONNX (q8)', MUSTANAD_ONNX_REPO, 'q8', waveforms)
+      : null;
+
+  if (ref && onnx) {
+    const accDrop = ref.accuracyPct - onnx.accuracyPct;
+    const extraErrors = onnx.wrongOrExtraWords - ref.wrongOrExtraWords;
+    if (accDrop > 2.5 || extraErrors > 2) {
+      console.error(
+        `[A/B QUALITY WARNING] Mustanad ONNX degraded vs FP32 reference: accuracyDelta=${(-accDrop).toFixed(1)}%, extraWrongWords=${extraErrors}. Do NOT silently replace original model.`
+      );
+      process.exitCode = 1;
+    } else {
+      console.log(
+        `[A/B VERIFIED] Mustanad ONNX matches FP32 reference within threshold (accuracyDelta=${(-accDrop).toFixed(1)}%, extraWrongWords=${extraErrors}).`
+      );
+    }
   }
 }
 
