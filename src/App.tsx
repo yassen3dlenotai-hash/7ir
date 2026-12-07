@@ -110,6 +110,7 @@ import {
 import {
   getPageMeta,
   getSurah,
+  mushafIndex,
   MUSHAF_THEMES,
   toArabicIndic,
   type MushafPagePayload,
@@ -117,6 +118,52 @@ import {
   type RawAyahEntry,
   type ReadingSettings,
 } from './types/mushaf';
+
+function findMushafPageForAyah(surah: number, ayah: number): number {
+  const pages = mushafIndex.pages;
+  let matched = 1;
+  for (let i = 0; i < pages.length; i++) {
+    const p = pages[i];
+    if (p.startSurah < surah || (p.startSurah === surah && p.startAyah <= ayah)) {
+      matched = p.page;
+    } else {
+      break;
+    }
+  }
+  return matched;
+}
+
+function resolveWordBoxFromTilawaRef(
+  words: MushafWordBox[],
+  ref: {surah: number; ayah: number; word: number}
+): {wordBox: MushafWordBox; globalIdx: number} | null {
+  const ayahIndices: number[] = [];
+  for (let i = 0; i < words.length; i++) {
+    if (words[i].surahNumber === ref.surah && words[i].ayahNumber === ref.ayah) {
+      ayahIndices.push(i);
+    }
+  }
+  if (ayahIndices.length === 0) return null;
+
+  // quran-uthmani prepends Basmalah (4 words) to Ayah 1 of all Surahs except 1 and 9,
+  // while Tilawa ref-v3 indexes Ayah 1 starting from the first Surah word.
+  const firstBox = words[ayahIndices[0]];
+  const hasPrependedBasmalah =
+    ref.surah !== 1 &&
+    ref.surah !== 9 &&
+    ref.ayah === 1 &&
+    ayahIndices.length > 4 &&
+    firstBox.norm === 'بسم' &&
+    words[ayahIndices[1]].norm === 'الله';
+
+  const offset = hasPrependedBasmalah ? 4 : 0;
+  const targetInAyah = Math.max(
+    0,
+    Math.min(ayahIndices.length - 1, offset + Math.max(0, ref.word - 1))
+  );
+  const globalIdx = ayahIndices[targetInAyah];
+  return {wordBox: words[globalIdx], globalIdx};
+}
 
 export default function App() {
   const [settings, setSettings] = useState<ReadingSettings>(() => loadReadingSettings());
@@ -244,6 +291,7 @@ export default function App() {
   const lastTranscriptDelayMsRef = useRef<number>(0);
   const trackedWordRef = useRef<MushafWordBox | null>(null);
   const reciteTrackActiveRef = useRef<boolean>(false);
+  const pendingTilawaWordRef = useRef<{surah: number; ayah: number; word: number} | null>(null);
 
   trackedWordRef.current = trackedWord;
   reciteTrackActiveRef.current = reciteTrackActive;
@@ -322,6 +370,8 @@ export default function App() {
   );
   const isVerticalMode = settings.displayMode === 'vertical';
   const isContinuousStage = isVerticalMode || autoScrollActive;
+  const isContinuousStageRef = useRef<boolean>(isContinuousStage);
+  isContinuousStageRef.current = isContinuousStage;
   const khatmahStatus = khatmahPlan ? computeKhatmahStatus(khatmahPlan) : null;
   const hasPendingKhatmah = Boolean(
     khatmahStatus && !khatmahStatus.todayDone && !khatmahStatus.isFinished
@@ -998,10 +1048,10 @@ export default function App() {
     if (remainingQueueLen >= 6 || asrDelay > 1400) return 56;
     if (remainingQueueLen >= 4) return 68;
     // Moderate delay or small backlog -> speed up ~28-40%
-    if (remainingQueueLen >= 2 || asrDelay > 850) return 90;
-    if (remainingQueueLen === 1) return 112;
-    // Normal caught-up reading cadence -> calm liquid glide
-    return 145;
+    if (remainingQueueLen >= 2 || asrDelay > 850) return 72;
+    if (remainingQueueLen === 1) return 84;
+    // Live caught-up word-by-word cadence
+    return 95;
   }, []);
 
   const pumpWordGlideQueue = useCallback(() => {
@@ -1058,6 +1108,7 @@ export default function App() {
         streamer.stop();
       }
       clearWordGlideQueue();
+      pendingTilawaWordRef.current = null;
       trackerStateRef.current = createInitialWordTrackerState();
       visibleWordsRef.current = [];
       visibleAnchorPagesRef.current = [];
@@ -1079,6 +1130,7 @@ export default function App() {
       streamerRef.current = null;
     }
     clearWordGlideQueue();
+    pendingTilawaWordRef.current = null;
     trackerStateRef.current = createInitialWordTrackerState();
     setTrackedWord(null);
     setReciteTrackLastText('');
@@ -1114,7 +1166,54 @@ export default function App() {
         pushLivingGlassAudioLevel(lvl * 100);
       },
       onTranscript: (msg) => {
-        if (!reciteTrackActiveRef.current || !msg.transcript) return;
+        if (!reciteTrackActiveRef.current) return;
+
+        if (msg.wordRef) {
+          const ref = msg.wordRef;
+          const words = visibleWordsRef.current;
+          const resolved = words.length > 0 ? resolveWordBoxFromTilawaRef(words, ref) : null;
+
+          if (!resolved) {
+            if (ref.state === 'locked') {
+              const targetPage = findMushafPageForAyah(ref.surah, ref.ayah);
+              pendingTilawaWordRef.current = ref;
+              if (targetPage !== currentPageRef.current) {
+                setCurrentPage(targetPage);
+                if (isContinuousStageRef.current) {
+                  setContinuousJump({page: targetPage, seq: Date.now()});
+                }
+              }
+            }
+            return;
+          }
+
+          pendingTilawaWordRef.current = null;
+          setReciteTrackLastText(resolved.wordBox.text);
+          lastTranscriptDelayMsRef.current = 0;
+
+          const prevCursorIdx = trackerStateRef.current.cursorIndex;
+          trackerStateRef.current = {
+            anchored: true,
+            cursorIndex: resolved.globalIdx,
+            currentWord: resolved.wordBox,
+            lastWindowTokens: [resolved.wordBox.norm],
+            lastMatchedAtMs: Date.now(),
+          };
+
+          if (
+            prevCursorIdx >= 0 &&
+            resolved.globalIdx > prevCursorIdx &&
+            resolved.globalIdx - prevCursorIdx <= 24
+          ) {
+            enqueueTrackedWords(words.slice(prevCursorIdx + 1, resolved.globalIdx + 1));
+          } else if (resolved.globalIdx !== prevCursorIdx) {
+            clearWordGlideQueue();
+            enqueueTrackedWords([resolved.wordBox]);
+          }
+          return;
+        }
+
+        if (!msg.transcript) return;
         const cleanTranscript = msg.transcript.trim();
         if (cleanTranscript) {
           setReciteTrackLastText(cleanTranscript);
@@ -1226,7 +1325,23 @@ export default function App() {
       visibleAnchorPagesRef.current = anchorPages;
       trackedPageKeyRef.current = pageKey;
 
-      if (preservedIdx >= 0) {
+      const pendingTilawa = pendingTilawaWordRef.current;
+      const pendingResolved = pendingTilawa
+        ? resolveWordBoxFromTilawaRef(combined, pendingTilawa)
+        : null;
+
+      if (pendingResolved) {
+        pendingTilawaWordRef.current = null;
+        trackerStateRef.current = {
+          anchored: true,
+          cursorIndex: pendingResolved.globalIdx,
+          currentWord: pendingResolved.wordBox,
+          lastWindowTokens: [pendingResolved.wordBox.norm],
+          lastMatchedAtMs: Date.now(),
+        };
+        setReciteTrackLastText(pendingResolved.wordBox.text);
+        enqueueTrackedWords([pendingResolved.wordBox]);
+      } else if (preservedIdx >= 0) {
         trackerStateRef.current = {
           ...trackerStateRef.current,
           cursorIndex: preservedIdx,

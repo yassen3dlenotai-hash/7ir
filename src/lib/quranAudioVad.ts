@@ -76,7 +76,7 @@ export function evaluateAudioBufferVad(samples: Float32Array): VadDiagnostics {
   const floorIdx = Math.max(0, Math.floor(sortedFrames.length * 0.18));
   const rawFloor = sortedFrames[floorIdx] ?? 0.001;
   const effectiveFloor = Math.min(rawFloor, 0.015);
-  const speechThreshold = Math.max(0.0075, effectiveFloor * 2.0);
+  const speechThreshold = Math.max(0.0045, effectiveFloor * 1.5);
 
   let activeFrames = 0;
   let activeSumSq = 0;
@@ -105,7 +105,7 @@ export function evaluateAudioBufferVad(samples: Float32Array): VadDiagnostics {
     };
   }
 
-  if (peak < 0.015 || activeSpeechMs < 120 || activeRms < 0.0065) {
+  if (peak < 0.008 || activeSpeechMs < 60 || activeRms < 0.0035) {
     return {
       isSpeech: false,
       reason: 'silence',

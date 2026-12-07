@@ -9,9 +9,9 @@ import {
 export const QURAN_WHISPER_SOURCE_MODEL = 'tarteel-ai/whisper-base-ar-quran';
 export const QURAN_WHISPER_ONNX_REPO = 'eventhorizon0/tarteel-ai-onnx-whisper-base-ar-quran';
 
-// Tighter real-time browser streaming window so single-threaded WASM decodes fast without falling behind
-const BROWSER_MAX_WINDOW_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 2.0);
-const BROWSER_OVERLAP_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.5);
+// Tighter real-time browser streaming window so single-threaded WASM decodes fast without lagging
+const BROWSER_MAX_WINDOW_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 1.4);
+const BROWSER_OVERLAP_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 0.3);
 const BROWSER_RING_BUFFER_SAMPLES = Math.round(TARGET_SAMPLE_RATE * 5.0);
 
 function configureWasmBackend(): void {
@@ -314,7 +314,7 @@ async function runCycle(): Promise<void> {
       const conditioned = conditionSpeechWindow(trimmed, vad);
       const t0 = Date.now();
       const res = await transcriber(conditioned, {
-        max_new_tokens: 16,
+        max_new_tokens: 12,
         num_beams: 1,
         do_sample: false,
         return_timestamps: false,
