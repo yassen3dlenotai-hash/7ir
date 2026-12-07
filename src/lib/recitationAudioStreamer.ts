@@ -101,6 +101,10 @@ const STAGE_WEIGHTS: Record<'model' | 'reference' | 'warmup', number> = {
 let sharedTilawa: Tilawa | null = null;
 let sharedTilawaPromise: Promise<Tilawa> | null = null;
 
+const progressSubscribers = new Set<
+  (info: {progress: number; loadedBytes?: number; totalBytes?: number}) => void
+>();
+
 function createPreparedMicrophoneSync(): PreparedMicrophone {
   const devices = navigator.mediaDevices;
   const AudioCtx =
@@ -111,14 +115,23 @@ function createPreparedMicrophoneSync(): PreparedMicrophone {
 
   // Tilawa explicitly recommends raw mic audio (echoCancellation/NS/AGC off)
   // so Quranic Madd elongations and soft consonants are never suppressed.
-  const stream = devices.getUserMedia({
-    audio: {
-      channelCount: 1,
-      echoCancellation: false,
-      noiseSuppression: false,
-      autoGainControl: false,
-    },
-  });
+  // Fall back to `{audio: true}` if strict constraints reject on certain Android mics.
+  const stream = devices
+    .getUserMedia({
+      audio: {
+        channelCount: 1,
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      },
+    })
+    .catch((err: unknown) => {
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError') {
+        return devices.getUserMedia({audio: true});
+      }
+      throw err;
+    });
   stream.catch(() => {});
 
   let released = false;
@@ -149,10 +162,27 @@ function formatTilawaErrorArabic(err: unknown): string {
   if (/NotAllowedError|PermissionDeniedError|Permission denied/i.test(msg)) {
     return 'يرجى السماح بالوصول إلى الميكروفون لمتابعة التلاوة.';
   }
-  if (/network|fetch|Failed to fetch|timeout|404|503/i.test(msg)) {
+  if (/AudioWorklet|worklet|MediaStream/i.test(msg)) {
+    return 'تعذر تهيئة مسار الصوت في المتصفح — أعد المحاولة أو حدّث المتصفح.';
+  }
+  if (/network|fetch|Failed to fetch|timeout|404|503|Checksum|Truncated/i.test(msg)) {
     return 'تعذر تنزيل نموذج التلاوة — يرجى التحقق من اتصال الإنترنت والمحاولة مجدداً.';
   }
+  if (/Out of memory|OOM|budget|quota/i.test(msg)) {
+    return 'ذاكرة المتصفح غير كافية لتشغيل النموذج الصوتي حالياً.';
+  }
   return 'تعذر تشغيل نموذج متابعة التلاوة في هذا المتصفح.';
+}
+
+async function resolveBundledWasmUrl(): Promise<string | undefined> {
+  try {
+    const mod = await import('onnxruntime-web/ort-wasm-simd-threaded.jsep.wasm?url');
+    const url = typeof mod.default === 'string' ? mod.default : undefined;
+    if (!url) return undefined;
+    return typeof window !== 'undefined' ? new URL(url, window.location.href).href : url;
+  } catch {
+    return undefined;
+  }
 }
 
 export class RecitationAudioStreamer {
@@ -163,6 +193,7 @@ export class RecitationAudioStreamer {
   private session: TilawaSession | null = null;
   private mic: Microphone | null = null;
   private seq = 0;
+  private unsubProgress: (() => void) | null = null;
 
   constructor(callbacks: RecitationAudioStreamerCallbacks) {
     this.callbacks = callbacks;
@@ -191,6 +222,7 @@ export class RecitationAudioStreamer {
       prepared = createPreparedMicrophoneSync();
       this.preparedMic = prepared;
     } catch (err) {
+      console.error('Boslah microphone init failed:', err);
       this.active = false;
       this.callbacks.onStatusChange('error');
       this.callbacks.onError(formatTilawaErrorArabic(err));
@@ -199,6 +231,13 @@ export class RecitationAudioStreamer {
 
     const abort = new AbortController();
     this.abortController = abort;
+
+    const onProg = (info: {progress: number; loadedBytes?: number; totalBytes?: number}) => {
+      if (!this.active) return;
+      this.callbacks.onProgress?.(info);
+    };
+    progressSubscribers.add(onProg);
+    this.unsubProgress = () => progressSubscribers.delete(onProg);
 
     try {
       let tilawa = sharedTilawa;
@@ -257,6 +296,7 @@ export class RecitationAudioStreamer {
         },
         onError: (err: unknown) => {
           if (!this.active) return;
+          console.error('Boslah Tilawa stream error:', err);
           this.cleanupResources();
           this.active = false;
           this.callbacks.onAudioLevel(0);
@@ -278,11 +318,15 @@ export class RecitationAudioStreamer {
         this.cleanupResources();
         return;
       }
+      console.error('Boslah Tilawa start error:', err);
       this.cleanupResources();
       this.active = false;
       this.callbacks.onAudioLevel(0);
       this.callbacks.onStatusChange('error');
       this.callbacks.onError(formatTilawaErrorArabic(err));
+    } finally {
+      this.unsubProgress?.();
+      this.unsubProgress = null;
     }
   }
 
@@ -291,42 +335,69 @@ export class RecitationAudioStreamer {
 
     if (!sharedTilawaPromise) {
       const stageFraction = {model: 0, reference: 0, warmup: 0};
+      const emitProgress = (p: LoadProgress) => {
+        stageFraction[p.stage] = p.fraction;
+        const overall =
+          stageFraction.model * STAGE_WEIGHTS.model +
+          stageFraction.reference * STAGE_WEIGHTS.reference +
+          stageFraction.warmup * STAGE_WEIGHTS.warmup;
+        const pct = Math.max(0, Math.min(99, Math.round(overall * 100)));
+        for (const sub of progressSubscribers) {
+          sub({
+            progress: pct,
+            loadedBytes: p.loaded,
+            totalBytes: p.total,
+          });
+        }
+      };
 
       sharedTilawaPromise = (async () => {
-        const [web, ort] = await Promise.all([
+        const [web, ort, bundledWasmUrl] = await Promise.all([
           import('@tilawa/core/web'),
           import('onnxruntime-web/all'),
+          resolveBundledWasmUrl(),
         ]);
 
-        const ortVersion = (ort as {env?: {versions?: {web?: string}}})?.env?.versions?.web;
-        // Serve matching ORT WASM binaries from jsDelivr CDN (avoids 404 when ort version differs from tilawa.dev)
-        const wasmPaths = ortVersion
+        const ortAny = ort as {
+          env?: {versions?: {web?: string}};
+          default?: {env?: {versions?: {web?: string}}};
+        };
+        const ortVersion = ortAny?.env?.versions?.web ?? ortAny?.default?.env?.versions?.web;
+        const cdnWasmPaths = ortVersion
           ? `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ortVersion}/dist/`
           : undefined;
 
-        const instance = await web.createTilawa({
-          tier: 'auto',
-          providers: ['wasm'],
-          wasmPaths,
-          signal,
-          onProgress: (p: LoadProgress) => {
-            if (!this.active) return;
-            stageFraction[p.stage] = p.fraction;
-            const overall =
-              stageFraction.model * STAGE_WEIGHTS.model +
-              stageFraction.reference * STAGE_WEIGHTS.reference +
-              stageFraction.warmup * STAGE_WEIGHTS.warmup;
-            const pct = Math.max(0, Math.min(99, Math.round(overall * 100)));
-            this.callbacks.onProgress?.({
-              progress: pct,
-              loadedBytes: p.loaded,
-              totalBytes: p.total,
-            });
-          },
-        });
+        // Prefer same-origin bundled WASM (no external CDN .mjs import risk on GitHub Pages);
+        // fall back to matching jsDelivr CDN WASM files if same-origin init fails.
+        const wasmCandidates: Array<string | {wasm: string} | undefined> = [];
+        if (bundledWasmUrl) wasmCandidates.push({wasm: bundledWasmUrl});
+        if (cdnWasmPaths) wasmCandidates.push(cdnWasmPaths);
+        if (wasmCandidates.length === 0) wasmCandidates.push(undefined);
 
-        sharedTilawa = instance;
-        return instance;
+        let lastErr: unknown = null;
+        for (const candidate of wasmCandidates) {
+          if (signal.aborted) {
+            throw new DOMException('Aborted', 'AbortError');
+          }
+          try {
+            const instance = await web.createTilawa({
+              tier: 'auto',
+              providers: ['wasm'],
+              wasmPaths: candidate as string | undefined,
+              signal,
+              onProgress: emitProgress,
+            });
+            sharedTilawa = instance;
+            return instance;
+          } catch (err) {
+            lastErr = err;
+            if (err instanceof Error && err.name === 'AbortError') {
+              throw err;
+            }
+            console.warn('Boslah Tilawa WASM candidate failed, trying fallback:', err);
+          }
+        }
+        throw lastErr ?? new Error('Tilawa initialization failed');
       })().catch((err) => {
         sharedTilawaPromise = null;
         throw err;
@@ -345,13 +416,13 @@ export class RecitationAudioStreamer {
 
   resetSession(): void {
     if (!this.active || !sharedTilawa || !this.mic) return;
-    // Re-starting mic/session resets Tilawa alignment cursor cleanly if user jumps pages
-    const prevCallbacks = this.callbacks;
     this.stop();
-    void new RecitationAudioStreamer(prevCallbacks);
   }
 
   private cleanupResources(): void {
+    this.unsubProgress?.();
+    this.unsubProgress = null;
+
     if (this.abortController) {
       try {
         this.abortController.abort();
