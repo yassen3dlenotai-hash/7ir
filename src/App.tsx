@@ -292,6 +292,7 @@ export default function App() {
   const trackedWordRef = useRef<MushafWordBox | null>(null);
   const reciteTrackActiveRef = useRef<boolean>(false);
   const pendingTilawaWordRef = useRef<{surah: number; ayah: number; word: number} | null>(null);
+  const lastAudioUiEmitRef = useRef<{atMs: number; value: number}>({atMs: 0, value: -1});
 
   trackedWordRef.current = trackedWord;
   reciteTrackActiveRef.current = reciteTrackActive;
@@ -1162,8 +1163,14 @@ export default function App() {
       },
       onAudioLevel: (lvl) => {
         if (!reciteTrackActiveRef.current) return;
-        setReciteTrackAudioLevel(lvl);
         pushLivingGlassAudioLevel(lvl * 100);
+        const now = performance.now();
+        const quantized = Math.round(lvl * 12) / 12;
+        const prev = lastAudioUiEmitRef.current;
+        if (now - prev.atMs >= 120 && Math.abs(quantized - prev.value) >= 0.04) {
+          lastAudioUiEmitRef.current = {atMs: now, value: quantized};
+          setReciteTrackAudioLevel(quantized);
+        }
       },
       onTranscript: (msg) => {
         if (!reciteTrackActiveRef.current) return;

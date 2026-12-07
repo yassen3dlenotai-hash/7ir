@@ -1,19 +1,13 @@
-import type {EngineEvent, TilawaSession} from '@tilawa/core';
-import type {
-  LoadProgress,
-  Microphone,
-  PreparedMicrophone,
-  Tilawa,
-} from '@tilawa/core/web';
+import type {PreparedMicrophone} from '@tilawa/core/web';
+import type {WorkerInMessage, WorkerOutMessage} from '../workers/tilawaRecitationWorker';
 
 /**
- * Low-latency real-time Quran word tracker powered by Tilawa v2 (@tilawa/core).
+ * Low-latency real-time Quran word tracker powered by Tilawa v2 (@tilawa/core)
+ * executing inside a dedicated background Web Worker.
  *
- * - Runs a streaming Zipformer2 CTC acoustic model (~23.5 MB lite / ~64.7 MB full)
- *   directly on-device via WebAssembly SIMD (single-threaded, zero COOP/COEP dependency).
- * - Identical 100% accuracy and real-time word-by-word latency across local dev,
- *   GitHub Pages, Netlify, and offline PWA installs.
- * - Processes 160ms streaming chunks continuously without waiting for sentences to end.
+ * - ONNX Zipformer2 CTC inference + resampling + Viterbi alignment run 100% off the UI thread,
+ *   eliminating periodic ~0.5s frame drops while keeping full model accuracy & intelligence.
+ * - AudioWorklet batches ~42ms audio frames and transfers them zero-copy to the Worker.
  */
 
 export type TrackerConnectionStatus =
@@ -92,18 +86,83 @@ export interface RecitationAudioStreamerCallbacks {
   onError: (message: string) => void;
 }
 
-const STAGE_WEIGHTS: Record<'model' | 'reference' | 'warmup', number> = {
-  model: 0.72,
-  reference: 0.22,
-  warmup: 0.06,
-};
+// Lightweight batched AudioWorklet: accumulates ~2048 frames (~42ms at 48kHz) instead of
+// posting every 128 frames (~375Hz) so main-thread <-> worker IPC overhead stays negligible.
+const BATCHED_TAP_WORKLET_CODE = `
+registerProcessor("boslah-tilawa-tap", class extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.buf = new Float32Array(2048);
+    this.offset = 0;
+    this.levelAcc = 0;
+    this.levelN = 0;
+    this.levelInterval = Math.max(640, Math.round(sampleRate / 30));
+  }
+  process(inputs) {
+    const c = inputs[0] && inputs[0][0];
+    if (!c || c.length === 0) return true;
+    for (let i = 0; i < c.length; i++) {
+      const v = c[i];
+      this.levelAcc += v * v;
+      this.buf[this.offset++] = v;
+      if (this.offset === this.buf.length) {
+        const out = this.buf;
+        this.buf = new Float32Array(2048);
+        this.offset = 0;
+        this.port.postMessage({ type: "audio", samples: out }, [out.buffer]);
+      }
+    }
+    this.levelN += c.length;
+    if (this.levelN >= this.levelInterval) {
+      const db = 10 * Math.log10(this.levelAcc / this.levelN + 1e-12);
+      this.levelAcc = 0;
+      this.levelN = 0;
+      this.port.postMessage({ type: "level", db });
+    }
+    return true;
+  }
+});
+`;
 
-let sharedTilawa: Tilawa | null = null;
-let sharedTilawaPromise: Promise<Tilawa> | null = null;
+let sharedWorker: Worker | null = null;
+let sharedModelReady = false;
+let nextRequestId = 1;
+let nextSessionId = 1;
 
-const progressSubscribers = new Set<
-  (info: {progress: number; loadedBytes?: number; totalBytes?: number}) => void
->();
+function detectAutoWebTier(): 'lite' | 'full' {
+  if (typeof navigator === 'undefined') return 'lite';
+  const nav = navigator as Navigator & {
+    deviceMemory?: number;
+    userAgentData?: {mobile?: boolean};
+  };
+  if (typeof nav.deviceMemory === 'number' && nav.deviceMemory < 4) return 'lite';
+  const ua = nav.userAgent ?? '';
+  const isAppleMobile =
+    /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && (nav.maxTouchPoints ?? 0) > 1);
+  if (isAppleMobile) return 'lite';
+  const isMobile = nav.userAgentData?.mobile ?? /Android|Mobile/i.test(ua);
+  return isMobile ? 'lite' : 'full';
+}
+
+async function resolveBundledWasmUrl(): Promise<string | undefined> {
+  try {
+    const mod = await import('onnxruntime-web/ort-wasm-simd-threaded.jsep.wasm?url');
+    const url = typeof mod.default === 'string' ? mod.default : undefined;
+    if (!url) return undefined;
+    return typeof window !== 'undefined' ? new URL(url, window.location.href).href : url;
+  } catch {
+    return undefined;
+  }
+}
+
+function getSharedWorker(): Worker {
+  if (!sharedWorker) {
+    sharedWorker = new Worker(new URL('../workers/tilawaRecitationWorker.ts', import.meta.url), {
+      type: 'module',
+    });
+  }
+  return sharedWorker;
+}
 
 function createPreparedMicrophoneSync(): PreparedMicrophone {
   const devices = navigator.mediaDevices;
@@ -174,26 +233,17 @@ function formatTilawaErrorArabic(err: unknown): string {
   return 'تعذر تشغيل نموذج متابعة التلاوة في هذا المتصفح.';
 }
 
-async function resolveBundledWasmUrl(): Promise<string | undefined> {
-  try {
-    const mod = await import('onnxruntime-web/ort-wasm-simd-threaded.jsep.wasm?url');
-    const url = typeof mod.default === 'string' ? mod.default : undefined;
-    if (!url) return undefined;
-    return typeof window !== 'undefined' ? new URL(url, window.location.href).href : url;
-  } catch {
-    return undefined;
-  }
-}
-
 export class RecitationAudioStreamer {
   private readonly callbacks: RecitationAudioStreamerCallbacks;
   private active = false;
-  private abortController: AbortController | null = null;
   private preparedMic: PreparedMicrophone | null = null;
-  private session: TilawaSession | null = null;
-  private mic: Microphone | null = null;
+  private audioCtx: AudioContext | null = null;
+  private mediaStream: MediaStream | null = null;
+  private workletNode: AudioWorkletNode | null = null;
+  private activeRequestId = 0;
+  private activeSessionId = 0;
+  private workerListener: ((ev: MessageEvent<WorkerOutMessage>) => void) | null = null;
   private seq = 0;
-  private unsubProgress: (() => void) | null = null;
 
   constructor(callbacks: RecitationAudioStreamerCallbacks) {
     this.callbacks = callbacks;
@@ -208,6 +258,13 @@ export class RecitationAudioStreamer {
       typeof navigator.mediaDevices.getUserMedia !== 'function'
     ) {
       const msg = 'الميكروفون غير مدعوم في هذا المتصفح.';
+      this.callbacks.onStatusChange('error');
+      this.callbacks.onError(msg);
+      return;
+    }
+
+    if (typeof Worker === 'undefined') {
+      const msg = 'تعذر تشغيل نموذج متابعة التلاوة في هذا المتصفح.';
       this.callbacks.onStatusChange('error');
       this.callbacks.onError(msg);
       return;
@@ -229,182 +286,187 @@ export class RecitationAudioStreamer {
       return;
     }
 
-    const abort = new AbortController();
-    this.abortController = abort;
+    const requestId = nextRequestId++;
+    const sessionId = nextSessionId++;
+    this.activeRequestId = requestId;
+    this.activeSessionId = sessionId;
 
-    const onProg = (info: {progress: number; loadedBytes?: number; totalBytes?: number}) => {
-      if (!this.active) return;
-      this.callbacks.onProgress?.(info);
-    };
-    progressSubscribers.add(onProg);
-    this.unsubProgress = () => progressSubscribers.delete(onProg);
+    const worker = getSharedWorker();
 
     try {
-      let tilawa = sharedTilawa;
-      if (!tilawa) {
+      if (!sharedModelReady) {
         this.callbacks.onStatusChange('loading_model');
         this.callbacks.onProgress?.({progress: 0});
-
-        tilawa = await this.loadSharedTilawa(abort.signal);
-        if (!this.active) {
-          prepared.release();
-          this.preparedMic = null;
-          return;
-        }
       } else {
         this.callbacks.onStatusChange('connecting');
       }
 
-      // Ensure microphone permission succeeded before starting session
-      await prepared.stream;
+      const bundledWasmUrl = await resolveBundledWasmUrl();
       if (!this.active) {
         prepared.release();
         this.preparedMic = null;
         return;
       }
 
-      const session = tilawa.startFreeRecitation();
-      this.session = session;
+      // Initialize Tilawa engine inside the background Web Worker
+      await new Promise<void>((resolve, reject) => {
+        const onInitMessage = (ev: MessageEvent<WorkerOutMessage>) => {
+          const m = ev.data;
+          if (!this.active) {
+            worker.removeEventListener('message', onInitMessage);
+            worker.removeEventListener('error', onWorkerError);
+            reject(new DOMException('Aborted', 'AbortError'));
+            return;
+          }
+          if (m.type === 'progress' && m.requestId === requestId) {
+            this.callbacks.onProgress?.({
+              progress: m.progress,
+              loadedBytes: m.loadedBytes,
+              totalBytes: m.totalBytes,
+            });
+          } else if (m.type === 'ready' && m.requestId === requestId) {
+            sharedModelReady = true;
+            worker.removeEventListener('message', onInitMessage);
+            worker.removeEventListener('error', onWorkerError);
+            resolve();
+          } else if (m.type === 'error' && m.requestId === requestId) {
+            worker.removeEventListener('message', onInitMessage);
+            worker.removeEventListener('error', onWorkerError);
+            reject(new Error(m.message));
+          }
+        };
 
-      session.subscribe((event: EngineEvent) => {
-        if (!this.active || event.type !== 'position') return;
-        const top = event.observed[0];
-        if (!top || event.state !== 'locked') return;
+        const onWorkerError = (err: ErrorEvent) => {
+          worker.removeEventListener('message', onInitMessage);
+          worker.removeEventListener('error', onWorkerError);
+          reject(new Error(err.message || 'Tilawa worker error'));
+        };
 
-        this.callbacks.onTranscript({
-          type: 'transcript',
-          seq: ++this.seq,
-          latencyMs: 0,
-          wordRef: {
-            surah: top.word.surah,
-            ayah: top.word.ayah,
-            word: top.word.word,
-            state: event.state,
-            spanStart: top.span?.start,
-          },
-        });
+        worker.addEventListener('message', onInitMessage);
+        worker.addEventListener('error', onWorkerError);
+
+        const initMsg: WorkerInMessage = {
+          type: 'init',
+          requestId,
+          tier: detectAutoWebTier(),
+          bundledWasmUrl,
+        };
+        worker.postMessage(initMsg);
       });
 
+      if (!this.active) {
+        prepared.release();
+        this.preparedMic = null;
+        return;
+      }
+
+      const stream = await prepared.stream;
+      const ctx = prepared.context;
+      if (!this.active) {
+        prepared.release();
+        this.preparedMic = null;
+        return;
+      }
+
       this.preparedMic = null;
-      const mic = await tilawa.listen(session, {
-        prepared,
-        vad: false,
-        onLevel: (db: number) => {
-          if (!this.active) return;
-          const level01 = Number.isFinite(db) ? Math.max(0, Math.min(1, (db + 54) / 40)) : 0;
-          this.callbacks.onAudioLevel(level01);
-        },
-        onError: (err: unknown) => {
-          if (!this.active) return;
-          console.error('Boslah Tilawa stream error:', err);
+      this.audioCtx = ctx;
+      this.mediaStream = stream;
+
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
+      }
+
+      const workletBlobUrl = URL.createObjectURL(
+        new Blob([BATCHED_TAP_WORKLET_CODE], {type: 'application/javascript'})
+      );
+      try {
+        await ctx.audioWorklet.addModule(workletBlobUrl);
+      } finally {
+        URL.revokeObjectURL(workletBlobUrl);
+      }
+
+      if (!this.active) {
+        this.cleanupResources();
+        return;
+      }
+
+      // Attach live session listener to worker
+      const onSessionMessage = (ev: MessageEvent<WorkerOutMessage>) => {
+        if (!this.active) return;
+        const m = ev.data;
+        if (m.type === 'position' && m.sessionId === sessionId) {
+          this.callbacks.onTranscript({
+            type: 'transcript',
+            seq: ++this.seq,
+            latencyMs: 0,
+            wordRef: {
+              surah: m.surah,
+              ayah: m.ayah,
+              word: m.word,
+              state: m.state,
+              spanStart: m.spanStart,
+            },
+          });
+        } else if (m.type === 'error' && m.sessionId === sessionId) {
+          console.error('Boslah Tilawa worker session error:', m.message);
+          const err = new Error(m.message);
           this.cleanupResources();
           this.active = false;
           this.callbacks.onAudioLevel(0);
           this.callbacks.onStatusChange('error');
           this.callbacks.onError(formatTilawaErrorArabic(err));
-        },
-      });
+        }
+      };
+      this.workerListener = onSessionMessage;
+      worker.addEventListener('message', onSessionMessage);
 
-      if (!this.active) {
-        await mic.stop().catch(() => {});
-        session.dispose();
-        return;
-      }
+      const startMsg: WorkerInMessage = {type: 'start_session', sessionId};
+      worker.postMessage(startMsg);
 
-      this.mic = mic;
+      const source = ctx.createMediaStreamSource(stream);
+      const tap = new AudioWorkletNode(ctx, 'boslah-tilawa-tap');
+      this.workletNode = tap;
+
+      const sampleRate = ctx.sampleRate;
+      tap.port.onmessage = (ev: MessageEvent<{type: 'audio'; samples: Float32Array} | {type: 'level'; db: number}>) => {
+        if (!this.active) return;
+        const msg = ev.data;
+        if (msg.type === 'level') {
+          const level01 = Number.isFinite(msg.db)
+            ? Math.max(0, Math.min(1, (msg.db + 54) / 40))
+            : 0;
+          this.callbacks.onAudioLevel(level01);
+          return;
+        }
+        if (msg.type === 'audio' && msg.samples.length > 0) {
+          const audioMsg: WorkerInMessage = {
+            type: 'audio',
+            sessionId,
+            sampleRate,
+            samples: msg.samples,
+          };
+          worker.postMessage(audioMsg, [msg.samples.buffer]);
+        }
+      };
+
+      source.connect(tap);
+      const mute = ctx.createGain();
+      mute.gain.value = 0;
+      tap.connect(mute).connect(ctx.destination);
+
       this.callbacks.onStatusChange('listening');
     } catch (err) {
       if (!this.active || (err instanceof Error && err.name === 'AbortError')) {
         this.cleanupResources();
         return;
       }
-      console.error('Boslah Tilawa start error:', err);
+      console.error('Boslah Tilawa worker start error:', err);
       this.cleanupResources();
       this.active = false;
       this.callbacks.onAudioLevel(0);
       this.callbacks.onStatusChange('error');
       this.callbacks.onError(formatTilawaErrorArabic(err));
-    } finally {
-      this.unsubProgress?.();
-      this.unsubProgress = null;
     }
-  }
-
-  private async loadSharedTilawa(signal: AbortSignal): Promise<Tilawa> {
-    if (sharedTilawa) return sharedTilawa;
-
-    if (!sharedTilawaPromise) {
-      const stageFraction = {model: 0, reference: 0, warmup: 0};
-      const emitProgress = (p: LoadProgress) => {
-        stageFraction[p.stage] = p.fraction;
-        const overall =
-          stageFraction.model * STAGE_WEIGHTS.model +
-          stageFraction.reference * STAGE_WEIGHTS.reference +
-          stageFraction.warmup * STAGE_WEIGHTS.warmup;
-        const pct = Math.max(0, Math.min(99, Math.round(overall * 100)));
-        for (const sub of progressSubscribers) {
-          sub({
-            progress: pct,
-            loadedBytes: p.loaded,
-            totalBytes: p.total,
-          });
-        }
-      };
-
-      sharedTilawaPromise = (async () => {
-        const [web, ort, bundledWasmUrl] = await Promise.all([
-          import('@tilawa/core/web'),
-          import('onnxruntime-web/all'),
-          resolveBundledWasmUrl(),
-        ]);
-
-        const ortAny = ort as {
-          env?: {versions?: {web?: string}};
-          default?: {env?: {versions?: {web?: string}}};
-        };
-        const ortVersion = ortAny?.env?.versions?.web ?? ortAny?.default?.env?.versions?.web;
-        const cdnWasmPaths = ortVersion
-          ? `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ortVersion}/dist/`
-          : undefined;
-
-        // Prefer same-origin bundled WASM (no external CDN .mjs import risk on GitHub Pages);
-        // fall back to matching jsDelivr CDN WASM files if same-origin init fails.
-        const wasmCandidates: Array<string | {wasm: string} | undefined> = [];
-        if (bundledWasmUrl) wasmCandidates.push({wasm: bundledWasmUrl});
-        if (cdnWasmPaths) wasmCandidates.push(cdnWasmPaths);
-        if (wasmCandidates.length === 0) wasmCandidates.push(undefined);
-
-        let lastErr: unknown = null;
-        for (const candidate of wasmCandidates) {
-          if (signal.aborted) {
-            throw new DOMException('Aborted', 'AbortError');
-          }
-          try {
-            const instance = await web.createTilawa({
-              tier: 'auto',
-              providers: ['wasm'],
-              wasmPaths: candidate as string | undefined,
-              signal,
-              onProgress: emitProgress,
-            });
-            sharedTilawa = instance;
-            return instance;
-          } catch (err) {
-            lastErr = err;
-            if (err instanceof Error && err.name === 'AbortError') {
-              throw err;
-            }
-            console.warn('Boslah Tilawa WASM candidate failed, trying fallback:', err);
-          }
-        }
-        throw lastErr ?? new Error('Tilawa initialization failed');
-      })().catch((err) => {
-        sharedTilawaPromise = null;
-        throw err;
-      });
-    }
-
-    return sharedTilawaPromise;
   }
 
   stop(): void {
@@ -415,21 +477,40 @@ export class RecitationAudioStreamer {
   }
 
   resetSession(): void {
-    if (!this.active || !sharedTilawa || !this.mic) return;
+    if (!this.active) return;
     this.stop();
   }
 
   private cleanupResources(): void {
-    this.unsubProgress?.();
-    this.unsubProgress = null;
-
-    if (this.abortController) {
-      try {
-        this.abortController.abort();
-      } catch {
-        // Ignore abort errors
+    if (sharedWorker) {
+      if (this.activeRequestId > 0 && !sharedModelReady) {
+        sharedWorker.postMessage({
+          type: 'abort_init',
+          requestId: this.activeRequestId,
+        } satisfies WorkerInMessage);
       }
-      this.abortController = null;
+      if (this.activeSessionId > 0) {
+        sharedWorker.postMessage({
+          type: 'end_session',
+          sessionId: this.activeSessionId,
+        } satisfies WorkerInMessage);
+      }
+      if (this.workerListener) {
+        sharedWorker.removeEventListener('message', this.workerListener);
+        this.workerListener = null;
+      }
+    }
+    this.activeRequestId = 0;
+    this.activeSessionId = 0;
+
+    if (this.workletNode) {
+      try {
+        this.workletNode.port.onmessage = null;
+        this.workletNode.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+      this.workletNode = null;
     }
 
     if (this.preparedMic) {
@@ -441,28 +522,19 @@ export class RecitationAudioStreamer {
       this.preparedMic = null;
     }
 
-    const activeMic = this.mic;
-    const activeSession = this.session;
-    this.mic = null;
-    this.session = null;
-
-    if (activeMic) {
-      void activeMic
-        .stop()
-        .catch(() => {})
-        .finally(() => {
-          try {
-            activeSession?.dispose();
-          } catch {
-            // Ignore dispose errors
-          }
-        });
-    } else if (activeSession) {
+    if (this.mediaStream) {
       try {
-        activeSession.dispose();
+        this.mediaStream.getTracks().forEach((t) => t.stop());
       } catch {
-        // Ignore dispose errors
+        // Ignore track stop errors
       }
+      this.mediaStream = null;
+    }
+
+    if (this.audioCtx) {
+      const ctx = this.audioCtx;
+      this.audioCtx = null;
+      void ctx.close().catch(() => {});
     }
   }
 }
