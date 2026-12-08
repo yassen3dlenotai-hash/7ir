@@ -163,6 +163,8 @@ export interface AppStrings {
     pickCountryShort: string;
     globeTitle: string;
     globeSubtitle: string;
+    languageMenuTitle: string;
+    languageMenuSubtitle: string;
     lightRegionTitle: string;
     lightRegionSubtitle: string;
     coverageNote: string;
@@ -172,6 +174,7 @@ export interface AppStrings {
     selectedLanguageLabel: string;
     backBtn: string;
     confirmBtn: string;
+    confirmLanguageBtn: string;
     nextBtn: string;
     step2Prompt: string;
     step2ReadyTitle: string;
@@ -336,6 +339,8 @@ const EN_STRINGS: AppStrings = {
     pickCountryShort: 'Choose your country',
     globeTitle: 'Choose your country on the globe',
     globeSubtitle: 'Drag Earth to rotate, then tap your country to set the app language.',
+    languageMenuTitle: 'Choose App Language',
+    languageMenuSubtitle: 'Select your preferred language for the interface and translation.',
     lightRegionTitle: 'Choose your country',
     lightRegionSubtitle: 'Select your country to configure the app language.',
     coverageNote: 'Available languages: English (baseline), Arabic (Middle East), Europe & selected Asian languages.',
@@ -345,6 +350,7 @@ const EN_STRINGS: AppStrings = {
     selectedLanguageLabel: 'App Language',
     backBtn: 'Back',
     confirmBtn: 'Confirm',
+    confirmLanguageBtn: 'Confirm & Continue in English',
     nextBtn: 'Next',
     step2Prompt: 'Drag the words to reveal',
     step2ReadyTitle: 'Boslah',
@@ -509,6 +515,8 @@ const AR_STRINGS: AppStrings = {
     pickCountryShort: 'اختر بلدك',
     globeTitle: 'حدد دولتك لاختيار لغة التطبيق',
     globeSubtitle: 'اسحب الكوكب للدوران ثم اضغط على الدولة لتعيين اللغة المناسبة.',
+    languageMenuTitle: 'اختر لغة التطبيق',
+    languageMenuSubtitle: 'حدد اللغة المناسبة لواجهة التطبيق والترجمة.',
     lightRegionTitle: 'اختر دولتك',
     lightRegionSubtitle: 'حدد بلدك لتعيين لغة التطبيق بسرعة وسلاسة.',
     coverageNote: 'اللغات المتوفرة حالياً: العربية (الشرق الأوسط)، الإنجليزية الأساسية، لغات أوروبا، وبعض دول آسيا.',
@@ -518,6 +526,7 @@ const AR_STRINGS: AppStrings = {
     selectedLanguageLabel: 'لغة التطبيق',
     backBtn: 'رجوع',
     confirmBtn: 'تأكيد',
+    confirmLanguageBtn: 'إتمام والبدء بالعربية',
     nextBtn: 'التالي',
     step2Prompt: 'اسحب الكلمات إلى الوسط',
     step2ReadyTitle: 'بوصلة',
@@ -588,7 +597,10 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
       pickCountryShort: 'Votre pays',
       globeTitle: 'Choisissez votre pays',
       globeSubtitle: 'Faites tourner la Terre puis touchez un pays pour choisir la langue.',
+      languageMenuTitle: 'Choisir la langue de l’application',
+      languageMenuSubtitle: 'Sélectionnez votre langue préférée pour l’interface et la traduction.',
       confirmBtn: 'Confirmer',
+      confirmLanguageBtn: 'Confirmer et continuer en Français',
       backBtn: 'Retour',
       nextBtn: 'Suivant',
       step2Prompt: 'Glissez les mots au centre',
@@ -617,7 +629,10 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
       pickCountryShort: 'Land wählen',
       globeTitle: 'Land auf dem Globus wählen',
       globeSubtitle: 'Drehen Sie die Erde und tippen Sie auf Ihr Land für die App-Sprache.',
+      languageMenuTitle: 'App-Sprache wählen',
+      languageMenuSubtitle: 'Wählen Sie Ihre bevorzugte Sprache für Oberfläche und Übersetzung.',
       confirmBtn: 'Bestätigen',
+      confirmLanguageBtn: 'Bestätigen & weiter auf Deutsch',
       backBtn: 'Zurück',
       nextBtn: 'Weiter',
       step2Prompt: 'Wörter in die Mitte ziehen',
@@ -643,7 +658,10 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
       pickCountryShort: 'Elige tu país',
       globeTitle: 'Elige tu país en el globo',
       globeSubtitle: 'Gira la Tierra y toca un país para seleccionar el idioma.',
+      languageMenuTitle: 'Elegir idioma de la aplicación',
+      languageMenuSubtitle: 'Selecciona tu idioma preferido para la interfaz y traducción.',
       confirmBtn: 'Confirmar',
+      confirmLanguageBtn: 'Confirmar y continuar en Español',
       backBtn: 'Atrás',
       nextBtn: 'Siguiente',
       step2Prompt: 'Arrastra las palabras al centro',
@@ -669,7 +687,10 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
       pickCountryShort: 'Il tuo paese',
       globeTitle: 'Scegli il tuo paese',
       globeSubtitle: 'Ruota il globo e tocca un paese per scegliere la lingua.',
+      languageMenuTitle: 'Scegli la lingua dell’app',
+      languageMenuSubtitle: 'Seleziona la tua lingua preferita per l’interfaccia e la traduzione.',
       confirmBtn: 'Conferma',
+      confirmLanguageBtn: 'Conferma e continua in Italiano',
       backBtn: 'Indietro',
       nextBtn: 'Avanti',
       step2Prompt: 'Trascina le parole al centro',
@@ -695,7 +716,10 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
       pickCountryShort: 'Seu país',
       globeTitle: 'Escolha seu país',
       globeSubtitle: 'Gire o globo e toque no país para escolher o idioma.',
+      languageMenuTitle: 'Escolher idioma do aplicativo',
+      languageMenuSubtitle: 'Selecione o idioma preferido para a interface e tradução.',
       confirmBtn: 'Confirmar',
+      confirmLanguageBtn: 'Confirmar e continuar em Português',
       backBtn: 'Voltar',
       nextBtn: 'Próximo',
       step2Prompt: 'Arraste as palavras ao centro',
@@ -721,7 +745,10 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
       pickCountryShort: 'Kies je land',
       globeTitle: 'Kies je land op de globe',
       globeSubtitle: 'Draai de aarde en tik op je land om de taal te kiezen.',
+      languageMenuTitle: 'Kies app-taal',
+      languageMenuSubtitle: 'Selecteer uw voorkeurstaal voor de interface en vertaling.',
       confirmBtn: 'Bevestigen',
+      confirmLanguageBtn: 'Bevestigen & doorgaan in Nederlands',
       backBtn: 'Terug',
       nextBtn: 'Volgende',
       step2Prompt: 'Sleep de woorden naar het midden',
@@ -747,7 +774,10 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
       pickCountryShort: 'Выберите страну',
       globeTitle: 'Выберите страну на глобусе',
       globeSubtitle: 'Вращайте Землю и нажмите на страну для выбора языка.',
+      languageMenuTitle: 'Выберите язык приложения',
+      languageMenuSubtitle: 'Выберите предпочитаемый язык интерфейса и перевода.',
       confirmBtn: 'Подтвердить',
+      confirmLanguageBtn: 'Подтвердить и продолжить на русском',
       backBtn: 'Назад',
       nextBtn: 'Далее',
       step2Prompt: 'Перетяните слова в центр',
@@ -773,7 +803,10 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
       pickCountryShort: 'Ülkenizi seçin',
       globeTitle: 'Ülkenizi küreden seçin',
       globeSubtitle: 'Dünyayı döndürün ve uygulama dilini seçmek için ülkenize dokunun.',
+      languageMenuTitle: 'Uygulama Dilini Seçin',
+      languageMenuSubtitle: 'Arayüz ve çeviri için tercih ettiğiniz dili seçin.',
       confirmBtn: 'Onayla',
+      confirmLanguageBtn: 'Onayla ve Türkçe Devam Et',
       backBtn: 'Geri',
       nextBtn: 'İleri',
       step2Prompt: 'Kelimeleri merkeze sürükleyin',
@@ -799,7 +832,10 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
       pickCountryShort: 'Pilih negara',
       globeTitle: 'Pilih negara Anda di bola dunia',
       globeSubtitle: 'Putar bumi lalu ketuk negara untuk memilih bahasa aplikasi.',
+      languageMenuTitle: 'Pilih Bahasa Aplikasi',
+      languageMenuSubtitle: 'Pilih bahasa pilihan Anda untuk antarmuka dan terjemahan.',
       confirmBtn: 'Konfirmasi',
+      confirmLanguageBtn: 'Konfirmasi & Lanjut (Bahasa Indonesia)',
       backBtn: 'Kembali',
       nextBtn: 'Berikutnya',
       step2Prompt: 'Seret kata ke tengah',
@@ -825,7 +861,10 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
       pickCountryShort: 'اپنا ملک منتخب کریں',
       globeTitle: 'گلوب پر اپنا ملک منتخب کریں',
       globeSubtitle: 'زمین کو گھمائیں اور ایپ کی زبان منتخب کرنے کے لیے ملک پر ٹیپ کریں۔',
+      languageMenuTitle: 'ایپ کی زبان منتخب کریں',
+      languageMenuSubtitle: 'انٹرفیس اور ترجمے کے لیے اپنی پسندیدہ زبان منتخب کریں۔',
       confirmBtn: 'تصدیق کریں',
+      confirmLanguageBtn: 'تصدیق کریں اور اردو میں شروع کریں',
       backBtn: 'واپس',
       nextBtn: 'اگلا',
       step2Prompt: 'الفاظ کو درمیان میں کھینچیں',
@@ -851,7 +890,10 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
       pickCountryShort: 'আপনার দেশ বাছুন',
       globeTitle: 'গ্লোব থেকে আপনার দেশ বেছে নিন',
       globeSubtitle: 'পৃথিবী ঘোরান এবং ভাষা ঠিক করতে দেশে ট্যাপ করুন।',
+      languageMenuTitle: 'অ্যাপের ভাষা নির্বাচন করুন',
+      languageMenuSubtitle: 'ইন্টারফেস এবং অনুবাদের জন্য আপনার পছন্দের ভাষা বেছে নিন।',
       confirmBtn: 'নিশ্চিত করুন',
+      confirmLanguageBtn: 'নিশ্চিত করুন ও বাংলায় শুরু করুন',
       backBtn: 'পেছনে',
       nextBtn: 'পরবর্তী',
       step2Prompt: 'শব্দগুলো কেন্দ্রে টেনে আনুন',
@@ -865,6 +907,7 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
 
 export const APP_LANGUAGE_STORAGE_KEY = 'boslah_app_language_v1';
 export const ONBOARDING_STEP1_STORAGE_KEY = 'boslah_onboarding_step1_v1';
+export const INTRO_VIDEO_PLAYED_STORAGE_KEY = 'boslah_intro_video_played_v1';
 
 export function isSupportedAppLanguage(val: unknown): val is AppLanguage {
   return typeof val === 'string' && val in APP_LOCALES;
@@ -911,6 +954,30 @@ export function markOnboardingStep1Completed(): void {
 export function clearOnboardingStep1(): void {
   try {
     localStorage.removeItem(ONBOARDING_STEP1_STORAGE_KEY);
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+export function hasPlayedFullIntro(): boolean {
+  try {
+    return localStorage.getItem(INTRO_VIDEO_PLAYED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markFullIntroPlayed(): void {
+  try {
+    localStorage.setItem(INTRO_VIDEO_PLAYED_STORAGE_KEY, '1');
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+export function clearFullIntroPlayed(): void {
+  try {
+    localStorage.removeItem(INTRO_VIDEO_PLAYED_STORAGE_KEY);
   } catch {
     // Ignore storage write errors
   }

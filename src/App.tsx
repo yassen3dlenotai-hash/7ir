@@ -19,14 +19,18 @@ import {LiquidGlassSurface} from './components/LiquidGlassSurface';
 import {MotivationalBanner} from './components/MotivationalBanner';
 import {MushafSvgStage} from './components/MushafSvgStage';
 import {OnboardingStepOne} from './components/OnboardingStepOne';
+import {IntroSplashSequence} from './components/IntroSplashSequence';
 import {QuranSearchPanel} from './components/QuranSearchPanel';
+
 import {TafsirFloatingCard} from './components/TafsirFloatingCard';
 import {MushafBackdropProvider} from './contexts/MushafBackdropContext';
 import {useOnlineStatus} from './hooks/usePWAInstall';
 import {createProgressBookmark} from './lib/bookmarks';
 import {
+  clearFullIntroPlayed,
   clearOnboardingStep1,
   getAppStrings,
+  hasCompletedOnboardingStep1,
   loadAppLanguage,
   markOnboardingStep1Completed,
   resolveTafsirPatchForLanguage,
@@ -236,6 +240,7 @@ export default function App() {
   const [bookmarksOpen, setBookmarksOpen] = useState<boolean>(false);
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const [settingsSheetOpen, setSettingsSheetOpen] = useState<boolean>(false);
+  const [showIntroVideo, setShowIntroVideo] = useState<boolean>(true);
   const [introOpen, setIntroOpen] = useState<boolean>(false);
   const [mountedModals, setMountedModals] = useState({
     bookmarks: false,
@@ -1897,26 +1902,46 @@ export default function App() {
           onSelectPage={(p) => handleJumpToTarget({page: p})}
           onRestartIntro={() => {
             clearOnboardingStep1();
-            setIntroOpen(true);
+            clearFullIntroPlayed();
+            setSettingsSheetOpen(false);
+            setIntroOpen(false);
+            setShowIntroVideo(true);
           }}
           onClose={() => setSettingsSheetOpen(false)}
         />
       )}
 
-      {/* Tafsir Al-Muyassar or Trusted Foreign Translation floating card */}
+      {/* Tafsir Al-Muyassar or Trusted Foreign Translation floating card (Highest z-index 60) */}
       {(mountedModals.tafsir || tafsirState !== null) && (
-        <TafsirFloatingCard
-          page={tafsirState?.page ?? currentPage}
-          ayah={tafsirState?.ayah ?? null}
-          performanceProfile={performanceProfile}
-          tafsirLanguageMode={settings.tafsirLanguageMode}
-          foreignTranslationEdition={settings.foreignTranslationEdition}
-          strings={strings}
-          onClose={() => setTafsirState(null)}
-        />
+        <div className="fixed inset-0 z-60 pointer-events-auto">
+          <TafsirFloatingCard
+            page={tafsirState?.page ?? currentPage}
+            ayah={tafsirState?.ayah ?? null}
+            performanceProfile={performanceProfile}
+            tafsirLanguageMode={settings.tafsirLanguageMode}
+            foreignTranslationEdition={settings.foreignTranslationEdition}
+            strings={strings}
+            onClose={() => setTafsirState(null)}
+          />
+        </div>
       )}
 
-      {/* Intro Replay Modal (Country & Language Selector) */}
+      {/* Intro Video Sequence (Full video with sound on first launch; short reveal thereafter) */}
+      <AnimatePresence>
+        {showIntroVideo && (
+          <IntroSplashSequence
+            key="intro-splash-sequence"
+            onComplete={() => {
+              setShowIntroVideo(false);
+              if (!hasCompletedOnboardingStep1()) {
+                setIntroOpen(true);
+              }
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Intro Earth Globe Country & Language Selector */}
       <AnimatePresence>
         {introOpen && (
           <OnboardingStepOne
@@ -1924,12 +1949,14 @@ export default function App() {
             initialLanguage={appLanguage}
             performanceProfile={performanceProfile}
             onConfirm={(selectedLang) => {
-              handleChangeAppLanguage(selectedLang);
-              updateSettings(resolveTafsirPatchForLanguage(selectedLang));
+              handleChangeAppLanguage(selectedLang as AppLanguage);
+              updateSettings(resolveTafsirPatchForLanguage(selectedLang as AppLanguage));
               markOnboardingStep1Completed();
               setIntroOpen(false);
             }}
-            onDismiss={() => setIntroOpen(false)}
+            onDismiss={
+              hasCompletedOnboardingStep1() ? () => setIntroOpen(false) : undefined
+            }
           />
         )}
       </AnimatePresence>

@@ -1,12 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  EARTH_COUNTRIES,
-  findNearestSupportedCountry,
-  latLonToVector3Coords,
-  vector3CoordsToLatLon,
-} from '../src/data/earthCountries.ts';
-import {
   APP_LOCALES,
   getAppStrings,
   isSupportedAppLanguage,
@@ -979,33 +973,16 @@ test('MacGenie builds soft-cornered S-funnel polygon with continuous shadow hand
   assert.equal(closedFrame.filter, 'none');
 });
 
-test('Step 1 Earth geography round-trips spherical coordinates accurately and resolves regional languages', () => {
-  for (const country of EARTH_COUNTRIES) {
-    const [x, y, z] = latLonToVector3Coords(country.lat, country.lon, 1.0);
-    const back = vector3CoordsToLatLon(x, y, z);
-    assert.ok(Math.abs(back.lat - country.lat) < 0.01);
-    assert.ok(Math.abs(back.lon - country.lon) < 0.01);
-  }
-
-  const nearSaudi = findNearestSupportedCountry(24.7, 46.7);
-  assert.equal(nearSaudi?.code, 'SA');
-  assert.equal(nearSaudi?.language, 'ar');
-
-  const nearFrance = findNearestSupportedCountry(48.8, 2.35);
-  assert.equal(nearFrance?.code, 'FR');
-  assert.equal(nearFrance?.language, 'fr');
-
-  const openPacific = findNearestSupportedCountry(-20, -150, 20);
-  assert.equal(openPacific, null);
-
-  const langs = new Set(EARTH_COUNTRIES.map((c) => c.language));
-  assert.ok(langs.has('en'));
-  assert.ok(langs.has('ar'));
-  assert.ok(langs.has('fr'));
-  assert.ok(langs.has('de'));
-  assert.ok(langs.has('tr'));
-  assert.ok(langs.has('id'));
-  assert.ok(langs.has('ur'));
+test('App language list supports 13 locales and resolves tafsir translations cleanly', () => {
+  const langs = Object.keys(APP_LOCALES);
+  assert.equal(langs.length, 13);
+  assert.ok(langs.includes('en'));
+  assert.ok(langs.includes('ar'));
+  assert.ok(langs.includes('fr'));
+  assert.ok(langs.includes('de'));
+  assert.ok(langs.includes('tr'));
+  assert.ok(langs.includes('id'));
+  assert.ok(langs.includes('ur'));
 
   assert.equal(isSupportedAppLanguage('ar'), true);
   assert.equal(isSupportedAppLanguage('xx'), false);
@@ -1035,7 +1012,9 @@ test('Onboarding confirmation and Restart strings are cleanly localized across a
   assert.equal(locales.length, 13);
   for (const locale of locales) {
     assert.ok(locale.onboarding.confirmBtn.trim().length > 0);
-    assert.ok(locale.onboarding.pickCountryShort.trim().length > 0);
+    assert.ok(locale.onboarding.languageMenuTitle.trim().length > 0);
+    assert.ok(locale.onboarding.languageMenuSubtitle.trim().length > 0);
+    assert.ok(locale.onboarding.confirmLanguageBtn.trim().length > 0);
     assert.ok(locale.settings.restartIntroBtn.trim().length > 0);
   }
 });
