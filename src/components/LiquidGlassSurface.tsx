@@ -13,7 +13,6 @@ import {
 } from '../contexts/MushafBackdropContext';
 import {
   getOpticalGlassMaps,
-  getOpticalTierConfig,
   type OpticalGlassTier,
 } from '../lib/opticalGlassMaps';
 import {sharedOpticalCompositor} from '../lib/opticalWebGLCompositor';
@@ -157,9 +156,16 @@ export function LiquidGlassSurface({
     return Math.min(cornerRadius, Math.min(box.width, box.height) / 2);
   }, [box.width, box.height, cornerRadius]);
 
-  // Keep latest render parameters in refs so VSync & Light Sweep updates trigger 0 React re-renders
+  // Keep latest render parameters in refs so VSync & Dynamic Lighting updates trigger 0 React re-renders
   const isDark = backdrop?.theme.isDark ?? true;
+  const scrollPhaseRef = useRef<number>(0);
+  const pointerPhaseRef = useRef<number>(0);
+  const audioPhaseRef = useRef<number>(0);
   const sweepPhaseRef = useRef<number>(0.45);
+  const updateSweepPhase = useCallback(() => {
+    sweepPhaseRef.current =
+      0.45 + scrollPhaseRef.current + pointerPhaseRef.current + audioPhaseRef.current;
+  }, []);
   const renderParamsRef = useRef({
     effectiveTier,
     effectiveRadius,
@@ -269,13 +275,51 @@ export function LiquidGlassSurface({
     compositeSurfaceNow,
   ]);
 
-  // Synchronize live optical refraction whenever Mushaf scrolls, pans, zooms, or decodes (16 FPS capped)
+  // Synchronize live optical refraction & dynamic lighting whenever Mushaf scrolls, pans, or zooms (16 FPS capped)
   useEffect(() => {
     if (!isEnabled || !webglSupported || !backdrop || !active) return;
-    return backdrop.subscribeOffset(() => {
+    return backdrop.subscribeOffset((offset) => {
+      scrollPhaseRef.current = (offset.x + offset.y) * 0.0045;
+      updateSweepPhase();
       scheduleComposite(false);
     });
-  }, [isEnabled, webglSupported, backdrop, active, scheduleComposite]);
+  }, [isEnabled, webglSupported, backdrop, active, scheduleComposite, updateSweepPhase]);
+
+  // Dynamic Lighting: shift glass specular highlights smoothly with pointer/touch movement
+  useEffect(() => {
+    if (!isEnabled || !webglSupported || !active) return;
+
+    const onPointerMove = (e: PointerEvent) => {
+      const b = boxRef.current;
+      if (b.width < 12 || b.height < 12) return;
+      const cx = b.left + b.width * 0.5;
+      const cy = b.top + b.height * 0.5;
+      const dx = (e.clientX - cx) / Math.max(120, b.width);
+      const dy = (e.clientY - cy) / Math.max(120, b.height);
+      pointerPhaseRef.current = Math.max(-1.35, Math.min(1.35, dx * 0.95 + dy * 0.65));
+      updateSweepPhase();
+      scheduleComposite(false);
+    };
+
+    window.addEventListener('pointermove', onPointerMove, {passive: true});
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+    };
+  }, [isEnabled, webglSupported, active, scheduleComposite, updateSweepPhase]);
+
+  // Synchronize subtle dynamic sheen pulse with live recitation audio level
+  useEffect(() => {
+    if (!isEnabled || !webglSupported || !active) return;
+    if (audioActivity > 0.02) {
+      audioPhaseRef.current = Math.sin(performance.now() * 0.005) * audioActivity * 0.65;
+      updateSweepPhase();
+      scheduleComposite(false);
+    } else if (audioPhaseRef.current !== 0) {
+      audioPhaseRef.current = 0;
+      updateSweepPhase();
+      scheduleComposite(false);
+    }
+  }, [audioActivity, isEnabled, webglSupported, active, scheduleComposite, updateSweepPhase]);
 
   // Fallback SVG offset sync ONLY when WebGL is unavailable (15 FPS capped)
   useLayoutEffect(() => {
@@ -345,11 +389,11 @@ export function LiquidGlassSurface({
   const {theme, viewport, slots, snapshots} = backdrop;
   const w = box.width;
   const h = box.height;
-  const apron = 20;
+  const apron = 28;
   const filterId = `lg_opt_${safeId}`;
   const clipId = `lg_clip_${safeId}`;
   const bgGradId = `lg_bg_${safeId}`;
-  const dispScale = effectiveTier === 'pill' ? 22 : 20;
+  const dispScale = effectiveTier === 'pill' ? 34 : effectiveTier === 'lens' ? 30 : 22;
 
   const surfaceWash = isFrostedSheet
     ? isDark
@@ -498,7 +542,7 @@ export function LiquidGlassSurface({
           draggable={false}
           style={{
             borderRadius: 'inherit',
-            opacity: isDark ? (isFrostedSheet ? 0.34 : 0.48) : isFrostedSheet ? 0.56 : 0.78,
+            opacity: isDark ? (isFrostedSheet ? 0.52 : 0.72) : isFrostedSheet ? 0.72 : 0.92,
           }}
           className="absolute inset-0 w-full h-full object-fill select-none"
         />

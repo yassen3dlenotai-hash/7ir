@@ -739,10 +739,14 @@ test('TajweedParser parses nested quran-tajweed annotations cleanly without leav
   assert.ok(!stripped.includes('[') && !stripped.includes(']'));
 });
 
-test('MUSHAF_EDITIONS exposes only the Clean SVG Mushaf edition', () => {
-  assert.equal(MUSHAF_EDITIONS.length, 1);
+test('MUSHAF_EDITIONS exposes Clean SVG, Maknoon Hafs, and Madinah Tajweed editions', () => {
+  assert.equal(MUSHAF_EDITIONS.length, 3);
   assert.equal(MUSHAF_EDITIONS[0].id, 'madinah-clean');
+  assert.equal(MUSHAF_EDITIONS[1].id, 'maknoon-hafs');
+  assert.equal(MUSHAF_EDITIONS[2].id, 'madinah-tajweed');
   assert.equal(getMushafEditionMeta('madinah-clean').svgSource, 'hafs');
+  assert.equal(getMushafEditionMeta('maknoon-hafs').svgSource, 'maknoon');
+  assert.equal(getMushafEditionMeta('madinah-tajweed').svgSource, 'hafs-tajweed');
 });
 
 test('ReadingMotivation computes concise Hadith encouragement for unstarted and dynamic remaining% for paused progress', () => {
@@ -1016,8 +1020,29 @@ test('Onboarding confirmation and Restart strings are cleanly localized across a
     assert.ok(locale.onboarding.languageMenuSubtitle.trim().length > 0);
     assert.ok(locale.onboarding.confirmLanguageBtn.trim().length > 0);
     assert.ok(locale.settings.restartIntroBtn.trim().length > 0);
+    assert.ok(locale.settings.advancedBtn.trim().length > 0);
+    assert.ok(locale.settings.advancedTitle.trim().length > 0);
+    assert.ok(locale.settings.maknoonMushafTitle.trim().length > 0);
+    assert.ok(locale.settings.tajweedMushafTitle.trim().length > 0);
+    assert.ok(locale.settings.tajweedMushafDesc.trim().length > 0);
+    assert.ok(locale.settings.tajweedLegendTitle.trim().length > 0);
   }
 });
+
+test('Tajweed letter colorizer tags glyphs with data-tj and sets madinah-tajweed edition', async () => {
+  const {applyTajweedToLetterSvg} = await import('../src/lib/tajweedSvgColorizer.ts');
+  const sampleSvg = `<svg viewBox="0 0 100 100"><g class="page" data-page="2"><g class="line"><g class="word" data-word-key="2:1:1" data-rasm-uthmani="الٓمٓ"><g class="letter" data-text="الٓمٓ" data-at="1"><path data-kind="body" d="M10 10"/></g></g></g></g></svg>`;
+  const annotations = {
+    ruleIds: ['madd-lazim-harfi'],
+    spans: {
+      '2:1': [[0, 4, 0]] as Array<[number, number, number]>,
+    },
+  };
+  const colored = applyTajweedToLetterSvg(sampleSvg, annotations);
+  assert.ok(colored.includes('data-edition="madinah-tajweed"'));
+  assert.ok(colored.includes('data-tj="madd_long"'));
+});
+
 
 
 

@@ -53,6 +53,7 @@ export interface RawAyahEntry {
 
 export interface MushafPagePayload {
   page: number;
+  edition?: MushafEditionId;
   svg: string;
   ayahs: RawAyahEntry[];
   sha256Svg: string;
@@ -276,7 +277,7 @@ export function getTrustedTranslationById(identifier: string): TrustedTranslatio
   );
 }
 
-export type MushafEditionId = 'madinah-clean';
+export type MushafEditionId = 'madinah-clean' | 'maknoon-hafs' | 'madinah-tajweed';
 
 export interface MushafEditionMeta {
   id: MushafEditionId;
@@ -284,7 +285,7 @@ export interface MushafEditionMeta {
   sublabel: string;
   riwayahLabel: string;
   description: string;
-  svgSource: 'hafs';
+  svgSource: 'hafs' | 'maknoon' | 'hafs-tajweed';
 }
 
 export const MUSHAF_EDITIONS: MushafEditionMeta[] = [
@@ -295,6 +296,22 @@ export const MUSHAF_EDITIONS: MushafEditionMeta[] = [
     riwayahLabel: 'حفص عن عاصم',
     description: 'رسم المصحف الأصلي بصيغة SVG مجرداً من الإطارات الهندسية والزخارف لتركيز تام أثناء القراءة.',
     svgSource: 'hafs',
+  },
+  {
+    id: 'maknoon-hafs',
+    label: 'مصحف مكنون (برواية حفص)',
+    sublabel: 'نسخة مكنون بالخط العثماني والإطارات المزخرفة',
+    riwayahLabel: 'حفص عن عاصم',
+    description: 'صفحات المصحف الشريف من مشروع مكنون بصيغة SVG متجهة عالية الدقة مع الزخارف وفواصل السور.',
+    svgSource: 'maknoon',
+  },
+  {
+    id: 'madinah-tajweed',
+    label: 'مصحف المدينة بالتجويد (خالي · SVG)',
+    sublabel: 'تلوين أحكام التجويد على المصحف الخالي دون إطارات',
+    riwayahLabel: 'حفص عن عاصم',
+    description: 'نفس رسم مصحف المدينة النظيف بصيغة SVG الخالية من الإطارات مع تلوين أحكام التجويد على مستوى الحرف والحركة.',
+    svgSource: 'hafs-tajweed',
   },
 ];
 

@@ -54,6 +54,76 @@
   opacity: 0.72;
 }
 
+.mushaf-svg-stage svg[data-edition='maknoon-hafs'] [fill='#c0e2ca'],
+.mushaf-svg-stage svg[data-edition='maknoon-hafs'] g[fill='#c0e2ca'] path {
+  fill: var(--mushaf-ornament, #a98b45) !important;
+  fill-opacity: 0.34 !important;
+}
+
+/* Tajweed Mushaf SVG Glyph Color Rules (Hafs 'an 'Asim standard) */
+.mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='madd_long']:not(.ayahPolygon) {
+  fill: #dc2626 !important;
+}
+.dark .mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='madd_long']:not(.ayahPolygon) {
+  fill: #f87171 !important;
+}
+
+.mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='madd_medium']:not(.ayahPolygon) {
+  fill: #ea580c !important;
+}
+.dark .mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='madd_medium']:not(.ayahPolygon) {
+  fill: #fb923c !important;
+}
+
+.mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='madd_normal']:not(.ayahPolygon) {
+  fill: #b45309 !important;
+}
+.dark .mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='madd_normal']:not(.ayahPolygon) {
+  fill: #fbbf24 !important;
+}
+
+.mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='ghunnah']:not(.ayahPolygon) {
+  fill: #15803d !important;
+}
+.dark .mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='ghunnah']:not(.ayahPolygon) {
+  fill: #4ade80 !important;
+}
+
+.mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='idgham_ghunnah']:not(.ayahPolygon) {
+  fill: #1d4ed8 !important;
+}
+.dark .mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='idgham_ghunnah']:not(.ayahPolygon) {
+  fill: #60a5fa !important;
+}
+
+.mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='ikhfa']:not(.ayahPolygon) {
+  fill: #c2410c !important;
+}
+.dark .mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='ikhfa']:not(.ayahPolygon) {
+  fill: #f97316 !important;
+}
+
+.mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='iqlab']:not(.ayahPolygon) {
+  fill: #0e7490 !important;
+}
+.dark .mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='iqlab']:not(.ayahPolygon) {
+  fill: #22d3ee !important;
+}
+
+.mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='qalqalah']:not(.ayahPolygon) {
+  fill: #047857 !important;
+}
+.dark .mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='qalqalah']:not(.ayahPolygon) {
+  fill: #34d399 !important;
+}
+
+.mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='idgham_no_ghunnah']:not(.ayahPolygon) {
+  fill: #6b7280 !important;
+}
+.dark .mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='idgham_no_ghunnah']:not(.ayahPolygon) {
+  fill: #9ca3af !important;
+}
+
 .mushaf-continuous-slot {
   contain: layout style paint;
 }

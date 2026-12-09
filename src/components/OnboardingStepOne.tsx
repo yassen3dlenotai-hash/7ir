@@ -43,7 +43,7 @@ export function OnboardingStepOne({
       exit={{opacity: 0}}
       transition={IOS_SCRIM_TRANSITION}
       style={{backgroundColor: LIQUID_GLASS.scrimBg}}
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-6"
+      className="fixed inset-0 z-90 flex items-center justify-center p-3 sm:p-6 backdrop-blur-md"
       onClick={() => onDismiss?.()}
     >
       <GenieMotionBox
@@ -53,7 +53,7 @@ export function OnboardingStepOne({
         performanceProfile={performanceProfile}
         onClick={(e) => e.stopPropagation()}
         style={{color: LIQUID_GLASS.textPrimary}}
-        className="liquid-glass-frosted lg-rim-edge relative w-full max-w-lg max-h-[82dvh] rounded-[30px] border flex flex-col overflow-hidden"
+        className="liquid-glass-frosted lg-rim-edge relative w-full max-w-lg max-h-[82dvh] rounded-[30px] border flex flex-col overflow-hidden shadow-2xl"
       >
         <LiquidGlassSurface
           performanceProfile={performanceProfile}

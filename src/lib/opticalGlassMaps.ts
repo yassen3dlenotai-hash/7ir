@@ -64,47 +64,47 @@ export function getOpticalTierConfig(
       // Compact convex crystal droplet (tiny floating controls & status pills)
       const scaleFactor = Math.max(0.85, Math.min(1.25, minSide / 44));
       return {
-        bevelRatio: 0.48,
-        maxBevelPx: 24,
-        minBevelPx: 14,
-        refractPx: 12 * scaleFactor,
-        magnify: 0.36,
+        bevelRatio: 0.5,
+        maxBevelPx: 28,
+        minBevelPx: 16,
+        refractPx: 21 * scaleFactor,
+        magnify: 0.48,
         blurCenterPx: 0.0,
-        blurEdgePx: 0.75,
-        chromaticPx: 1.15,
+        blurEdgePx: 1.05,
+        chromaticPx: 2.8,
         frostedMix: 0.0,
         animateSweep: true,
-        sweepSpeedRadPerSec: 0.42,
+        sweepSpeedRadPerSec: 0.52,
       };
     }
     case 'pill': {
       // Primary floating navigation capsule (Bottom Dock, Auto-Scroll, Mic Player)
       return {
-        bevelRatio: 0.46,
-        maxBevelPx: 26,
-        minBevelPx: 15,
-        refractPx: 13.5,
-        magnify: 0.28,
+        bevelRatio: 0.48,
+        maxBevelPx: 30,
+        minBevelPx: 16,
+        refractPx: 22.5,
+        magnify: 0.38,
         blurCenterPx: 0.0,
-        blurEdgePx: 0.85,
-        chromaticPx: 1.2,
+        blurEdgePx: 1.15,
+        chromaticPx: 3.1,
         frostedMix: 0.02,
         animateSweep: true,
-        sweepSpeedRadPerSec: 0.34,
+        sweepSpeedRadPerSec: 0.44,
       };
     }
     case 'frosted': {
       // Large floating sheets (Settings, Bookmarks/Khatmah, Search, Tafsir)
-      // Silky frosted readable center (via mip-pyramid soft backdrop) + smooth non-streaking curved edge refraction
+      // Silky frosted readable center + noticeable non-streaking curved edge refraction & subtle dispersion
       return {
-        bevelRatio: 0.16,
-        maxBevelPx: 36,
-        minBevelPx: 20,
-        refractPx: 11.5,
-        magnify: 0.075,
-        blurCenterPx: 6.0,
-        blurEdgePx: 1.8,
-        chromaticPx: 0.35,
+        bevelRatio: 0.18,
+        maxBevelPx: 42,
+        minBevelPx: 22,
+        refractPx: 17.5,
+        magnify: 0.11,
+        blurCenterPx: 6.4,
+        blurEdgePx: 2.1,
+        chromaticPx: 1.65,
         frostedMix: 1.0,
         animateSweep: false,
         sweepSpeedRadPerSec: 0,
@@ -266,22 +266,12 @@ export function getOpticalGlassMaps(params: {
   const rimImg = rimCtx.createImageData(cw, ch);
   const rData = rimImg.data;
 
-  const needDispMap = params.tier !== 'frosted';
-  let dispCanvas: HTMLCanvasElement | null = null;
-  let dispCtx: CanvasRenderingContext2D | null = null;
-  let dispImg: ImageData | null = null;
-  let dData: Uint8ClampedArray | null = null;
-
-  if (needDispMap) {
-    dispCanvas = document.createElement('canvas');
-    dispCanvas.width = cw;
-    dispCanvas.height = ch;
-    dispCtx = dispCanvas.getContext('2d');
-    if (dispCtx) {
-      dispImg = dispCtx.createImageData(cw, ch);
-      dData = dispImg.data;
-    }
-  }
+  const dispCanvas = document.createElement('canvas');
+  dispCanvas.width = cw;
+  dispCanvas.height = ch;
+  const dispCtx = dispCanvas.getContext('2d');
+  const dispImg = dispCtx ? dispCtx.createImageData(cw, ch) : null;
+  const dData = dispImg ? dispImg.data : null;
 
   for (let py = 0; py < ch; py++) {
     const worldY = ((py + 0.5) / ch) * qH;
@@ -310,19 +300,20 @@ export function getOpticalGlassMaps(params: {
         rData[idx + 3] = 0;
       } else {
         if (dData) {
-          const mag = Math.pow(sample.tCurve, 1.75);
-          dData[idx] = Math.max(0, Math.min(255, Math.round(128 + 124 * mag * sample.nx)));
-          dData[idx + 1] = Math.max(0, Math.min(255, Math.round(128 + 124 * mag * sample.ny)));
+          const mag = Math.pow(sample.tCurve, 1.25);
+          dData[idx] = Math.max(0, Math.min(255, Math.round(128 + 127 * mag * sample.nx)));
+          dData[idx + 1] = Math.max(0, Math.min(255, Math.round(128 + 127 * mag * sample.ny)));
           dData[idx + 2] = 128;
           dData[idx + 3] = 255;
         }
 
         const dot1 = Math.max(0, sample.nx * H1_X + sample.ny * H1_Y + sample.nz * H1_Z);
         const dot2 = Math.max(0, sample.nx * H2_X + sample.ny * H2_Y + sample.nz * H2_Z);
-        const specPrimary = Math.pow(dot1, 22) * Math.pow(sample.tCurve, 0.72);
-        const specCounter = Math.pow(dot2, 18) * Math.pow(sample.tCurve, 0.85) * 0.44;
-        const fresnel = Math.pow(1 - sample.nz, 2.8) * 0.22;
-        const specTotal = Math.min(1, specPrimary * 0.85 + specCounter + fresnel);
+        const specPrimary = Math.pow(dot1, 18) * Math.pow(sample.tCurve, 0.65);
+        const specCounter = Math.pow(dot2, 16) * Math.pow(sample.tCurve, 0.8) * 0.52;
+        const fresnel = Math.pow(1 - sample.nz, 2.3) * 0.34;
+        const domeGlow = Math.pow(sample.tCurve, 1.8) * 0.14;
+        const specTotal = Math.min(1, specPrimary * 0.94 + specCounter + fresnel + domeGlow);
 
         rData[idx] = 255;
         rData[idx + 1] = 255;

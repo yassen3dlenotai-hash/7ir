@@ -502,8 +502,9 @@ class OpticalWebGLCompositor {
 
     const slotSig = params.slots
       .map((s) => {
-        const snapUrl = params.snapshots[`${s.page}:${params.theme.id}`] ?? '';
-        return `${s.key}:${Math.round(s.x)}:${Math.round(s.y)}:${Math.round(s.width)}:${Math.round(s.height)}:${snapUrl.slice(-16)}`;
+        const edition = s.payload.edition ?? 'madinah-clean';
+        const snapUrl = params.snapshots[`${edition}:${s.page}:${params.theme.id}`] ?? '';
+        return `${s.key}:${edition}:${Math.round(s.x)}:${Math.round(s.y)}:${Math.round(s.width)}:${Math.round(s.height)}:${snapUrl.slice(-16)}`;
       })
       .join('|');
 
@@ -562,7 +563,8 @@ class OpticalWebGLCompositor {
         ctx.fillRect(sx - 6, sy - 16, slot.width + 12, slot.height + 32);
       }
 
-      const snapUrl = params.snapshots[`${slot.page}:${params.theme.id}`];
+      const edition = slot.payload.edition ?? 'madinah-clean';
+      const snapUrl = params.snapshots[`${edition}:${slot.page}:${params.theme.id}`];
       if (!snapUrl) continue;
       const img = this.getOrLoadImage(snapUrl, params.onAsyncImageReady);
       if (!img) continue;

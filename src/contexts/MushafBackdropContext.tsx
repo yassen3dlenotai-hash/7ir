@@ -217,8 +217,9 @@ export function MushafBackdropProvider({
     let active = true;
 
     for (const slot of scene.slots) {
-      const cacheKey = `${slot.page}:${scene.theme.id}`;
-      const memHit = getCachedMushafSnapshot(slot.page, scene.theme.id);
+      const edition = slot.payload.edition ?? 'madinah-clean';
+      const cacheKey = `${edition}:${slot.page}:${scene.theme.id}`;
+      const memHit = getCachedMushafSnapshot(slot.page, scene.theme.id, edition);
       if (memHit) {
         setSnapshots((prev) =>
           prev[cacheKey] === memHit.dataUrl ? prev : {...prev, [cacheKey]: memHit.dataUrl}

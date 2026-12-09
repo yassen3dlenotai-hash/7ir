@@ -6,6 +6,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import {memo} from 'react';
+import {useMushafBackdrop} from '../contexts/MushafBackdropContext';
 import {getAppStrings, type AppStrings} from '../lib/i18n';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
 import {triggerLivingGlassActionBloom} from '../lib/livingGlassEngine';
@@ -52,6 +53,11 @@ export const BottomControlDock = memo(function BottomControlDock({
   strings = getAppStrings('ar'),
   onSelectAction,
 }: Props) {
+  const backdrop = useMushafBackdrop();
+  const isDark = backdrop?.theme.isDark ?? false;
+  const bottomFadeRgb = isDark ? '14, 14, 12' : '248, 241, 223';
+  const topFadeRgb = isDark ? '14, 14, 12' : '253, 249, 238';
+
   const dockItems: Array<{
     id: DockAction;
     label: string;
@@ -80,10 +86,135 @@ export const BottomControlDock = memo(function BottomControlDock({
   };
 
   return (
-    <div
-      dir={strings.dir}
-      className="fixed inset-x-0 bottom-0 z-[56] px-1.5 sm:px-2.5 pb-2 sm:pb-2.5 flex items-center justify-center gap-2 pointer-events-none"
-    >
+    <>
+      {/* Permanent top edge progressive blur + background gradient fade (zero hard edges) */}
+      <div
+        aria-hidden="true"
+        className="fixed inset-x-0 top-0 h-[48px] sm:h-[56px] pointer-events-none z-[19]"
+      >
+        {performanceProfile === 'performance' ? (
+          <>
+            <div
+              className="absolute inset-0"
+              style={{
+                backdropFilter: 'blur(2.5px)',
+                WebkitBackdropFilter: 'blur(2.5px)',
+                maskImage:
+                  'linear-gradient(to top, rgba(0,0,0,0) 0%, rgba(0,0,0,0.45) 42%, rgba(0,0,0,1) 100%)',
+                WebkitMaskImage:
+                  'linear-gradient(to top, rgba(0,0,0,0) 0%, rgba(0,0,0,0.45) 42%, rgba(0,0,0,1) 100%)',
+              }}
+            />
+            <div
+              className="absolute inset-0"
+              style={{
+                backdropFilter: 'blur(5.5px)',
+                WebkitBackdropFilter: 'blur(5.5px)',
+                maskImage:
+                  'linear-gradient(to top, rgba(0,0,0,0) 24%, rgba(0,0,0,0.6) 62%, rgba(0,0,0,1) 100%)',
+                WebkitMaskImage:
+                  'linear-gradient(to top, rgba(0,0,0,0) 24%, rgba(0,0,0,0.6) 62%, rgba(0,0,0,1) 100%)',
+              }}
+            />
+            <div
+              className="absolute inset-0"
+              style={{
+                backdropFilter: 'blur(9px)',
+                WebkitBackdropFilter: 'blur(9px)',
+                maskImage:
+                  'linear-gradient(to top, rgba(0,0,0,0) 46%, rgba(0,0,0,0.75) 78%, rgba(0,0,0,1) 100%)',
+                WebkitMaskImage:
+                  'linear-gradient(to top, rgba(0,0,0,0) 46%, rgba(0,0,0,0.75) 78%, rgba(0,0,0,1) 100%)',
+              }}
+            />
+          </>
+        ) : (
+          <div
+            className="absolute inset-0"
+            style={{
+              backdropFilter: 'blur(4px)',
+              WebkitBackdropFilter: 'blur(4px)',
+              maskImage:
+                'linear-gradient(to top, rgba(0,0,0,0) 0%, rgba(0,0,0,0.55) 50%, rgba(0,0,0,1) 100%)',
+              WebkitMaskImage:
+                'linear-gradient(to top, rgba(0,0,0,0) 0%, rgba(0,0,0,0.55) 50%, rgba(0,0,0,1) 100%)',
+            }}
+          />
+        )}
+        <div
+          className="absolute inset-0"
+          style={{
+            background: `linear-gradient(to top, rgba(${topFadeRgb}, 0) 0%, rgba(${topFadeRgb}, 0.10) 26%, rgba(${topFadeRgb}, 0.40) 56%, rgba(${topFadeRgb}, 0.72) 82%, rgba(${topFadeRgb}, 0.88) 100%)`,
+          }}
+        />
+      </div>
+
+      {/* Permanent bottom edge progressive blur + background gradient fade (zero hard edges) */}
+      <div
+        aria-hidden="true"
+        className="fixed inset-x-0 bottom-0 h-[78px] sm:h-[84px] pointer-events-none z-[34]"
+      >
+        {performanceProfile === 'performance' ? (
+          <>
+            <div
+              className="absolute inset-0"
+              style={{
+                backdropFilter: 'blur(2.5px)',
+                WebkitBackdropFilter: 'blur(2.5px)',
+                maskImage:
+                  'linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,0.45) 42%, rgba(0,0,0,1) 100%)',
+                WebkitMaskImage:
+                  'linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,0.45) 42%, rgba(0,0,0,1) 100%)',
+              }}
+            />
+            <div
+              className="absolute inset-0"
+              style={{
+                backdropFilter: 'blur(5.5px)',
+                WebkitBackdropFilter: 'blur(5.5px)',
+                maskImage:
+                  'linear-gradient(to bottom, rgba(0,0,0,0) 24%, rgba(0,0,0,0.6) 62%, rgba(0,0,0,1) 100%)',
+                WebkitMaskImage:
+                  'linear-gradient(to bottom, rgba(0,0,0,0) 24%, rgba(0,0,0,0.6) 62%, rgba(0,0,0,1) 100%)',
+              }}
+            />
+            <div
+              className="absolute inset-0"
+              style={{
+                backdropFilter: 'blur(9px)',
+                WebkitBackdropFilter: 'blur(9px)',
+                maskImage:
+                  'linear-gradient(to bottom, rgba(0,0,0,0) 46%, rgba(0,0,0,0.75) 78%, rgba(0,0,0,1) 100%)',
+                WebkitMaskImage:
+                  'linear-gradient(to bottom, rgba(0,0,0,0) 46%, rgba(0,0,0,0.75) 78%, rgba(0,0,0,1) 100%)',
+              }}
+            />
+          </>
+        ) : (
+          <div
+            className="absolute inset-0"
+            style={{
+              backdropFilter: 'blur(4px)',
+              WebkitBackdropFilter: 'blur(4px)',
+              maskImage:
+                'linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,0.55) 50%, rgba(0,0,0,1) 100%)',
+              WebkitMaskImage:
+                'linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,0.55) 50%, rgba(0,0,0,1) 100%)',
+            }}
+          />
+        )}
+        <div
+          className="absolute inset-0"
+          style={{
+            background: `linear-gradient(to bottom, rgba(${bottomFadeRgb}, 0) 0%, rgba(${bottomFadeRgb}, 0.10) 26%, rgba(${bottomFadeRgb}, 0.40) 56%, rgba(${bottomFadeRgb}, 0.72) 82%, rgba(${bottomFadeRgb}, 0.88) 100%)`,
+          }}
+        />
+      </div>
+
+      <div
+        dir={strings.dir}
+        className="fixed inset-x-0 bottom-0 z-[56] px-1.5 sm:px-2.5 pb-2 sm:pb-2.5 flex items-center justify-center gap-2 pointer-events-none"
+      >
       <GenieMotionBox
         as="nav"
         open={visible}
@@ -226,5 +357,6 @@ export const BottomControlDock = memo(function BottomControlDock({
         </div>
       </GenieMotionBox>
     </div>
+    </>
   );
 });

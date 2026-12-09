@@ -14,6 +14,7 @@
   "dependencies": {
     "@google/genai": "^3.6.1",
     "@huggingface/transformers": "^4.3.2",
+    "@quran.ws/tajwid-annotations": "^0.1.0",
     "@tailwindcss/vite": "^4.3.3",
     "@tilawa/core": "^2.1.0",
     "@types/express": "^5.0.6",

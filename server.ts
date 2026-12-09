@@ -14,6 +14,12 @@ import {
   subscribeQuranAsrLoadProgress,
   transcribeQuranAudioWindow,
 } from './server/quranTrackerAsr.ts';
+import {
+  applyTajweedToLetterSvg,
+  extractWordsFromLetterSvg,
+  type PageWordIndexEntry,
+  type TajweedAnnotationsDataset,
+} from './src/lib/tajweedSvgColorizer.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -182,6 +188,215 @@ async function startServer() {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Recitation transcription failed.',
       });
+    }
+  });
+
+  const maknoonSvgCache = new Map<number, string>();
+  const MAX_MAKNOON_CACHE = 40;
+
+  app.get('/api/mushaf/maknoon/:page', async (req, res) => {
+    const pageNum = Number.parseInt(String(req.params.page || ''), 10);
+    if (!Number.isFinite(pageNum) || pageNum < 1 || pageNum > 604) {
+      res.status(400).json({error: 'Invalid Mushaf page number (1..604).'});
+      return;
+    }
+
+    const hit = maknoonSvgCache.get(pageNum);
+    if (hit) {
+      maknoonSvgCache.delete(pageNum);
+      maknoonSvgCache.set(pageNum, hit);
+      res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=2592000');
+      res.send(hit);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    try {
+      const upstream = await fetch(`https://maknoon.com/quran/hafs/${pageNum}.svgz`, {
+        signal: controller.signal,
+        headers: {
+          Accept: 'image/svg+xml,application/xml,text/plain,*/*',
+          'Accept-Encoding': 'gzip, deflate, identity',
+        },
+      });
+      if (!upstream.ok) {
+        res.status(upstream.status).json({error: `Maknoon upstream HTTP ${upstream.status}`});
+        return;
+      }
+
+      const rawBuf = Buffer.from(await upstream.arrayBuffer());
+      let svgText: string;
+      if (rawBuf.length >= 2 && rawBuf[0] === 0x1f && rawBuf[1] === 0x8b) {
+        svgText = zlib.gunzipSync(rawBuf).toString('utf8');
+      } else {
+        svgText = rawBuf.toString('utf8');
+      }
+
+      if (!svgText.includes('<svg')) {
+        res.status(502).json({error: 'Invalid SVG payload received from Maknoon.'});
+        return;
+      }
+
+      maknoonSvgCache.set(pageNum, svgText);
+      if (maknoonSvgCache.size > MAX_MAKNOON_CACHE) {
+        const oldest = maknoonSvgCache.keys().next().value;
+        if (oldest !== undefined) maknoonSvgCache.delete(oldest);
+      }
+
+      res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=2592000');
+      res.send(svgText);
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Failed to fetch Maknoon page.',
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  });
+
+  const madinahTajweedSvgCache = new Map<number, string>();
+  const wordIndexJsonCache = new Map<number, PageWordIndexEntry[]>();
+  const MAX_TAJWEED_SVG_CACHE = 40;
+  const MAX_WORD_INDEX_CACHE = 60;
+  let annotationsPromise: Promise<TajweedAnnotationsDataset> | null = null;
+
+  const loadTajweedAnnotations = (): Promise<TajweedAnnotationsDataset> => {
+    if (!annotationsPromise) {
+      annotationsPromise = (async () => {
+        try {
+          const jsonPath = path.resolve(
+            process.cwd(),
+            'node_modules/@quran.ws/tajwid-annotations/uthmani-hafs.json'
+          );
+          const raw = await fs.promises.readFile(jsonPath, 'utf8');
+          return JSON.parse(raw) as TajweedAnnotationsDataset;
+        } catch {
+          const resp = await fetch(
+            'https://unpkg.com/@quran.ws/tajwid-annotations@0.1.0/uthmani-hafs.json'
+          );
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          return (await resp.json()) as TajweedAnnotationsDataset;
+        }
+      })().catch((err) => {
+        annotationsPromise = null;
+        throw err;
+      });
+    }
+    return annotationsPromise;
+  };
+
+  const fetchWordIndexForPage = async (
+    pageNum: number,
+    signal: AbortSignal
+  ): Promise<PageWordIndexEntry[]> => {
+    const cached = wordIndexJsonCache.get(pageNum);
+    if (cached) {
+      wordIndexJsonCache.delete(pageNum);
+      wordIndexJsonCache.set(pageNum, cached);
+      return cached;
+    }
+    const code = String(pageNum).padStart(3, '0');
+    const resp = await fetch(
+      `https://cdn.quran.ws/svg/elements/v2.0.0/words/index/by-page/${code}.json`,
+      {signal}
+    );
+    if (!resp.ok) return [];
+    const parsed = (await resp.json()) as {words?: PageWordIndexEntry[]};
+    const words = Array.isArray(parsed.words) ? parsed.words : [];
+    wordIndexJsonCache.set(pageNum, words);
+    if (wordIndexJsonCache.size > MAX_WORD_INDEX_CACHE) {
+      const oldest = wordIndexJsonCache.keys().next().value;
+      if (oldest !== undefined) wordIndexJsonCache.delete(oldest);
+    }
+    return words;
+  };
+
+  app.get('/api/mushaf/madinah-tajweed/:page', async (req, res) => {
+    const pageNum = Number.parseInt(String(req.params.page || ''), 10);
+    if (!Number.isFinite(pageNum) || pageNum < 1 || pageNum > 604) {
+      res.status(400).json({error: 'Invalid Mushaf page number (1..604).'});
+      return;
+    }
+
+    const hit = madinahTajweedSvgCache.get(pageNum);
+    if (hit) {
+      madinahTajweedSvgCache.delete(pageNum);
+      madinahTajweedSvgCache.set(pageNum, hit);
+      res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=2592000');
+      res.send(hit);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 12000);
+    try {
+      const code = String(pageNum).padStart(3, '0');
+      const [upstream, annotations] = await Promise.all([
+        fetch(`https://cdn.quran.ws/svg/elements/v2.0.0/letters/pages/${code}.svg`, {
+          signal: controller.signal,
+          headers: {Accept: 'image/svg+xml,application/xml,text/plain,*/*'},
+        }),
+        loadTajweedAnnotations(),
+      ]);
+
+      if (!upstream.ok) {
+        res
+          .status(upstream.status)
+          .json({error: `Tajweed SVG upstream HTTP ${upstream.status}`});
+        return;
+      }
+
+      const rawSvg = await upstream.text();
+      if (!rawSvg.includes('<svg')) {
+        res.status(502).json({error: 'Invalid SVG payload received for Tajweed Mushaf.'});
+        return;
+      }
+
+      const pageWords = extractWordsFromLetterSvg(rawSvg);
+      const contextPromises: Array<Promise<PageWordIndexEntry[]>> = [];
+
+      if (pageWords.length > 0) {
+        const firstWord = pageWords[0];
+        if (firstWord.wordNum > 1 && pageNum > 1) {
+          contextPromises.push(
+            fetchWordIndexForPage(pageNum - 1, controller.signal)
+              .then((list) => list.filter((w) => w.ayah_key === firstWord.ayahKey))
+              .catch(() => [])
+          );
+        }
+        const lastWord = pageWords[pageWords.length - 1];
+        if (pageNum < 604 && !rawSvg.includes(`data-ayah-key="${lastWord.ayahKey}"`)) {
+          contextPromises.push(
+            fetchWordIndexForPage(pageNum + 1, controller.signal)
+              .then((list) => list.filter((w) => w.ayah_key === lastWord.ayahKey))
+              .catch(() => [])
+          );
+        }
+      }
+
+      const extraChunks = contextPromises.length > 0 ? await Promise.all(contextPromises) : [];
+      const extraContextWords = extraChunks.flat();
+      const tajweedSvg = applyTajweedToLetterSvg(rawSvg, annotations, extraContextWords);
+
+      madinahTajweedSvgCache.set(pageNum, tajweedSvg);
+      if (madinahTajweedSvgCache.size > MAX_TAJWEED_SVG_CACHE) {
+        const oldest = madinahTajweedSvgCache.keys().next().value;
+        if (oldest !== undefined) madinahTajweedSvgCache.delete(oldest);
+      }
+
+      res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=2592000');
+      res.send(tajweedSvg);
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Failed to build Madinah Tajweed SVG page.',
+      });
+    } finally {
+      clearTimeout(timeoutId);
     }
   });
 

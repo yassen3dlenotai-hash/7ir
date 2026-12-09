@@ -120,6 +120,11 @@ export interface AppStrings {
     sectionMushaf: string;
     cleanMushafTitle: string;
     cleanMushafDesc: string;
+    maknoonMushafTitle: string;
+    maknoonMushafDesc: string;
+    tajweedMushafTitle: string;
+    tajweedMushafDesc: string;
+    tajweedLegendTitle: string;
     sectionDevice: string;
     deviceStrong: string;
     deviceStrongDesc: string;
@@ -157,6 +162,18 @@ export interface AppStrings {
     tafsirForeignBtn: string;
     tafsirForeignHint: string;
     restartIntroBtn: string;
+    sectionDownloadOnly: string;
+    advancedBtn: string;
+    advancedTitle: string;
+    backAria: string;
+    advGroupQuran: string;
+    advGroupApp: string;
+    advGroupSystem: string;
+    advZoomRow: string;
+    advAppLangRow: string;
+    advTafsirLangRow: string;
+    clearOfflineAria: string;
+    downloadingPageHint: string;
   };
   onboarding: {
     stepTag: string;
@@ -296,6 +313,11 @@ const EN_STRINGS: AppStrings = {
     sectionMushaf: '2. Mushaf Edition',
     cleanMushafTitle: 'Clean Vector Mushaf (SVG)',
     cleanMushafDesc: 'Pure Madinah script rendered cleanly without decorative borders.',
+    maknoonMushafTitle: 'Maknoon Hafs Mushaf (SVG)',
+    maknoonMushafDesc: 'Vector Hafs Mushaf with classic Surah headers and ornamental frames.',
+    tajweedMushafTitle: 'Madinah Tajweed Mushaf (SVG)',
+    tajweedMushafDesc: 'Authentic Madinah script with color-coded Tajweed rules on each letter.',
+    tajweedLegendTitle: 'Tajweed Rules Color Legend',
     sectionDevice: '3. Device Performance Mode',
     deviceStrong: 'Strong Device',
     deviceStrongDesc: 'Full liquid glass refraction & Genie motion',
@@ -327,12 +349,24 @@ const EN_STRINGS: AppStrings = {
     btnResume: 'Resume',
     btnDownloadAll: 'Download All',
     installPwaBtn: 'Install Mushaf App (PWA)',
-    sectionAppLanguage: '7. App Language',
-    sectionTafsirLang: '8. Tafsir & Translation Language',
+    sectionAppLanguage: 'App Language',
+    sectionTafsirLang: 'Tafsir & Translation Language',
     tafsirArabicBtn: 'Arabic (Al-Tafsir Al-Muyassar)',
     tafsirForeignBtn: 'Translation (Trusted Editions)',
     tafsirForeignHint: 'Choose the translation shown inside the Ayah Tafsir card:',
     restartIntroBtn: 'Restart Intro from Beginning',
+    sectionDownloadOnly: 'Offline Mushaf Download',
+    advancedBtn: 'Advanced',
+    advancedTitle: 'Advanced',
+    backAria: 'Back to settings',
+    advGroupQuran: 'Quran & Tafsir',
+    advGroupApp: 'App Appearance',
+    advGroupSystem: 'App & System',
+    advZoomRow: 'Display Zoom',
+    advAppLangRow: 'Language',
+    advTafsirLangRow: 'Tafsir & Translation Language',
+    clearOfflineAria: 'Clear offline Mushaf data',
+    downloadingPageHint: 'Downloading & saving page',
   },
   onboarding: {
     stepTag: 'Step 1',
@@ -472,6 +506,11 @@ const AR_STRINGS: AppStrings = {
     sectionMushaf: '٢. المصحف المعتمد',
     cleanMushafTitle: 'المصحف الخالي (نظيف · SVG)',
     cleanMushafDesc: 'رسم المصحف الأصلي بصيغة SVG صافية دون إطارات هندسية أو زخارف مضافة.',
+    maknoonMushafTitle: 'مصحف مكنون (حفص · SVG)',
+    maknoonMushafDesc: 'رسم مصحف مكنون المتجهي برواية حفص مع إطارات الصفحات وزخارف السور.',
+    tajweedMushafTitle: 'مصحف المدينة بالتجويد (خالي · SVG)',
+    tajweedMushafDesc: 'نفس رسم مصحف المدينة الأصلي خالياً من الإطارات مع تلوين أحكام التجويد للحروف والحركات.',
+    tajweedLegendTitle: 'دليل ألوان أحكام التجويد',
     sectionDevice: '٣. أداء الجهاز والرسوميات',
     deviceStrong: 'جهاز قوي',
     deviceStrongDesc: 'زجاج سائل وانكسار حي للخلفية',
@@ -503,12 +542,24 @@ const AR_STRINGS: AppStrings = {
     btnResume: 'استكمال',
     btnDownloadAll: 'تنزيل الكل',
     installPwaBtn: 'تثبيت المصحف كتطبيق على الجهاز (PWA)',
-    sectionAppLanguage: '٧. لغة واجهة التطبيق',
-    sectionTafsirLang: '٨. لغة التفسير والترجمة',
+    sectionAppLanguage: 'لغة واجهة التطبيق',
+    sectionTafsirLang: 'لغة التفسير والترجمة',
     tafsirArabicBtn: 'عربي (تلقائي · التفسير الميسر)',
     tafsirForeignBtn: 'أجنبي (ترجمة معتمدة)',
     tafsirForeignHint: 'اختر لغة الترجمة المعتمدة التي ستظهر داخل بطاقة التفسير عند الضغط على الآية:',
     restartIntroBtn: 'إعادة تشغيل المقدمة من البداية',
+    sectionDownloadOnly: 'تنزيل المصحف والعمل دون إنترنت',
+    advancedBtn: 'المتقدم',
+    advancedTitle: 'المتقدم',
+    backAria: 'الرجوع إلى الإعدادات',
+    advGroupQuran: 'مظهر القرآن والتفسير',
+    advGroupApp: 'مظهر التطبيق',
+    advGroupSystem: 'التطبيق والنظام',
+    advZoomRow: 'حجم العرض والتكبير',
+    advAppLangRow: 'اللغة',
+    advTafsirLangRow: 'لغة التفسير والترجمة',
+    clearOfflineAria: 'حذف البيانات المحفوظة',
+    downloadingPageHint: 'جاري تنزيل وحفظ الصفحة',
   },
   onboarding: {
     stepTag: 'الخطوة ١',
@@ -582,7 +633,7 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
     dock: {bookmarks: 'Progrès', reciteTrack: 'Suivi vocal', autoscroll: 'Défiler', search: 'Chercher', settings: 'Réglages'},
     settings: {
       title: 'Paramètres du Mushaf',
-      sectionAppLanguage: '7. Langue de l’application',
+      sectionAppLanguage: 'Langue de l’application',
       deviceStrong: 'Appareil puissant',
       deviceWeak: 'Appareil léger',
       modeSingle: 'Une page',
@@ -614,7 +665,7 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
     dock: {bookmarks: 'Fortschritt', reciteTrack: 'Mitlesen', autoscroll: 'Scrollen', search: 'Suche', settings: 'Optionen'},
     settings: {
       title: 'Mushaf-Einstellungen',
-      sectionAppLanguage: '7. App-Sprache',
+      sectionAppLanguage: 'App-Sprache',
       deviceStrong: 'Starkes Gerät',
       deviceWeak: 'Einfaches Gerät',
       modeSingle: 'Einzelne Seite',
@@ -646,7 +697,7 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
     dock: {bookmarks: 'Progreso', reciteTrack: 'Seguir voz', autoscroll: 'Desplazar', search: 'Buscar', settings: 'Ajustes'},
     settings: {
       title: 'Ajustes del Mushaf',
-      sectionAppLanguage: '7. Idioma de la aplicación',
+      sectionAppLanguage: 'Idioma de la aplicación',
       deviceStrong: 'Dispositivo potente',
       deviceWeak: 'Dispositivo ligero',
       restartIntroBtn: 'Reiniciar introducción',
@@ -675,7 +726,7 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
     dock: {bookmarks: 'Progresso', reciteTrack: 'Segui voce', autoscroll: 'Scorri', search: 'Cerca', settings: 'Imposta'},
     settings: {
       title: 'Impostazioni Mushaf',
-      sectionAppLanguage: '7. Lingua dell’app',
+      sectionAppLanguage: 'Lingua dell’app',
       deviceStrong: 'Dispositivo potente',
       deviceWeak: 'Dispositivo leggero',
       restartIntroBtn: 'Riavvia introduzione',
@@ -704,7 +755,7 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
     dock: {bookmarks: 'Progresso', reciteTrack: 'Seguir voz', autoscroll: 'Rolar', search: 'Buscar', settings: 'Ajustes'},
     settings: {
       title: 'Configurações do Mushaf',
-      sectionAppLanguage: '7. Idioma do app',
+      sectionAppLanguage: 'Idioma do app',
       deviceStrong: 'Dispositivo forte',
       deviceWeak: 'Dispositivo leve',
       restartIntroBtn: 'Reiniciar introdução',
@@ -733,7 +784,7 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
     dock: {bookmarks: 'Voortgang', reciteTrack: 'Volg recitatie', autoscroll: 'Scrollen', search: 'Zoeken', settings: 'Opties'},
     settings: {
       title: 'Mushaf-instellingen',
-      sectionAppLanguage: '7. App-taal',
+      sectionAppLanguage: 'App-taal',
       deviceStrong: 'Krachtig apparaat',
       deviceWeak: 'Licht apparaat',
       restartIntroBtn: 'Introductie opnieuw starten',
@@ -762,7 +813,7 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
     dock: {bookmarks: 'Прогресс', reciteTrack: 'Слежение', autoscroll: 'Прокрутка', search: 'Поиск', settings: 'Настройки'},
     settings: {
       title: 'Настройки Мусхафа',
-      sectionAppLanguage: '7. Язык приложения',
+      sectionAppLanguage: 'Язык приложения',
       deviceStrong: 'Мощное устройство',
       deviceWeak: 'Слабое устройство',
       restartIntroBtn: 'Перезапустить вступление',
@@ -791,7 +842,7 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
     dock: {bookmarks: 'İlerleme', reciteTrack: 'Canlı Takip', autoscroll: 'Kaydır', search: 'Ara', settings: 'Ayarlar'},
     settings: {
       title: 'Mushaf Ayarları',
-      sectionAppLanguage: '7. Uygulama Dili',
+      sectionAppLanguage: 'Uygulama Dili',
       deviceStrong: 'Güçlü Cihaz',
       deviceWeak: 'Hafif Cihaz',
       restartIntroBtn: 'Tanıtımı baştan başlat',
@@ -820,7 +871,7 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
     dock: {bookmarks: 'Progres', reciteTrack: 'Ikuti Bacaan', autoscroll: 'Gulir', search: 'Cari', settings: 'Setelan'},
     settings: {
       title: 'Pengaturan Mushaf',
-      sectionAppLanguage: '7. Bahasa Aplikasi',
+      sectionAppLanguage: 'Bahasa Aplikasi',
       deviceStrong: 'Perangkat Kuat',
       deviceWeak: 'Perangkat Ringan',
       restartIntroBtn: 'Mulai ulang pengenalan',
@@ -849,7 +900,7 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
     dock: {bookmarks: 'پیش رفت', reciteTrack: 'تلاوت تعاقب', autoscroll: 'اسکرول', search: 'تلاش', settings: 'ترتیبات'},
     settings: {
       title: 'مصحف کی ترتیبات',
-      sectionAppLanguage: '٧۔ ایپ کی زبان',
+      sectionAppLanguage: 'ایپ کی زبان',
       deviceStrong: 'طاقتور ڈیوائس',
       deviceWeak: 'ہلکی ڈیوائس',
       restartIntroBtn: 'تعارف شروع سے دوبارہ چلائیں',
@@ -878,7 +929,7 @@ export const APP_LOCALES: Record<AppLanguage, AppStrings> = {
     dock: {bookmarks: 'অগ্রগতি', reciteTrack: 'সরাসরি অনুসরণ', autoscroll: 'স্ক্রল', search: 'খুঁজুন', settings: 'সেটিংস'},
     settings: {
       title: 'মুসহাফ সেটিংস',
-      sectionAppLanguage: '৭. অ্যাপের ভাষা',
+      sectionAppLanguage: 'অ্যাপের ভাষা',
       deviceStrong: 'শক্তিশালী ডিভাইস',
       deviceWeak: 'হালকা ডিভাইস',
       restartIntroBtn: 'শুরু থেকে ভূমিকা আবার চালু করুন',

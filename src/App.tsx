@@ -404,13 +404,26 @@ export default function App() {
         }
       }
 
+      if (
+        patch.mushafEdition &&
+        patch.mushafEdition !== settings.mushafEdition &&
+        isContinuousStageRef.current
+      ) {
+        const pos = readingPositionRef.current;
+        setContinuousEntryPage(pos.page);
+        setContinuousEntryRatio(pos.intraPageRatio);
+        setContinuousJump(null);
+        setContextMenuAyah(null);
+        setContinuousContextMenu(null);
+      }
+
       setSettings((prev) => {
         const next = {...prev, ...patch};
         saveReadingSettings(next);
         return next;
       });
     },
-    [settings.displayMode]
+    [settings.displayMode, settings.mushafEdition]
   );
 
   const showToast = useCallback((message: string, durationMs = 2400) => {
@@ -532,13 +545,28 @@ export default function App() {
     document.documentElement.classList.toggle('device-performance-mode', !isLight);
   }, [performanceProfile]);
 
-  const fetchWithLru = useCallback(async (page: number): Promise<MushafPagePayload> => {
-    const memHit = lruRef.current.get(page);
-    if (memHit) return memHit;
-    const loaded = await loadPageResilient(page);
-    lruRef.current.set(page, loaded);
-    return loaded;
-  }, []);
+  const prevEditionRef = useRef(settings.mushafEdition);
+  useEffect(() => {
+    if (prevEditionRef.current !== settings.mushafEdition) {
+      prevEditionRef.current = settings.mushafEdition;
+      lruRef.current = new MushafLruCache(8);
+      setPrevPageData(null);
+      setNextPageData(null);
+    }
+  }, [settings.mushafEdition]);
+
+  const fetchWithLru = useCallback(
+    async (page: number): Promise<MushafPagePayload> => {
+      const memHit = lruRef.current.get(page);
+      if (memHit && (memHit.edition ?? 'madinah-clean') === settings.mushafEdition) {
+        return memHit;
+      }
+      const loaded = await loadPageResilient(page, settings.mushafEdition);
+      lruRef.current.set(page, loaded);
+      return loaded;
+    },
+    [settings.mushafEdition]
+  );
 
   const syncAdjacentPagesFromCache = useCallback((center: number) => {
     setPrevPageData(center > 1 ? lruRef.current.get(center - 1) ?? null : null);
@@ -1686,6 +1714,7 @@ export default function App() {
       <main dir="rtl" className="w-full h-full">
         {isContinuousStage ? (
           <ContinuousMushafStage
+            key={settings.mushafEdition}
             initialPage={continuousEntryPage}
             initialIntraPageRatio={continuousEntryRatio}
             jumpRequest={continuousJump}

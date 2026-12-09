@@ -124,6 +124,10 @@ export function parseViewBox(svgText: string, page: number, ayahs: RawAyahEntry[
       ? {minX: nums[0], minY: nums[1], width: nums[2], height: nums[3]}
       : {minX: 0, minY: 0, width: 345, height: 550};
 
+  if (svgText.includes('data-edition="maknoon-hafs"')) {
+    return declared;
+  }
+
   if (page > 2 || ayahs.length === 0) return declared;
 
   let minX = Infinity;
@@ -152,7 +156,7 @@ export function parseViewBox(svgText: string, page: number, ayahs: RawAyahEntry[
 
 export function applyViewBoxToSvg(rawSvg: string, page: number, ayahs: RawAyahEntry[]): string {
   let out = rawSvg;
-  if (page <= 2) {
+  if (page <= 2 && !rawSvg.includes('data-edition="maknoon-hafs"')) {
     const vb = parseViewBox(rawSvg, page, ayahs);
     const str = `${vb.minX.toFixed(2)} ${vb.minY.toFixed(2)} ${vb.width.toFixed(2)} ${vb.height.toFixed(2)}`;
     out = out.replace(/viewBox="[^"]+"/, `viewBox="${str}"`);

@@ -1,7 +1,9 @@
 import {
+  type MushafEditionId,
   type MushafPagePayload,
   type PageTranslationPayload,
   type ProgressBookmark,
+  type RawAyahEntry,
   type ReadingSettings,
   type TafsirPagePayload,
 } from '../types/mushaf';
@@ -119,9 +121,37 @@ export async function deleteBookmarkById(id: string): Promise<void> {
   });
 }
 
-export async function getOfflinePage(page: number): Promise<MushafPagePayload | null> {
+const MAKNOON_PAGE_KEY_PREFIX = 'maknoon-page:';
+const TAJWEED_PAGE_KEY_PREFIX = 'tajweed-page:';
+
+export async function getOfflinePage(
+  page: number,
+  edition: MushafEditionId = 'madinah-clean'
+): Promise<MushafPagePayload | null> {
   try {
     const db = await openDb();
+    if (edition === 'maknoon-hafs') {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_META, 'readonly');
+        const req = tx.objectStore(STORE_META).get(`${MAKNOON_PAGE_KEY_PREFIX}${page}`);
+        req.onsuccess = () => {
+          const rec = req.result as {key: string; value: MushafPagePayload} | undefined;
+          resolve(rec?.value ?? null);
+        };
+        req.onerror = () => reject(req.error);
+      });
+    }
+    if (edition === 'madinah-tajweed') {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_META, 'readonly');
+        const req = tx.objectStore(STORE_META).get(`${TAJWEED_PAGE_KEY_PREFIX}${page}`);
+        req.onsuccess = () => {
+          const rec = req.result as {key: string; value: MushafPagePayload} | undefined;
+          resolve(rec?.value ?? null);
+        };
+        req.onerror = () => reject(req.error);
+      });
+    }
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_PAGES, 'readonly');
       const req = tx.objectStore(STORE_PAGES).get(page);
@@ -133,11 +163,39 @@ export async function getOfflinePage(page: number): Promise<MushafPagePayload | 
   }
 }
 
-export async function saveOfflinePage(payload: MushafPagePayload): Promise<void> {
+export async function saveOfflinePage(
+  payload: MushafPagePayload,
+  edition: MushafEditionId = payload.edition ?? 'madinah-clean'
+): Promise<void> {
   const db = await openDb();
+  const tagged: MushafPagePayload = {...payload, edition};
+  if (edition === 'maknoon-hafs') {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, 'readwrite');
+      tx.objectStore(STORE_META).put({
+        key: `${MAKNOON_PAGE_KEY_PREFIX}${payload.page}`,
+        value: tagged,
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    return;
+  }
+  if (edition === 'madinah-tajweed') {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, 'readwrite');
+      tx.objectStore(STORE_META).put({
+        key: `${TAJWEED_PAGE_KEY_PREFIX}${payload.page}`,
+        value: tagged,
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    return;
+  }
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_PAGES, 'readwrite');
-    tx.objectStore(STORE_PAGES).put(payload);
+    tx.objectStore(STORE_PAGES).put(tagged);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
@@ -167,16 +225,53 @@ export async function saveOfflineTafsir(payload: TafsirPagePayload): Promise<voi
   });
 }
 
-export async function getOfflineInventory(): Promise<{pages: number[]; tafsirPages: number[]}> {
+export async function getOfflineInventory(
+  edition: MushafEditionId = 'madinah-clean'
+): Promise<{pages: number[]; tafsirPages: number[]}> {
   try {
     const db = await openDb();
-    const [pages, tafsirPages] = await Promise.all([
-      new Promise<number[]>((resolve, reject) => {
+    let pagesPromise: Promise<number[]>;
+    if (edition === 'maknoon-hafs') {
+      pagesPromise = new Promise<number[]>((resolve, reject) => {
+        const tx = db.transaction(STORE_META, 'readonly');
+        const req = tx.objectStore(STORE_META).getAllKeys();
+        req.onsuccess = () => {
+          const keys = (req.result as string[]) ?? [];
+          const nums = keys
+            .filter((k) => typeof k === 'string' && k.startsWith(MAKNOON_PAGE_KEY_PREFIX))
+            .map((k) => Number.parseInt(k.slice(MAKNOON_PAGE_KEY_PREFIX.length), 10))
+            .filter((n) => Number.isFinite(n))
+            .sort((a, b) => a - b);
+          resolve(nums);
+        };
+        req.onerror = () => reject(req.error);
+      });
+    } else if (edition === 'madinah-tajweed') {
+      pagesPromise = new Promise<number[]>((resolve, reject) => {
+        const tx = db.transaction(STORE_META, 'readonly');
+        const req = tx.objectStore(STORE_META).getAllKeys();
+        req.onsuccess = () => {
+          const keys = (req.result as string[]) ?? [];
+          const nums = keys
+            .filter((k) => typeof k === 'string' && k.startsWith(TAJWEED_PAGE_KEY_PREFIX))
+            .map((k) => Number.parseInt(k.slice(TAJWEED_PAGE_KEY_PREFIX.length), 10))
+            .filter((n) => Number.isFinite(n))
+            .sort((a, b) => a - b);
+          resolve(nums);
+        };
+        req.onerror = () => reject(req.error);
+      });
+    } else {
+      pagesPromise = new Promise<number[]>((resolve, reject) => {
         const tx = db.transaction(STORE_PAGES, 'readonly');
         const req = tx.objectStore(STORE_PAGES).getAllKeys();
         req.onsuccess = () => resolve((req.result as number[]).sort((a, b) => a - b));
         req.onerror = () => reject(req.error);
-      }),
+      });
+    }
+
+    const [pages, tafsirPages] = await Promise.all([
+      pagesPromise,
       new Promise<number[]>((resolve, reject) => {
         const tx = db.transaction(STORE_TAFSIR, 'readonly');
         const req = tx.objectStore(STORE_TAFSIR).getAllKeys();
@@ -190,8 +285,47 @@ export async function getOfflineInventory(): Promise<{pages: number[]; tafsirPag
   }
 }
 
-export async function clearAllOfflineMushafData(): Promise<void> {
+export async function clearAllOfflineMushafData(
+  edition?: MushafEditionId
+): Promise<void> {
   const db = await openDb();
+  if (edition === 'maknoon-hafs') {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, 'readwrite');
+      const store = tx.objectStore(STORE_META);
+      const req = store.getAllKeys();
+      req.onsuccess = () => {
+        const keys = (req.result as string[]) ?? [];
+        for (const k of keys) {
+          if (typeof k === 'string' && k.startsWith(MAKNOON_PAGE_KEY_PREFIX)) {
+            store.delete(k);
+          }
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    return;
+  }
+  if (edition === 'madinah-tajweed') {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, 'readwrite');
+      const store = tx.objectStore(STORE_META);
+      const req = store.getAllKeys();
+      req.onsuccess = () => {
+        const keys = (req.result as string[]) ?? [];
+        for (const k of keys) {
+          if (typeof k === 'string' && k.startsWith(TAJWEED_PAGE_KEY_PREFIX)) {
+            store.delete(k);
+          }
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    return;
+  }
+
   await Promise.all([
     new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_PAGES, 'readwrite');
@@ -260,23 +394,172 @@ async function fetchFromCdnWithFallback(relPath: string): Promise<Response> {
   }
 }
 
-const inFlightPages = new Map<number, Promise<MushafPagePayload>>();
+const inFlightPages = new Map<string, Promise<MushafPagePayload>>();
+
+function projectPolygonToMaknoonBox(
+  polygon: string,
+  mapX: (x: number) => number,
+  mapY: (y: number) => number
+): {projectedPolygon: string; svgPathD: string} {
+  const trimmed = polygon.trim();
+  if (!trimmed) return {projectedPolygon: '', svgPathD: ''};
+
+  const segments = /^M/i.test(trimmed)
+    ? trimmed.split(/(?=\b[Mm]\b)/).map((s) => s.trim()).filter(Boolean)
+    : [trimmed];
+
+  const projectedPaths: string[] = [];
+  for (const seg of segments) {
+    const nums = seg.match(/-?\d+(?:\.\d+)?/g);
+    if (!nums || nums.length < 6) continue;
+    const cmds: string[] = [];
+    for (let i = 0; i + 1 < nums.length; i += 2) {
+      const px = mapX(Number(nums[i]));
+      const py = mapY(Number(nums[i + 1]));
+      cmds.push(`${i === 0 ? 'M' : 'L'} ${px.toFixed(2)} ${py.toFixed(2)}`);
+    }
+    cmds.push('Z');
+    projectedPaths.push(cmds.join(' '));
+  }
+
+  const joined = projectedPaths.join(' ');
+  return {projectedPolygon: joined, svgPathD: joined};
+}
+
+function buildMaknoonPageSvgAndAyahs(
+  rawSvg: string,
+  page: number,
+  rawAyahs: RawAyahEntry[]
+): {svg: string; ayahs: RawAyahEntry[]} {
+  const vbMatch = rawSvg.match(/viewBox="([^"]+)"/);
+  const vbNums = vbMatch?.[1]
+    .trim()
+    .split(/\s+/)
+    .map(Number)
+    .filter((n) => Number.isFinite(n));
+  const vbW = vbNums && vbNums.length === 4 ? vbNums[2] : page <= 2 ? 240.74 : 293.23;
+  const vbH = vbNums && vbNums.length === 4 ? vbNums[3] : page <= 2 ? 323.95 : 484.99;
+
+  let minX = 0;
+  let maxX = 342.5;
+  let minY = 0;
+  let maxY = 550;
+
+  if (page <= 2 && rawAyahs.length > 0) {
+    minX = Infinity;
+    minY = Infinity;
+    maxX = -Infinity;
+    maxY = -Infinity;
+    for (const a of rawAyahs) {
+      const nums = a.polygon.match(/-?\d+(?:\.\d+)?/g);
+      if (!nums) continue;
+      for (let i = 0; i + 1 < nums.length; i += 2) {
+        const px = Number(nums[i]);
+        const py = Number(nums[i + 1]);
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
+      }
+    }
+    if (!Number.isFinite(minX)) {
+      minX = 0;
+      maxX = 240;
+      minY = 0;
+      maxY = 260;
+    }
+  }
+
+  const targetLeft = page <= 2 ? 34 : 22.16;
+  const targetWidth = page <= 2 ? Math.max(80, vbW - 68) : 248.91;
+  const targetTop = page <= 2 ? 78 : vbH * (38 / 484.99);
+  const targetHeight = page <= 2 ? Math.max(80, vbH - 162) : vbH * (411.43 / 484.99);
+
+  const srcW = Math.max(1, maxX - minX);
+  const srcH = Math.max(1, maxY - minY);
+  const mapX = (sx: number) => targetLeft + ((sx - minX) / srcW) * targetWidth;
+  const mapY = (sy: number) => targetTop + ((sy - minY) / srcH) * targetHeight;
+
+  const projectedAyahs: RawAyahEntry[] = [];
+  const polygonElements: string[] = [];
+
+  for (const ayah of rawAyahs) {
+    const {projectedPolygon, svgPathD} = projectPolygonToMaknoonBox(ayah.polygon, mapX, mapY);
+    projectedAyahs.push({
+      surahNumber: ayah.surahNumber,
+      ayahNumber: ayah.ayahNumber,
+      x: Number(mapX(ayah.x).toFixed(2)),
+      y: Number(mapY(ayah.y).toFixed(2)),
+      polygon: projectedPolygon,
+    });
+    if (svgPathD) {
+      polygonElements.push(
+        `<path class="ayahPolygon" data-surah="${ayah.surahNumber}" data-ayah="${ayah.ayahNumber}" d="${svgPathD}" />`
+      );
+    }
+  }
+
+  let taggedSvg = rawSvg;
+  if (!/data-edition=/.test(taggedSvg)) {
+    taggedSvg = taggedSvg.replace(/<svg\b/, '<svg data-edition="maknoon-hafs"');
+  }
+  if (polygonElements.length > 0) {
+    const overlayGroup = `<g class="maknoon-ayah-polygons">${polygonElements.join('')}</g>`;
+    taggedSvg = taggedSvg.replace(/<\/svg>\s*$/i, `${overlayGroup}</svg>`);
+  }
+
+  return {svg: taggedSvg, ayahs: projectedAyahs};
+}
+
+export function injectAyahPolygonsIfMissing(
+  rawSvg: string,
+  ayahs: RawAyahEntry[]
+): string {
+  if (rawSvg.includes('class="ayahPolygon"')) return rawSvg;
+  const polyElements: string[] = [];
+  for (const a of ayahs) {
+    const trimmed = (a.polygon || '').trim();
+    if (!trimmed) continue;
+    let d = '';
+    if (/^[Mm]/i.test(trimmed)) {
+      d = trimmed;
+    } else {
+      const nums = trimmed.match(/-?\d+(?:\.\d+)?/g);
+      if (nums && nums.length >= 6) {
+        const cmds: string[] = [];
+        for (let i = 0; i + 1 < nums.length; i += 2) {
+          cmds.push(`${i === 0 ? 'M' : 'L'} ${nums[i]} ${nums[i + 1]}`);
+        }
+        d = `${cmds.join(' ')} Z`;
+      }
+    }
+    if (d) {
+      polyElements.push(
+        `<path class="ayahPolygon" data-surah="${a.surahNumber}" data-ayah="${a.ayahNumber}" surah="${a.surahNumber}" ayah="${a.ayahNumber}" d="${d}" fill-opacity="0" />`
+      );
+    }
+  }
+  if (polyElements.length === 0) return rawSvg;
+  const group = `<g class="tajweed-ayah-polygons">${polyElements.join('')}</g>`;
+  return rawSvg.replace(/<\/svg>\s*$/i, `${group}</svg>`);
+}
 
 /**
- * Fetches an authentic King Fahd Clean Mushaf SVG page with multi-CDN resilience and instant offline cache:
- * 1. IndexedDB local cache (instant return without blocking crypto hashing)
- * 2. Parallel multi-CDN fetch (fastest edge server wins)
- * 3. Graceful instant fallback if network is slow or blocked
+ * Fetches an authentic Mushaf SVG page (King Fahd Clean SVG or Maknoon Hafs SVG)
+ * with resilient caching and automatic fallback.
  */
-export async function loadPageResilient(page: number): Promise<MushafPagePayload> {
-  const existing = inFlightPages.get(page);
+export async function loadPageResilient(
+  page: number,
+  edition: MushafEditionId = 'madinah-clean'
+): Promise<MushafPagePayload> {
+  const flightKey = `${edition}:${page}`;
+  const existing = inFlightPages.get(flightKey);
   if (existing) return existing;
 
   const task = (async (): Promise<MushafPagePayload> => {
-    // 1. Try offline cache first with a short 150ms race so cold/blocked IDB never stalls network
     try {
       const local = await Promise.race([
-        getOfflinePage(page),
+        getOfflinePage(page, edition),
         new Promise<null>((r) => setTimeout(() => r(null), 150)),
       ]);
       if (
@@ -285,14 +568,96 @@ export async function loadPageResilient(page: number): Promise<MushafPagePayload
         local.svg.includes('<svg') &&
         Array.isArray(local.ayahs)
       ) {
-        return local;
+        return {...local, edition};
       }
     } catch {
-      // Ignore cache read errors and proceed to CDN
+      // Ignore cache read errors and proceed to network
     }
 
     try {
       const code = String(page).padStart(3, '0');
+      if (edition === 'maknoon-hafs') {
+        const [svgRes, jsonRes] = await Promise.all([
+          fetch(`/api/mushaf/maknoon/${page}`),
+          fetchFromCdnWithFallback(`json/${code}.json`).catch(() => null),
+        ]);
+        if (!svgRes.ok) {
+          throw new Error(`HTTP ${svgRes.status}`);
+        }
+        const rawSvg = await svgRes.text();
+        let rawAyahs: RawAyahEntry[] = [];
+        if (jsonRes) {
+          const jsonRaw = await jsonRes.text();
+          rawAyahs = await safeParseJsonText<RawAyahEntry[]>(
+            jsonRaw,
+            `تعذر قراءة بيانات إحداثيات الصفحة ${page}`
+          ).catch(() => []);
+        }
+
+        const {svg, ayahs} = buildMaknoonPageSvgAndAyahs(rawSvg, page, rawAyahs);
+        const payload: MushafPagePayload = {
+          page,
+          edition: 'maknoon-hafs',
+          svg,
+          ayahs,
+          sha256Svg: '',
+          sha256Json: '',
+          cached: false,
+        };
+
+        void (async () => {
+          try {
+            const shaSvg = await computeSha256Hex(svg);
+            await saveOfflinePage({...payload, sha256Svg: shaSvg}, 'maknoon-hafs');
+          } catch {
+            // Ignore background save error
+          }
+        })();
+
+        return payload;
+      }
+
+      if (edition === 'madinah-tajweed') {
+        const [svgRes, jsonRes] = await Promise.all([
+          fetch(`/api/mushaf/madinah-tajweed/${page}`),
+          fetchFromCdnWithFallback(`json/${code}.json`).catch(() => null),
+        ]);
+        if (!svgRes.ok) {
+          throw new Error(`HTTP ${svgRes.status}`);
+        }
+        const rawSvg = await svgRes.text();
+        let parsedAyahs: RawAyahEntry[] = [];
+        if (jsonRes) {
+          const jsonRaw = await jsonRes.text();
+          parsedAyahs = await safeParseJsonText<RawAyahEntry[]>(
+            jsonRaw,
+            `تعذر قراءة بيانات إحداثيات الصفحة ${page}`
+          ).catch(() => []);
+        }
+
+        const svgWithPolygons = injectAyahPolygonsIfMissing(rawSvg, parsedAyahs);
+        const payload: MushafPagePayload = {
+          page,
+          edition: 'madinah-tajweed',
+          svg: svgWithPolygons,
+          ayahs: parsedAyahs,
+          sha256Svg: '',
+          sha256Json: '',
+          cached: false,
+        };
+
+        void (async () => {
+          try {
+            const shaSvg = await computeSha256Hex(svgWithPolygons);
+            await saveOfflinePage({...payload, sha256Svg: shaSvg}, 'madinah-tajweed');
+          } catch {
+            // Ignore background save error
+          }
+        })();
+
+        return payload;
+      }
+
       const [svgRes, jsonRes] = await Promise.all([
         fetchFromCdnWithFallback(`svg/${code}.svg`),
         fetchFromCdnWithFallback(`json/${code}.json`),
@@ -307,6 +672,7 @@ export async function loadPageResilient(page: number): Promise<MushafPagePayload
 
       const payload: MushafPagePayload = {
         page,
+        edition: 'madinah-clean',
         svg,
         ayahs: parsedAyahs,
         sha256Svg: '',
@@ -314,18 +680,20 @@ export async function loadPageResilient(page: number): Promise<MushafPagePayload
         cached: false,
       };
 
-      // Save to IndexedDB and compute verification hashes asynchronously in background
       void (async () => {
         try {
           const [shaSvg, shaJson] = await Promise.all([
             computeSha256Hex(svg),
             computeSha256Hex(jsonRaw),
           ]);
-          await saveOfflinePage({
-            ...payload,
-            sha256Svg: shaSvg,
-            sha256Json: shaJson,
-          });
+          await saveOfflinePage(
+            {
+              ...payload,
+              sha256Svg: shaSvg,
+              sha256Json: shaJson,
+            },
+            'madinah-clean'
+          );
         } catch {
           // Ignore background offline save errors
         }
@@ -333,9 +701,9 @@ export async function loadPageResilient(page: number): Promise<MushafPagePayload
 
       return payload;
     } catch {
-      // Instant fallback payload so app never hangs or gets stuck on loading screen
       return {
         page,
+        edition,
         svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 550 850" width="100%" height="100%" style="background:#141412;color:#E5DEC9;"><rect width="550" height="850" fill="#141412"/><text x="275" y="400" text-anchor="middle" font-family="Amiri Quran, serif" font-size="28" fill="#E5DEC9">صفحة ${page}</text><text x="275" y="450" text-anchor="middle" font-family="Cairo, sans-serif" font-size="16" fill="#A89F8D">جاري تحميل المصحف...</text></svg>`,
         ayahs: [
           {
@@ -353,11 +721,11 @@ export async function loadPageResilient(page: number): Promise<MushafPagePayload
     }
   })();
 
-  inFlightPages.set(page, task);
+  inFlightPages.set(flightKey, task);
   try {
     return await task;
   } finally {
-    inFlightPages.delete(page);
+    inFlightPages.delete(flightKey);
   }
 }
 
@@ -624,9 +992,17 @@ export function loadReadingSettings(): ReadingSettings {
     const tafsirLanguageMode =
       parsed.tafsirLanguageMode === 'foreign' ? 'foreign' : 'arabic';
 
+    const editionCandidate = parsed.mushafEdition;
+    const mushafEdition: MushafEditionId =
+      editionCandidate === 'maknoon-hafs'
+        ? 'maknoon-hafs'
+        : editionCandidate === 'madinah-tajweed'
+        ? 'madinah-tajweed'
+        : 'madinah-clean';
+
     return {
       themeId,
-      mushafEdition: 'madinah-clean',
+      mushafEdition,
       zoom: parsed.zoom ?? DEFAULT_SETTINGS.zoom,
       showMarginalIndicators:
         parsed.showMarginalIndicators ?? DEFAULT_SETTINGS.showMarginalIndicators,
@@ -700,7 +1076,8 @@ if (typeof window !== 'undefined') {
           targetPage = parsed.page;
         }
       }
-      await loadPageResilient(targetPage);
+      const bootSettings = loadReadingSettings();
+      await loadPageResilient(targetPage, bootSettings.mushafEdition);
     } catch {
       // Ignore background pre-warm errors
     }
