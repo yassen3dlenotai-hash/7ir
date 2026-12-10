@@ -20,6 +20,12 @@ import {
   type PageWordIndexEntry,
   type TajweedAnnotationsDataset,
 } from './src/lib/tajweedSvgColorizer.ts';
+import {
+  buildQuranSearchIndex,
+  searchQuranAyahs,
+  type IndexedQuranAyah,
+  type RawRefAyah,
+} from './src/lib/quranSearch.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -191,72 +197,6 @@ async function startServer() {
     }
   });
 
-  const maknoonSvgCache = new Map<number, string>();
-  const MAX_MAKNOON_CACHE = 40;
-
-  app.get('/api/mushaf/maknoon/:page', async (req, res) => {
-    const pageNum = Number.parseInt(String(req.params.page || ''), 10);
-    if (!Number.isFinite(pageNum) || pageNum < 1 || pageNum > 604) {
-      res.status(400).json({error: 'Invalid Mushaf page number (1..604).'});
-      return;
-    }
-
-    const hit = maknoonSvgCache.get(pageNum);
-    if (hit) {
-      maknoonSvgCache.delete(pageNum);
-      maknoonSvgCache.set(pageNum, hit);
-      res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=2592000');
-      res.send(hit);
-      return;
-    }
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
-    try {
-      const upstream = await fetch(`https://maknoon.com/quran/hafs/${pageNum}.svgz`, {
-        signal: controller.signal,
-        headers: {
-          Accept: 'image/svg+xml,application/xml,text/plain,*/*',
-          'Accept-Encoding': 'gzip, deflate, identity',
-        },
-      });
-      if (!upstream.ok) {
-        res.status(upstream.status).json({error: `Maknoon upstream HTTP ${upstream.status}`});
-        return;
-      }
-
-      const rawBuf = Buffer.from(await upstream.arrayBuffer());
-      let svgText: string;
-      if (rawBuf.length >= 2 && rawBuf[0] === 0x1f && rawBuf[1] === 0x8b) {
-        svgText = zlib.gunzipSync(rawBuf).toString('utf8');
-      } else {
-        svgText = rawBuf.toString('utf8');
-      }
-
-      if (!svgText.includes('<svg')) {
-        res.status(502).json({error: 'Invalid SVG payload received from Maknoon.'});
-        return;
-      }
-
-      maknoonSvgCache.set(pageNum, svgText);
-      if (maknoonSvgCache.size > MAX_MAKNOON_CACHE) {
-        const oldest = maknoonSvgCache.keys().next().value;
-        if (oldest !== undefined) maknoonSvgCache.delete(oldest);
-      }
-
-      res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
-      res.setHeader('Cache-Control', 'public, max-age=2592000');
-      res.send(svgText);
-    } catch (err) {
-      res.status(502).json({
-        error: err instanceof Error ? err.message : 'Failed to fetch Maknoon page.',
-      });
-    } finally {
-      clearTimeout(timeoutId);
-    }
-  });
-
   const madinahTajweedSvgCache = new Map<number, string>();
   const wordIndexJsonCache = new Map<number, PageWordIndexEntry[]>();
   const MAX_TAJWEED_SVG_CACHE = 40;
@@ -397,6 +337,44 @@ async function startServer() {
       });
     } finally {
       clearTimeout(timeoutId);
+    }
+  });
+
+  let quranSearchIndexPromise: Promise<IndexedQuranAyah[]> | null = null;
+  const loadQuranSearchIndex = (): Promise<IndexedQuranAyah[]> => {
+    if (!quranSearchIndexPromise) {
+      quranSearchIndexPromise = (async () => {
+        const refPath = path.resolve(
+          process.cwd(),
+          'node_modules/@tilawa/core/assets/ref-v2.json'
+        );
+        const raw = await fs.promises.readFile(refPath, 'utf8');
+        const parsed = JSON.parse(raw) as {ayahs?: RawRefAyah[]};
+        return buildQuranSearchIndex(Array.isArray(parsed.ayahs) ? parsed.ayahs : []);
+      })().catch((err) => {
+        quranSearchIndexPromise = null;
+        throw err;
+      });
+    }
+    return quranSearchIndexPromise;
+  };
+
+  app.get('/api/quran/search', async (req, res) => {
+    try {
+      const q = String(req.query.q ?? '').trim();
+      const rawLimit = Number.parseInt(String(req.query.limit ?? '40'), 10);
+      const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(80, rawLimit)) : 40;
+      if (q.length < 2) {
+        res.json({query: q, total: 0, results: []});
+        return;
+      }
+      const index = await loadQuranSearchIndex();
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.json(searchQuranAyahs(index, q, limit));
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Quran Ayah text search failed.',
+      });
     }
   });
 

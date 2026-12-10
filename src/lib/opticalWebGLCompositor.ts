@@ -15,6 +15,7 @@
 
 import type {BackdropOffset, BackdropWorldSlot} from '../contexts/MushafBackdropContext';
 import type {MushafThemeConfig} from '../types/mushaf';
+import type {LiquidGlassSurfaceType} from './liquidGlass/liquidGlassConfig';
 import {getOpticalTierConfig, type OpticalGlassTier} from './opticalGlassMaps';
 
 const VERTEX_SHADER_SRC = `
@@ -45,6 +46,11 @@ uniform float u_chromatic;
 uniform float u_sweepPhase;
 uniform float u_isDark;
 uniform float u_frostedMix;
+uniform float u_thickness;
+uniform float u_bezelWidth;
+uniform float u_specularOpacity;
+uniform float u_specularSaturation;
+uniform float u_surfaceType;
 
 float sdRoundedBox(vec2 p, vec2 b, float r) {
   vec2 q = abs(p) - (b - vec2(r));
@@ -106,8 +112,14 @@ void main() {
   vec2 localPx = v_uv * boxSize;
   vec2 halfSize = boxSize * 0.5;
   vec2 p = localPx - halfSize;
+  vec2 normPos = p / max(vec2(1.0), halfSize);
 
   float radius = min(min(halfSize.x, halfSize.y), max(1.0, u_radius));
+  if (u_surfaceType > 0.5 && u_surfaceType < 1.5) {
+    // Pill / Capsule: exact circular ends
+    radius = min(halfSize.x, halfSize.y);
+  }
+
   float sd = sdRoundedBox(p, halfSize, radius);
 
   // Stage 8: Analytical Track Matte anti-aliased isolation
@@ -119,117 +131,127 @@ void main() {
 
   vec2 grad2D = sdRoundedBoxGrad(p, halfSize, radius);
   float inwardDist = max(0.0, -sd);
-  float bevel = max(2.0, u_bevel);
-  float t = clamp(1.0 - inwardDist / bevel, 0.0, 1.0);
-  float tCurve = t * t * (3.0 - 2.0 * t);
+  float bevel = max(4.0, u_bevel * (u_bezelWidth / 26.0));
+  // x: 0 at outer rim -> 1 at flat center plateau
+  float x = clamp(inwardDist / bevel, 0.0, 1.0);
+  float t = 1.0 - x;
 
-  // Stage 2: CC Glass Height & Normal Map (center flat, curved perimeter bevel)
+  // Mathematical Surface Cross-Section Profiles & Analytical Derivatives:
+  // 0 = Convex Squircle, 1 = Pill, 2 = Lens Dome, 3 = Chamfer, 4 = Lip (Switch)
+  float heightY = 1.0;
+  float slope = 0.0;
+
+  if (u_surfaceType > 3.5) {
+    // Lip profile: y = (1-(1-x)^4)^(1/4) - 0.35 * x * (1-x)^2
+    float u = 1.0 - x;
+    float u3 = u * u * u;
+    float u4 = u3 * u;
+    float baseY = pow(max(0.0, 1.0 - u4), 0.25);
+    heightY = max(0.0, baseY - 0.35 * x * u * u);
+    float baseSlope = (x >= 0.999) ? 0.0 : (u3 / pow(max(0.0001, 1.0 - u4), 0.75));
+    float dipSlope = 0.35 * u * (1.0 - 3.0 * x);
+    slope = (x >= 0.999) ? 0.0 : clamp(baseSlope - dipSlope, -2.5, 10.0);
+  } else if (u_surfaceType > 2.5) {
+    // Chamfer Bevel: linear 45-degree facet cut
+    heightY = x;
+    slope = (x > 0.001 && x < 0.999) ? 1.0 : 0.0;
+  } else if (u_surfaceType > 1.5) {
+    // Spherical Dome Lens: y = sqrt(1 - (1 - x)^2)
+    float u = 1.0 - x;
+    heightY = sqrt(max(0.0, 1.0 - u * u));
+    slope = (x >= 0.999) ? 0.0 : min(10.0, u / sqrt(max(0.0001, 1.0 - u * u)));
+  } else {
+    // Apple Convex Squircle (used for both 'squircle' & 'pill'):
+    // y = (1 - (1 - x)^4)^(1/4), dy/dx -> 0 smoothly at plateau (zero internal seam)
+    float u = 1.0 - x;
+    float u3 = u * u * u;
+    float u4 = u3 * u;
+    heightY = pow(max(0.0, 1.0 - u4), 0.25);
+    slope = (x >= 0.999) ? 0.0 : min(10.0, u3 / pow(max(0.0001, 1.0 - u4), 0.75));
+  }
+
+  float tCurve = clamp(1.0 - heightY, 0.0, 1.0);
   float safeTCurve = max(0.0001, tCurve);
   float safeT = max(0.0001, t);
-  float slope = pow(safeTCurve, 0.72) * 0.96;
-  float nz = sqrt(max(0.03, 1.0 - slope * slope));
-  vec3 N = normalize(vec3(grad2D * slope, nz));
 
-  // Stage 3: Scale-Invariant CC Lens Convex Magnification
-  // Uses normalized radial coordinates so tall/wide panels never develop derivative inversion streaks
+  // Analytical 3D Surface Normal matching specularHighlight.ts
+  float slopeNorm = sqrt(1.0 + slope * slope);
+  vec3 N = normalize(vec3((-slope * grad2D.x) / slopeNorm, (-slope * grad2D.y) / slopeNorm, 1.0 / slopeNorm));
+
+  // Stage 3: Scale-Invariant Convex Center Magnification (CC Lens)
+  float radialSq = clamp(dot(normPos, normPos), 0.0, 1.0);
+  float lensZoom = u_magnify * (u_surfaceType > 1.5 && u_surfaceType < 2.5 ? 0.75 + 0.65 * radialSq : 0.35 + 0.45 * radialSq);
   vec2 screenPx = u_boxRect.xy + localPx;
   vec2 boxCenter = u_boxRect.xy + halfSize;
-  vec2 normPos = p / max(vec2(1.0), halfSize);
-  float radialSq = clamp(dot(normPos, normPos), 0.0, 1.0);
-  float lensZoom = u_magnify * (0.45 + 0.55 * radialSq);
   vec2 lensOffset = -(screenPx - boxCenter) * (lensZoom / (1.0 + lensZoom));
 
-  // Stage 4: Smooth Non-Inverting Anisotropic Displacement Map Refraction
-  // Monotonic edge-stretch curve (pow 1.55 with R <= 0.42 * bevel) prevents pixel smearing / barcode stripes
-  float safeRefractPx = min(u_refractPx, bevel * 0.42);
-  float edgeDirWeight = 1.0 + 0.16 * grad2D.y + 0.08 * grad2D.x;
-  vec2 refractOffset = -grad2D * (safeRefractPx * edgeDirWeight * pow(safeT, 1.55));
+  // Stage 4: Exact Snell's Law Inward Refraction (n1 = 1.0 air -> n2 = 1.5 glass)
+  float theta1 = atan(abs(slope));
+  float sinTheta2 = clamp((1.0 / 1.5) * sin(theta1), 0.0, 0.9999);
+  float theta2 = asin(sinTheta2);
+  float delta = max(0.0, theta1 - theta2);
+  float snellMag = min(bevel * 0.85, u_refractPx * u_thickness * tan(delta));
+  float signSlope = slope >= 0.0 ? 1.0 : -0.7;
+  vec2 refractOffset = -grad2D * (snellMag * signSlope);
 
   vec2 sampleScreenPx = screenPx + lensOffset + refractOffset;
   vec2 baseUv = sampleScreenPx / max(vec2(1.0), u_viewportSize);
 
-  // Stage 5: Dual-Layer Controlled Optical Softening
-  // Compact pills/lenses use crisp local optical sampling; large frosted sheets transition from
-  // a silky mip-pyramid soft backdrop in the center to crisp refracted glass along the curved edge
-  float edgeBlurPx = mix(u_blurCenter * (1.0 - u_frostedMix), u_blurEdge, pow(safeTCurve, 1.15));
+  // Stage 5: Controlled Optical Softening
+  float edgeBlurPx = mix(u_blurCenter * (1.0 - u_frostedMix), u_blurEdge, pow(safeTCurve, 1.1));
   vec3 refractedBg = sampleBlurredScene(baseUv, min(1.85, edgeBlurPx));
-
-  if (u_chromatic > 0.05 && tCurve > 0.30) {
-    vec2 prismUv = grad2D * (u_chromatic * pow(safeTCurve, 2.0)) / max(vec2(1.0), u_viewportSize);
-    float rCh = sampleBlurredScene(baseUv - prismUv, min(1.4, edgeBlurPx * 0.70)).r;
-    float bCh = sampleBlurredScene(baseUv + prismUv, min(1.4, edgeBlurPx * 0.70)).b;
-    refractedBg = vec3(
-      mix(refractedBg.r, rCh, 0.72),
-      refractedBg.g,
-      mix(refractedBg.b, bCh, 0.72)
-    );
-  }
 
   if (u_frostedMix > 0.01) {
     vec3 softBg = texture2D(u_backdropSoftTex, clamp(baseUv, vec2(0.002), vec2(0.998))).rgb;
-    float softBlend = mix(0.94, 0.44, pow(safeTCurve, 0.9));
+    float softBlend = mix(0.92, 0.42, pow(safeTCurve, 0.9));
     refractedBg = mix(refractedBg, softBg, softBlend * u_frostedMix);
   }
 
-  // Neutral Clear Glass vs Silky Frosted Large Sheet contrast balance
+  // Neutral Clear Glass vs Silky Frosted Sheet contrast balance
   vec3 neutralTint = u_isDark > 0.5 ? vec3(0.072, 0.068, 0.060) : vec3(0.992, 0.985, 0.964);
-  float pillWash = u_isDark > 0.5 ? 0.10 : 0.06;
-  float sheetCenterWash = u_isDark > 0.5 ? 0.66 : 0.62;
-  float sheetEdgeWash = u_isDark > 0.5 ? 0.24 : 0.18;
-  float sheetWash = mix(sheetCenterWash, sheetEdgeWash, pow(safeTCurve, 0.9) * 0.88);
+  float pillWash = u_isDark > 0.5 ? 0.11 : 0.07;
+  float sheetCenterWash = u_isDark > 0.5 ? 0.64 : 0.60;
+  float sheetEdgeWash = u_isDark > 0.5 ? 0.22 : 0.18;
+  float sheetWash = mix(sheetCenterWash, sheetEdgeWash, pow(safeTCurve, 0.9) * 0.85);
   float baseWash = mix(pillWash, sheetWash, u_frostedMix);
   vec3 glassColor = mix(refractedBg, neutralTint, baseWash);
 
-  // Stage 6: Internal Glass Thickness & Refractive Depth Shading along curved edge
-  float bevelMidMask = pow(safeTCurve, 1.15) * (1.0 - smoothstep(0.88, 1.0, tCurve) * 0.45);
+  // Stage 6: Subtle Internal Depth Shading along curved edge (no heavy dark banding)
+  float bevelMidMask = pow(safeTCurve, 1.2) * (1.0 - smoothstep(0.88, 1.0, tCurve) * 0.45);
   float dirDepthBias = 0.64 + 0.36 * max(0.0, dot(grad2D, normalize(vec2(0.32, 0.95))));
-  float innerRimShadow = bevelMidMask * dirDepthBias * (u_isDark > 0.5 ? 0.40 : 0.18);
+  float innerRimShadow = bevelMidMask * dirDepthBias * (u_isDark > 0.5 ? 0.26 : 0.12) * clamp(u_thickness, 0.5, 1.6);
   glassColor *= (1.0 - innerRimShadow);
 
-  // Subtle internal caustic bounce tucked inside the lower glass curvature
-  float causticDelta = (inwardDist - bevel * 0.34) / max(3.0, bevel * 0.24);
-  float causticBand = exp(-(causticDelta * causticDelta));
-  float bottomArcMask = smoothstep(-0.1, 0.92, dot(grad2D, normalize(vec2(0.35, 0.94))));
-  glassColor += vec3(causticBand * bottomArcMask * (u_isDark > 0.5 ? 0.055 : 0.032));
-
-  // Stage 7: Thin, Localized, Irregular Specular Edge Reflections (zero thick uniform white rim)
-  vec3 L1 = normalize(vec3(-0.46, -0.78, 0.42));
+  // Stage 7: Independent Non-Uniform Directional Specular Highlight
+  vec3 L1 = normalize(vec3(-0.42, -0.78, 0.46));
   vec3 V = vec3(0.0, 0.0, 1.0);
   vec3 H1 = normalize(L1 + V);
 
-  vec3 L2 = normalize(vec3(0.44, 0.80, 0.38));
+  vec3 L2 = normalize(vec3(0.40, 0.80, 0.44));
   vec3 H2 = normalize(L2 + V);
 
-  float outerThinMask = pow(safeT, 8.5);
-  float microLip = smoothstep(max(0.0, 1.8), 0.0, inwardDist);
-
-  float specPrimary = pow(max(0.0001, dot(N, H1)), 42.0) * outerThinMask;
-  float specCounter = pow(max(0.0001, dot(N, H2)), 36.0) * outerThinMask;
+  float outerMask = x < 0.72 ? pow(max(0.0, 1.0 - x / 0.72), 2.8) : 0.0;
+  float specPrimary = pow(max(0.0001, dot(N, H1)), 28.0) * outerMask;
+  float specCounter = pow(max(0.0001, dot(N, H2)), 24.0) * outerMask * 0.42;
+  float angularMod = 0.55 + 0.45 * max(0.0, -grad2D.x * 0.62 - grad2D.y * 0.78);
+  float fresnel = pow(max(0.0, 1.0 - N.z), 3.6) * 0.26 * angularMod * outerMask;
 
   float maxHalf = max(1.0, max(halfSize.x, halfSize.y));
   float sweepCoord = dot(p / maxHalf, vec2(0.86, 0.51));
   float sweepPos = sin(u_sweepPhase) * 0.72;
-  float sweepDelta = (sweepCoord - sweepPos) * 2.2;
+  float sweepDelta = (sweepCoord - sweepPos) * 2.4;
   float sweepWave = exp(-(sweepDelta * sweepDelta));
+  float microLip = smoothstep(max(0.0, 1.8), 0.0, inwardDist);
+  float topLeftArc = smoothstep(-0.22, -0.94, dot(grad2D, normalize(vec2(-0.62, -0.78))));
+  float bottomRightArc = smoothstep(0.22, 0.94, dot(grad2D, normalize(vec2(0.55, 0.84))));
+  float sweepEnergy = microLip * (topLeftArc * (0.18 + 0.34 * sweepWave) + bottomRightArc * (0.10 + 0.16 * (1.0 - sweepWave)));
 
-  // Organic non-uniform reflection modulation along perimeter (breaks uniform plastic stroke)
-  float rimIrregularity = 0.64 + 0.36 * (0.5 + 0.5 * sin(p.x * 0.024 - p.y * 0.019));
-  float topLeftArc = smoothstep(-0.18, -0.94, dot(grad2D, normalize(vec2(-0.62, -0.78))));
-  float bottomRightArc = smoothstep(0.14, 0.94, dot(grad2D, normalize(vec2(0.55, 0.84))));
+  float specGain = (u_isDark > 0.5 ? 0.42 : 0.30) * u_specularOpacity;
+  float lightEnergy = (specPrimary * 0.95 + specCounter + fresnel) * specGain + sweepEnergy * specGain * 0.45;
 
-  float sweepEnergy =
-    microLip * rimIrregularity * (
-      topLeftArc * (0.30 + 0.52 * sweepWave) +
-      bottomRightArc * (0.14 + 0.24 * (1.0 - sweepWave))
-    );
-
-  float specGain = u_isDark > 0.5 ? 0.34 : 0.20;
-  float rimGain = u_isDark > 0.5 ? 0.22 : 0.13;
-  float lightEnergy =
-    (specPrimary + specCounter * 0.40) * specGain +
-    sweepEnergy * rimGain;
-
-  vec3 specularColor = u_isDark > 0.5 ? vec3(0.98, 0.96, 0.92) : vec3(1.0, 0.998, 0.99);
+  vec3 baseSpec = u_isDark > 0.5 ? vec3(0.98, 0.97, 0.94) : vec3(1.0, 0.998, 0.99);
+  vec3 warmSpec = u_isDark > 0.5 ? vec3(1.0, 0.91, 0.72) : vec3(0.98, 0.90, 0.64);
+  vec3 specularColor = mix(baseSpec, warmSpec, clamp(u_specularSaturation, 0.0, 1.0));
   vec3 finalRgb = clamp(glassColor + specularColor * lightEnergy, 0.0, 1.0);
 
   gl_FragColor = vec4(finalRgb * matte, matte);
@@ -244,6 +266,11 @@ export interface RenderGlassSurfaceParams {
   tier: OpticalGlassTier;
   isDark: boolean;
   sweepPhase: number;
+  thickness?: number;
+  bezelWidth?: number;
+  specularOpacity?: number;
+  specularSaturation?: number;
+  surfaceType?: LiquidGlassSurfaceType;
 }
 
 export interface SyncSceneParams {
@@ -291,6 +318,11 @@ class OpticalWebGLCompositor {
     sweepPhase: WebGLUniformLocation | null;
     isDark: WebGLUniformLocation | null;
     frostedMix: WebGLUniformLocation | null;
+    thickness: WebGLUniformLocation | null;
+    bezelWidth: WebGLUniformLocation | null;
+    specularOpacity: WebGLUniformLocation | null;
+    specularSaturation: WebGLUniformLocation | null;
+    surfaceType: WebGLUniformLocation | null;
   } | null = null;
 
   private imageCache = new Map<string, HTMLImageElement>();
@@ -420,6 +452,11 @@ class OpticalWebGLCompositor {
         sweepPhase: gl.getUniformLocation(prog, 'u_sweepPhase'),
         isDark: gl.getUniformLocation(prog, 'u_isDark'),
         frostedMix: gl.getUniformLocation(prog, 'u_frostedMix'),
+        thickness: gl.getUniformLocation(prog, 'u_thickness'),
+        bezelWidth: gl.getUniformLocation(prog, 'u_bezelWidth'),
+        specularOpacity: gl.getUniformLocation(prog, 'u_specularOpacity'),
+        specularSaturation: gl.getUniformLocation(prog, 'u_specularSaturation'),
+        surfaceType: gl.getUniformLocation(prog, 'u_surfaceType'),
       };
 
       this.supported = true;
@@ -698,6 +735,21 @@ class OpticalWebGLCompositor {
     gl.uniform1f(this.uniforms.sweepPhase, params.sweepPhase);
     gl.uniform1f(this.uniforms.isDark, params.isDark ? 1.0 : 0.0);
     gl.uniform1f(this.uniforms.frostedMix, cfg.frostedMix);
+    gl.uniform1f(this.uniforms.thickness, params.thickness ?? 1.2);
+    gl.uniform1f(this.uniforms.bezelWidth, params.bezelWidth ?? 26);
+    gl.uniform1f(this.uniforms.specularOpacity, params.specularOpacity ?? 0.85);
+    gl.uniform1f(this.uniforms.specularSaturation, params.specularSaturation ?? 0.35);
+    const stVal =
+      params.surfaceType === 'lip'
+        ? 4.0
+        : params.surfaceType === 'chamfer'
+        ? 3.0
+        : params.surfaceType === 'lens'
+        ? 2.0
+        : params.surfaceType === 'pill'
+        ? 1.0
+        : 0.0;
+    gl.uniform1f(this.uniforms.surfaceType, stVal);
 
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 

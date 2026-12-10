@@ -11,16 +11,25 @@ import {
   useMushafBackdrop,
   type BackdropOffset,
 } from '../contexts/MushafBackdropContext';
+import {getLiquidGlassCapabilities} from '../lib/liquidGlass/browserGlassSupport';
+import {getOrGenerateDisplacementMap} from '../lib/liquidGlass/displacementMapGenerator';
 import {
-  getOpticalGlassMaps,
-  type OpticalGlassTier,
-} from '../lib/opticalGlassMaps';
+  getLiquidGlassTierPreset,
+  type LiquidGlassSurfaceType,
+  type LiquidGlassTier,
+} from '../lib/liquidGlass/liquidGlassConfig';
+import {
+  ensureLiquidGlassSvgFilter,
+  getOrGenerateSpecularHighlight,
+  removeLiquidGlassSvgFilter,
+} from '../lib/liquidGlass/specularHighlight';
+import {loadReadingSettings} from '../lib/mushafStore';
 import {sharedOpticalCompositor} from '../lib/opticalWebGLCompositor';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 
 interface Props {
   performanceProfile?: PerformanceProfile;
-  tier?: OpticalGlassTier;
+  tier?: LiquidGlassTier;
   cornerRadius?: number | 'pill';
   /** Pauses animated Light Sweep & compositing when surface is visually hidden */
   active?: boolean;
@@ -28,6 +37,18 @@ interface Props {
   frostedTint?: boolean;
   /** Live audio volume activity (0..1) for sound-synchronized glass ripples and pulses */
   audioActivity?: number;
+  glassThickness?: number;
+  bezelWidth?: number;
+  specularOpacity?: number;
+  specularSaturation?: number;
+  surfaceType?: LiquidGlassSurfaceType;
+  /**
+   * - 'auto': Desktop Chromium uses native SVG `<feDisplacementMap>` + `<feBlend>` `backdrop-filter`;
+   *   Android / Safari / Firefox seamlessly use the WebGL Snell Compositor (for Mushaf-backed UI) or CSS Blur + Specular PNG.
+   * - 'dom': Always refracts DOM content directly behind the element (never paints Mushaf WebGL canvas over DOM controls/patterns).
+   * - 'mushaf': Prefers the WebGL Snell + Squircle Mushaf scene compositor.
+   */
+  backdropMode?: 'auto' | 'mushaf' | 'dom';
 }
 
 interface BoxRect {
@@ -44,6 +65,12 @@ export function LiquidGlassSurface({
   active = true,
   frostedTint,
   audioActivity = 0,
+  glassThickness,
+  bezelWidth,
+  specularOpacity,
+  specularSaturation,
+  surfaceType,
+  backdropMode = 'auto',
 }: Props) {
   const backdrop = useMushafBackdrop();
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -51,17 +78,53 @@ export function LiquidGlassSurface({
   const sceneGroupRef = useRef<SVGGElement | null>(null);
   const rawId = useId();
   const safeId = rawId.replace(/:/g, '_');
+  const svgFilterId = `boslah_lg_filter_${safeId}`;
 
   const [box, setBox] = useState<BoxRect>({left: 0, top: 0, width: 0, height: 0});
   const boxRef = useRef<BoxRect>(box);
   boxRef.current = box;
 
-  const isEnabled = performanceProfile === 'performance' && Boolean(backdrop?.enabled);
-  const effectiveTier: OpticalGlassTier = frostedTint ? 'frosted' : tier;
-  const isFrostedSheet = effectiveTier === 'frosted';
-  const webglSupported = useMemo(
-    () => (isEnabled ? sharedOpticalCompositor.isSupported() : false),
+  // Strong Device Mode ONLY — Weak Device Mode ('light') returns null immediately
+  const isStrongMode = performanceProfile === 'performance';
+  const isEnabled = isStrongMode && (backdropMode === 'dom' || Boolean(backdrop?.enabled));
+
+  const capabilities = useMemo(
+    () => (isEnabled ? getLiquidGlassCapabilities() : null),
     [isEnabled]
+  );
+
+  const effectiveTier: LiquidGlassTier = frostedTint ? 'frosted' : tier;
+  const tierPreset = getLiquidGlassTierPreset(effectiveTier);
+  const isFrostedSheet = effectiveTier === 'frosted';
+
+  const savedSettings = isEnabled ? loadReadingSettings() : null;
+  const resolvedSurfaceType: LiquidGlassSurfaceType =
+    surfaceType ??
+    (effectiveTier === 'control'
+      ? tierPreset.defaultSurfaceType
+      : savedSettings?.surfaceType ?? tierPreset.defaultSurfaceType);
+  const resolvedThickness =
+    glassThickness ??
+    (savedSettings
+      ? savedSettings.glassThickness * (tierPreset.glassThickness / 1.2)
+      : tierPreset.glassThickness);
+  const resolvedBezelWidth = bezelWidth ?? savedSettings?.bezelWidth ?? 26;
+  const resolvedSpecularOpacity =
+    specularOpacity ??
+    (savedSettings
+      ? savedSettings.specularOpacity * (tierPreset.specularOpacity / 0.85)
+      : tierPreset.specularOpacity);
+  const resolvedSpecularSaturation =
+    specularSaturation ?? savedSettings?.specularSaturation ?? tierPreset.specularSaturation;
+
+  const useSvgBackdropFilter = Boolean(
+    capabilities?.svgBackdropFilter && backdropMode !== 'mushaf'
+  );
+  const useWebglFallback = Boolean(
+    !useSvgBackdropFilter &&
+      backdropMode !== 'dom' &&
+      backdrop?.enabled &&
+      capabilities?.webglCompositor
   );
 
   const measureBoxNow = useCallback((): BoxRect | null => {
@@ -119,7 +182,7 @@ export function LiquidGlassSurface({
   }, [measureBoxNow]);
 
   useLayoutEffect(() => {
-    if (!isEnabled) return;
+    if (!isEnabled || !active) return;
     measureBox();
 
     const el = hostRef.current;
@@ -134,7 +197,6 @@ export function LiquidGlassSurface({
     parent?.addEventListener('animationend', onSettled);
     window.addEventListener('resize', measureBox);
 
-    // Re-measure after Motion Genie spring/ease completes (~360ms) so transformed panels snap to true rect
     const midTimer = window.setTimeout(measureBox, 180);
     const settleTimer = window.setTimeout(measureBox, 400);
 
@@ -156,8 +218,120 @@ export function LiquidGlassSurface({
     return Math.min(cornerRadius, Math.min(box.width, box.height) / 2);
   }, [box.width, box.height, cornerRadius]);
 
-  // Keep latest render parameters in refs so VSync & Dynamic Lighting updates trigger 0 React re-renders
-  const isDark = backdrop?.theme.isDark ?? true;
+  const isDark =
+    backdrop?.theme.isDark ??
+    (typeof document !== 'undefined'
+      ? document.documentElement.classList.contains('dark')
+      : true);
+
+  // Quantized & cached Snell Displacement Map + Directional Specular Highlight PNGs
+  // Never generated on scroll or animation frames — cached by quantized box/optical signature.
+  const needsCachedMaps = isEnabled && (useSvgBackdropFilter || !useWebglFallback);
+  const cachedMaps = useMemo(() => {
+    if (!needsCachedMaps || box.width < 12 || box.height < 12) return null;
+    const scaledBezel = Math.max(
+      tierPreset.minBezelPx,
+      Math.min(
+        Math.min(box.width, box.height) * 0.5,
+        Math.min(tierPreset.maxBezelPx * 1.45, resolvedBezelWidth * (tierPreset.bezelRatio / 0.44))
+      )
+    );
+    const dispMap = getOrGenerateDisplacementMap({
+      width: box.width,
+      height: box.height,
+      cornerRadius: effectiveRadius,
+      bezelWidth: scaledBezel,
+      glassThickness: resolvedThickness,
+      refractionStrength: tierPreset.refractionStrength,
+      surfaceType: resolvedSurfaceType,
+    });
+    const specular = getOrGenerateSpecularHighlight({
+      width: box.width,
+      height: box.height,
+      cornerRadius: effectiveRadius,
+      bezelWidth: scaledBezel,
+      specularOpacity: resolvedSpecularOpacity,
+      specularSaturation: resolvedSpecularSaturation,
+      surfaceType: resolvedSurfaceType,
+      isDark,
+    });
+    return {dispMap, specular};
+  }, [
+    needsCachedMaps,
+    box.width,
+    box.height,
+    effectiveRadius,
+    tierPreset.minBezelPx,
+    tierPreset.maxBezelPx,
+    tierPreset.bezelRatio,
+    tierPreset.refractionStrength,
+    resolvedBezelWidth,
+    resolvedThickness,
+    resolvedSurfaceType,
+    resolvedSpecularOpacity,
+    resolvedSpecularSaturation,
+    isDark,
+  ]);
+
+  const [svgFilterReady, setSvgFilterReady] = useState(false);
+
+  useEffect(() => {
+    if (!useSvgBackdropFilter || !cachedMaps) {
+      setSvgFilterReady(false);
+      return;
+    }
+    if (!active) {
+      return;
+    }
+
+    let cancelled = false;
+    const readyNow = cachedMaps.dispMap.isDecoded && cachedMaps.specular.isDecoded;
+
+    const injectAndMark = () => {
+      if (cancelled) return;
+      const injected = ensureLiquidGlassSvgFilter({
+        filterId: svgFilterId,
+        dispMap: cachedMaps.dispMap,
+        specular: cachedMaps.specular,
+        blurRadius: tierPreset.blurRadius,
+        targetWidth: box.width,
+        targetHeight: box.height,
+      });
+      setSvgFilterReady(injected);
+    };
+
+    if (readyNow) {
+      injectAndMark();
+    } else {
+      setSvgFilterReady(false);
+      void Promise.all([
+        cachedMaps.dispMap.waitDecoded(),
+        cachedMaps.specular.waitDecoded(),
+      ]).then(injectAndMark);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    useSvgBackdropFilter,
+    cachedMaps,
+    active,
+    svgFilterId,
+    tierPreset.blurRadius,
+    box.width,
+    box.height,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      removeLiquidGlassSvgFilter(svgFilterId);
+    };
+  }, [svgFilterId]);
+
+  // --------------------------------------------------------------------------
+  // WebGL Snell + Convex Squircle Compositor Path (fallback for non-Chromium)
+  // --------------------------------------------------------------------------
   const scrollPhaseRef = useRef<number>(0);
   const pointerPhaseRef = useRef<number>(0);
   const audioPhaseRef = useRef<number>(0);
@@ -171,12 +345,22 @@ export function LiquidGlassSurface({
     effectiveRadius,
     isDark,
     active,
+    resolvedThickness,
+    resolvedBezelWidth,
+    resolvedSpecularOpacity,
+    resolvedSpecularSaturation,
+    resolvedSurfaceType,
   });
   renderParamsRef.current = {
     effectiveTier,
     effectiveRadius,
     isDark,
     active,
+    resolvedThickness,
+    resolvedBezelWidth,
+    resolvedSpecularOpacity,
+    resolvedSpecularSaturation,
+    resolvedSurfaceType,
   };
 
   const REFRACTION_FRAME_MS = 1000 / 16;
@@ -187,7 +371,7 @@ export function LiquidGlassSurface({
 
   const compositeSurfaceNow = useCallback(
     (syncRect = false, syncBackdrop = false) => {
-      if (!isEnabled || !webglSupported || !backdrop) return;
+      if (!isEnabled || !useWebglFallback || !backdrop) return;
       const targetCanvas = canvasRef.current;
       if (!targetCanvas) return;
 
@@ -200,18 +384,24 @@ export function LiquidGlassSurface({
         backdrop.syncCompositorScene();
       }
 
-      const targetDpr = renderParamsRef.current.effectiveTier === 'frosted' ? 0.5 : 0.7;
+      const rp = renderParamsRef.current;
+      const targetDpr = rp.effectiveTier === 'frosted' ? 0.5 : 0.72;
       sharedOpticalCompositor.renderSurfaceToCanvas({
         targetCanvas,
         dpr: targetDpr,
         box: currentBox,
-        cornerRadius: renderParamsRef.current.effectiveRadius,
-        tier: renderParamsRef.current.effectiveTier,
-        isDark: renderParamsRef.current.isDark,
+        cornerRadius: rp.effectiveRadius,
+        tier: rp.effectiveTier,
+        isDark: rp.isDark,
         sweepPhase: sweepPhaseRef.current,
+        thickness: rp.resolvedThickness,
+        bezelWidth: rp.resolvedBezelWidth,
+        specularOpacity: rp.resolvedSpecularOpacity,
+        specularSaturation: rp.resolvedSpecularSaturation,
+        surfaceType: rp.resolvedSurfaceType,
       });
     },
-    [isEnabled, webglSupported, backdrop, measureBoxNow]
+    [isEnabled, useWebglFallback, backdrop, measureBoxNow]
   );
 
   const scheduleComposite = useCallback(
@@ -257,13 +447,12 @@ export function LiquidGlassSurface({
     };
   }, []);
 
-  // Re-composite cleanly whenever geometry, theme, or active visibility changes
   useLayoutEffect(() => {
-    if (!isEnabled || !webglSupported || !active) return;
+    if (!isEnabled || !useWebglFallback || !active) return;
     compositeSurfaceNow(true, true);
   }, [
     isEnabled,
-    webglSupported,
+    useWebglFallback,
     active,
     box.left,
     box.top,
@@ -272,22 +461,25 @@ export function LiquidGlassSurface({
     effectiveRadius,
     effectiveTier,
     isDark,
+    resolvedThickness,
+    resolvedBezelWidth,
+    resolvedSpecularOpacity,
+    resolvedSpecularSaturation,
+    resolvedSurfaceType,
     compositeSurfaceNow,
   ]);
 
-  // Synchronize live optical refraction & dynamic lighting whenever Mushaf scrolls, pans, or zooms (16 FPS capped)
   useEffect(() => {
-    if (!isEnabled || !webglSupported || !backdrop || !active) return;
+    if (!isEnabled || !useWebglFallback || !backdrop || !active) return;
     return backdrop.subscribeOffset((offset) => {
       scrollPhaseRef.current = (offset.x + offset.y) * 0.0045;
       updateSweepPhase();
       scheduleComposite(false);
     });
-  }, [isEnabled, webglSupported, backdrop, active, scheduleComposite, updateSweepPhase]);
+  }, [isEnabled, useWebglFallback, backdrop, active, scheduleComposite, updateSweepPhase]);
 
-  // Dynamic Lighting: shift glass specular highlights smoothly with pointer/touch movement
   useEffect(() => {
-    if (!isEnabled || !webglSupported || !active) return;
+    if (!isEnabled || !useWebglFallback || !active) return;
 
     const onPointerMove = (e: PointerEvent) => {
       const b = boxRef.current;
@@ -305,11 +497,10 @@ export function LiquidGlassSurface({
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
     };
-  }, [isEnabled, webglSupported, active, scheduleComposite, updateSweepPhase]);
+  }, [isEnabled, useWebglFallback, active, scheduleComposite, updateSweepPhase]);
 
-  // Synchronize subtle dynamic sheen pulse with live recitation audio level
   useEffect(() => {
-    if (!isEnabled || !webglSupported || !active) return;
+    if (!isEnabled || !useWebglFallback || !active) return;
     if (audioActivity > 0.02) {
       audioPhaseRef.current = Math.sin(performance.now() * 0.005) * audioActivity * 0.65;
       updateSweepPhase();
@@ -319,11 +510,19 @@ export function LiquidGlassSurface({
       updateSweepPhase();
       scheduleComposite(false);
     }
-  }, [audioActivity, isEnabled, webglSupported, active, scheduleComposite, updateSweepPhase]);
+  }, [audioActivity, isEnabled, useWebglFallback, active, scheduleComposite, updateSweepPhase]);
 
-  // Fallback SVG offset sync ONLY when WebGL is unavailable (15 FPS capped)
+  // Legacy SVG Scene Fallback ONLY when neither SVG backdrop-filter nor WebGL is supported
+  const useLegacySvgMushafFallback = Boolean(
+    !useSvgBackdropFilter &&
+      !useWebglFallback &&
+      backdropMode !== 'dom' &&
+      backdrop?.enabled &&
+      !isFrostedSheet
+  );
+
   useLayoutEffect(() => {
-    if (!isEnabled || webglSupported || isFrostedSheet || !backdrop) return;
+    if (!isEnabled || !useLegacySvgMushafFallback || !backdrop) return;
 
     let lastSvgTs = 0;
     const applyTransform = (offset: BackdropOffset) => {
@@ -339,40 +538,100 @@ export function LiquidGlassSurface({
 
     applyTransform(backdrop.getOffset());
     return backdrop.subscribeOffset(applyTransform);
-  }, [isEnabled, webglSupported, isFrostedSheet, backdrop, box.left, box.top, box.width, box.height, REFRACTION_FRAME_MS]);
+  }, [
+    isEnabled,
+    useLegacySvgMushafFallback,
+    backdrop,
+    box.left,
+    box.top,
+    box.width,
+    box.height,
+    REFRACTION_FRAME_MS,
+  ]);
 
-  const fallbackMaps = useMemo(() => {
-    if (!isEnabled || webglSupported || box.width < 12 || box.height < 12) return null;
-    return getOpticalGlassMaps({
-      width: box.width,
-      height: box.height,
-      cornerRadius: effectiveRadius,
-      tier: effectiveTier,
-    });
-  }, [isEnabled, webglSupported, box.width, box.height, effectiveRadius, effectiveTier]);
-
-  if (!isEnabled || !backdrop) {
+  if (!isEnabled) {
     return null;
   }
 
-  const soundScale = (performanceProfile as string) !== 'light' && typeof audioActivity === 'number' && audioActivity > 0.02
-    ? 1 + Math.min(0.018, audioActivity * 0.018)
-    : 1;
-  const soundGlow = (performanceProfile as string) !== 'light' && typeof audioActivity === 'number' && audioActivity > 0.02
-    ? `0 0 ${Math.round(6 + audioActivity * 18)}px rgba(251, 191, 36, ${Math.min(0.4, audioActivity * 0.45)})`
-    : undefined;
+  const soundScale =
+    typeof audioActivity === 'number' && audioActivity > 0.02
+      ? 1 + Math.min(0.016, audioActivity * 0.016)
+      : 1;
+  const soundGlow =
+    typeof audioActivity === 'number' && audioActivity > 0.02
+      ? `0 0 ${Math.round(6 + audioActivity * 16)}px rgba(251, 191, 36, ${Math.min(0.36, audioActivity * 0.4)})`
+      : undefined;
 
-  // Primary Path: Full 9-stage WebGL Optical Compositing + GPU-only Apple iOS 26-27 specular sheen
-  if (webglSupported) {
+  const surfaceWashAlpha = isDark ? tierPreset.surfaceOpacityDark : tierPreset.surfaceOpacityLight;
+  const surfaceWash = isDark
+    ? `rgba(20, 19, 17, ${surfaceWashAlpha.toFixed(2)})`
+    : `rgba(253, 250, 243, ${surfaceWashAlpha.toFixed(2)})`;
+
+  // --------------------------------------------------------------------------
+  // Path 1: Native Desktop Chromium SVG `backdrop-filter: url(#filterId)`
+  // (Refracts real DOM / Mushaf pixels via Snell + Squircle + <feBlend mode="screen">)
+  // --------------------------------------------------------------------------
+  if (useSvgBackdropFilter) {
+    const fallbackBlur = Math.max(1.2, tierPreset.blurRadius);
+    const activeFilterStyle = svgFilterReady
+      ? `url(#${svgFilterId})`
+      : capabilities?.cssBackdropBlur
+      ? `blur(${fallbackBlur}px) saturate(120%)`
+      : undefined;
+
     return (
       <div
         ref={hostRef}
         aria-hidden="true"
+        data-lg-engine={svgFilterReady ? 'svg-backdrop-filter' : 'css-blur-warmup'}
         style={{
           borderRadius: 'inherit',
           transform: soundScale !== 1 ? `scale(${soundScale})` : undefined,
           boxShadow: soundGlow,
-          transition: 'transform 80ms ease-out, box-shadow 150ms ease-out',
+          transition: `transform ${tierPreset.transitionDurationMs}ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 150ms ease-out`,
+        }}
+        className="pointer-events-none absolute inset-0 overflow-hidden"
+      >
+        <div
+          style={{
+            borderRadius: 'inherit',
+            backgroundColor: surfaceWash,
+            backdropFilter: activeFilterStyle,
+            WebkitBackdropFilter: activeFilterStyle,
+          }}
+          className="absolute inset-0"
+        />
+        {!svgFilterReady && cachedMaps?.specular.specularUrl && (
+          <img
+            src={cachedMaps.specular.specularUrl}
+            alt=""
+            draggable={false}
+            style={{
+              borderRadius: 'inherit',
+              mixBlendMode: 'screen',
+              opacity: isDark ? 0.72 : 0.85,
+            }}
+            className="absolute inset-0 w-full h-full object-fill select-none"
+          />
+        )}
+      </div>
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // Path 2: WebGL Snell + Convex Squircle Compositor (Android / Safari / Firefox Mushaf UI)
+  // --------------------------------------------------------------------------
+  if (useWebglFallback) {
+    return (
+      <div
+        ref={hostRef}
+        aria-hidden="true"
+        data-lg-engine="webgl-snell"
+        style={{
+          borderRadius: 'inherit',
+          transform: soundScale !== 1 ? `scale(${soundScale})` : undefined,
+          boxShadow: soundGlow,
+          transition: `transform ${tierPreset.transitionDurationMs}ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 150ms ease-out`,
         }}
         className="pointer-events-none absolute inset-0 overflow-hidden"
       >
@@ -385,25 +644,18 @@ export function LiquidGlassSurface({
     );
   }
 
-  // Graceful Fallback Path when WebGL is unavailable (e.g., restricted environments)
-  const {theme, viewport, slots, snapshots} = backdrop;
+  // --------------------------------------------------------------------------
+  // Path 3: Compatible CSS Blur + Cached Directional Specular PNG Fallback
+  // (DOM-backed controls on non-Chromium browsers or SVG-no-WebGL environments)
+  // --------------------------------------------------------------------------
   const w = box.width;
   const h = box.height;
-  const apron = 28;
-  const filterId = `lg_opt_${safeId}`;
+  const apron = 24;
+  const legacyFilterId = `lg_legacy_${safeId}`;
   const clipId = `lg_clip_${safeId}`;
   const bgGradId = `lg_bg_${safeId}`;
-  const dispScale = effectiveTier === 'pill' ? 34 : effectiveTier === 'lens' ? 30 : 22;
-
-  const surfaceWash = isFrostedSheet
-    ? isDark
-      ? 'rgba(20, 19, 17, 0.56)'
-      : 'rgba(253, 250, 243, 0.52)'
-    : isDark
-    ? 'rgba(24, 23, 20, 0.12)'
-    : 'rgba(255, 255, 255, 0.06)';
-
-  const initialOffset = backdrop.getOffset();
+  const cssBlurPx = isFrostedSheet ? 8 : Math.max(1.5, tierPreset.blurRadius);
+  const initialOffset = backdrop?.getOffset() ?? {x: 0, y: 0};
   const initDx = initialOffset.x - box.left;
   const initDy = initialOffset.y - box.top;
 
@@ -411,138 +663,139 @@ export function LiquidGlassSurface({
     <div
       ref={hostRef}
       aria-hidden="true"
+      data-lg-engine={useLegacySvgMushafFallback ? 'svg-scene-fallback' : 'css-blur-specular'}
       style={{
         borderRadius: 'inherit',
         transform: soundScale !== 1 ? `scale(${soundScale})` : undefined,
         boxShadow: soundGlow,
-        transition: 'transform 80ms ease-out, box-shadow 150ms ease-out',
+        transition: `transform ${tierPreset.transitionDurationMs}ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 150ms ease-out`,
       }}
       className="pointer-events-none absolute inset-0 overflow-hidden"
     >
-      {isFrostedSheet ? (
-        <div
-          style={{
-            borderRadius: 'inherit',
-            backgroundColor: surfaceWash,
-            backdropFilter: 'blur(4px) saturate(120%)',
-            WebkitBackdropFilter: 'blur(4px) saturate(120%)',
-          }}
-          className="absolute inset-0"
-        />
-      ) : (
-        <>
-          {w > 0 && h > 0 && fallbackMaps && fallbackMaps.dispMapUrl && (
-            <svg
-              width={w}
-              height={h}
-              viewBox={`0 0 ${w} ${h}`}
-              className="absolute inset-0 block w-full h-full"
-              style={{overflow: 'hidden'}}
-            >
-              <defs>
-                <clipPath id={clipId}>
-                  <rect
-                    x={0}
-                    y={0}
-                    width={w}
-                    height={h}
-                    rx={effectiveRadius}
-                    ry={effectiveRadius}
-                  />
-                </clipPath>
+      {useLegacySvgMushafFallback &&
+        backdrop &&
+        w > 0 &&
+        h > 0 &&
+        cachedMaps?.dispMap.dispMapUrl && (
+          <svg
+            width={w}
+            height={h}
+            viewBox={`0 0 ${w} ${h}`}
+            className="absolute inset-0 block w-full h-full"
+            style={{overflow: 'hidden'}}
+          >
+            <defs>
+              <clipPath id={clipId}>
+                <rect
+                  x={0}
+                  y={0}
+                  width={w}
+                  height={h}
+                  rx={effectiveRadius}
+                  ry={effectiveRadius}
+                />
+              </clipPath>
 
-                {isDark ? (
-                  <radialGradient id={bgGradId} cx="50%" cy="42%" r="65%">
-                    <stop offset="0%" stopColor="#1D1C19" />
-                    <stop offset="58%" stopColor="#141412" />
-                    <stop offset="100%" stopColor="#0E0E0C" />
-                  </radialGradient>
-                ) : (
-                  <linearGradient id={bgGradId} x1="0%" y1="0%" x2="0%" y2="100%">
-                    <stop offset="0%" stopColor="#FDF9EE" />
-                    <stop offset="100%" stopColor="#F8F1DF" />
-                  </linearGradient>
-                )}
+              {isDark ? (
+                <radialGradient id={bgGradId} cx="50%" cy="42%" r="65%">
+                  <stop offset="0%" stopColor="#1D1C19" />
+                  <stop offset="58%" stopColor="#141412" />
+                  <stop offset="100%" stopColor="#0E0E0C" />
+                </radialGradient>
+              ) : (
+                <linearGradient id={bgGradId} x1="0%" y1="0%" x2="0%" y2="100%">
+                  <stop offset="0%" stopColor="#FDF9EE" />
+                  <stop offset="100%" stopColor="#F8F1DF" />
+                </linearGradient>
+              )}
 
-                <filter
-                  id={filterId}
-                  filterUnits="userSpaceOnUse"
-                  x={-apron}
-                  y={-apron}
-                  width={w + apron * 2}
-                  height={h + apron * 2}
-                  colorInterpolationFilters="sRGB"
+              <filter
+                id={legacyFilterId}
+                filterUnits="userSpaceOnUse"
+                x={-apron}
+                y={-apron}
+                width={w + apron * 2}
+                height={h + apron * 2}
+                colorInterpolationFilters="sRGB"
+              >
+                <feImage
+                  href={cachedMaps.dispMap.dispMapUrl}
+                  x={0}
+                  y={0}
+                  width={w}
+                  height={h}
+                  preserveAspectRatio="none"
+                  result="dispMap"
+                />
+                <feDisplacementMap
+                  in="SourceGraphic"
+                  in2="dispMap"
+                  scale={cachedMaps.dispMap.maxDisplacementPx}
+                  xChannelSelector="R"
+                  yChannelSelector="G"
+                />
+              </filter>
+            </defs>
+
+            <g clipPath={`url(#${clipId})`}>
+              <g filter={`url(#${legacyFilterId})`}>
+                <rect
+                  x={-box.left - apron}
+                  y={-box.top - apron}
+                  width={Math.max(backdrop.viewport.width, w) + apron * 2}
+                  height={Math.max(backdrop.viewport.height, h) + apron * 2}
+                  fill={`url(#${bgGradId})`}
+                />
+                <g
+                  ref={sceneGroupRef}
+                  transform={`translate(${initDx.toFixed(1)}, ${initDy.toFixed(1)})`}
                 >
-                  <feImage
-                    href={fallbackMaps.dispMapUrl}
-                    x={0}
-                    y={0}
-                    width={w}
-                    height={h}
-                    preserveAspectRatio="none"
-                    result="dispMap"
-                  />
-                  <feDisplacementMap
-                    in="SourceGraphic"
-                    in2="dispMap"
-                    scale={dispScale}
-                    xChannelSelector="R"
-                    yChannelSelector="G"
-                  />
-                </filter>
-              </defs>
-
-              <g clipPath={`url(#${clipId})`}>
-                <g filter={`url(#${filterId})`}>
-                  <rect
-                    x={-box.left - apron}
-                    y={-box.top - apron}
-                    width={Math.max(viewport.width, w) + apron * 2}
-                    height={Math.max(viewport.height, h) + apron * 2}
-                    fill={`url(#${bgGradId})`}
-                  />
-                  <g
-                    ref={sceneGroupRef}
-                    transform={`translate(${initDx.toFixed(1)}, ${initDy.toFixed(1)})`}
-                  >
-                    {slots.map((slot) => {
-                      const snapUrl = snapshots[`${slot.page}:${theme.id}`];
-                      if (!snapUrl) return null;
-                      return (
-                        <image
-                          key={slot.key}
-                          href={snapUrl}
-                          x={slot.x}
-                          y={slot.y}
-                          width={slot.width}
-                          height={slot.height}
-                          preserveAspectRatio="xMidYMid meet"
-                        />
-                      );
-                    })}
-                  </g>
+                  {backdrop.slots.map((slot) => {
+                    const edition = slot.payload.edition ?? 'madinah-clean';
+                    const snapUrl =
+                      backdrop.snapshots[`${edition}:${slot.page}:${backdrop.theme.id}`];
+                    if (!snapUrl) return null;
+                    return (
+                      <image
+                        key={slot.key}
+                        href={snapUrl}
+                        x={slot.x}
+                        y={slot.y}
+                        width={slot.width}
+                        height={slot.height}
+                        preserveAspectRatio="xMidYMid meet"
+                      />
+                    );
+                  })}
                 </g>
               </g>
-            </svg>
-          )}
-          <div
-            style={{
-              borderRadius: 'inherit',
-              backgroundColor: surfaceWash,
-            }}
-            className="absolute inset-0"
-          />
-        </>
-      )}
+            </g>
+          </svg>
+        )}
 
-      {fallbackMaps && fallbackMaps.rimSpecularUrl && (
+      <div
+        style={{
+          borderRadius: 'inherit',
+          backgroundColor: surfaceWash,
+          backdropFilter: useLegacySvgMushafFallback
+            ? undefined
+            : `blur(${cssBlurPx}px) saturate(125%)`,
+          WebkitBackdropFilter: useLegacySvgMushafFallback
+            ? undefined
+            : `blur(${cssBlurPx}px) saturate(125%)`,
+        }}
+        className="absolute inset-0"
+      />
+
+      {cachedMaps?.specular.specularUrl && (
         <img
-          src={fallbackMaps.rimSpecularUrl}
+          src={cachedMaps.specular.specularUrl}
           alt=""
           draggable={false}
           style={{
             borderRadius: 'inherit',
-            opacity: isDark ? (isFrostedSheet ? 0.52 : 0.72) : isFrostedSheet ? 0.72 : 0.92,
+            mixBlendMode: 'screen',
+            opacity: isDark ? (isFrostedSheet ? 0.56 : 0.78) : isFrostedSheet ? 0.68 : 0.88,
           }}
           className="absolute inset-0 w-full h-full object-fill select-none"
         />

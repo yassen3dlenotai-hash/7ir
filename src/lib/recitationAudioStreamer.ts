@@ -1,3 +1,4 @@
+import type {MemorizationPassage} from '@tilawa/core';
 import type {PreparedMicrophone} from '@tilawa/core/web';
 import type {WorkerInMessage, WorkerOutMessage} from '../workers/tilawaRecitationWorker';
 
@@ -5,9 +6,9 @@ import type {WorkerInMessage, WorkerOutMessage} from '../workers/tilawaRecitatio
  * Low-latency real-time Quran word tracker powered by Tilawa v2 (@tilawa/core)
  * executing inside a dedicated background Web Worker.
  *
- * - ONNX Zipformer2 CTC inference + resampling + Viterbi alignment run 100% off the UI thread,
- *   eliminating periodic ~0.5s frame drops while keeping full model accuracy & intelligence.
- * - AudioWorklet batches ~42ms audio frames and transfers them zero-copy to the Worker.
+ * - ONNX Zipformer2 CTC inference + VAD + Viterbi alignment run 100% off the UI thread.
+ * - Prefers 16kHz AudioContext when hardware permits so WebAudio resamples natively in C++.
+ * - AudioWorklet batches ~80ms chunks to minimize IPC wakeups without adding perceptible lag.
  */
 
 export type TrackerConnectionStatus =
@@ -41,6 +42,15 @@ export interface TrackerTranscriptMessage {
   model?: string;
   onnxRepo?: string;
   error?: string;
+}
+
+export interface RecitationStartOptions {
+  tasmeePassage?: MemorizationPassage;
+}
+
+export function computeWorkletChunkSize(sampleRate: number): number {
+  const safeRate = Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : 48000;
+  return Math.max(512, Math.round(safeRate * 0.06));
 }
 
 export function downsampleFloat32ToInt16(
@@ -86,17 +96,18 @@ export interface RecitationAudioStreamerCallbacks {
   onError: (message: string) => void;
 }
 
-// Lightweight batched AudioWorklet: accumulates ~2048 frames (~42ms at 48kHz) instead of
-// posting every 128 frames (~375Hz) so main-thread <-> worker IPC overhead stays negligible.
+// Lightweight batched AudioWorklet: accumulates ~60ms frames and reports RMS ~12Hz
+// so main-thread <-> worker IPC overhead stays minimal with crisp latency.
 const BATCHED_TAP_WORKLET_CODE = `
 registerProcessor("boslah-tilawa-tap", class extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.buf = new Float32Array(2048);
+    this.chunkSize = Math.max(512, Math.round(sampleRate * 0.06));
+    this.buf = new Float32Array(this.chunkSize);
     this.offset = 0;
     this.levelAcc = 0;
     this.levelN = 0;
-    this.levelInterval = Math.max(640, Math.round(sampleRate / 30));
+    this.levelInterval = Math.max(1024, Math.round(sampleRate / 12));
   }
   process(inputs) {
     const c = inputs[0] && inputs[0][0];
@@ -105,9 +116,9 @@ registerProcessor("boslah-tilawa-tap", class extends AudioWorkletProcessor {
       const v = c[i];
       this.levelAcc += v * v;
       this.buf[this.offset++] = v;
-      if (this.offset === this.buf.length) {
+      if (this.offset === this.chunkSize) {
         const out = this.buf;
-        this.buf = new Float32Array(2048);
+        this.buf = new Float32Array(this.chunkSize);
         this.offset = 0;
         this.port.postMessage({ type: "audio", samples: out }, [out.buffer]);
       }
@@ -144,15 +155,22 @@ function detectAutoWebTier(): 'lite' | 'full' {
   return isMobile ? 'lite' : 'full';
 }
 
-async function resolveBundledWasmUrl(): Promise<string | undefined> {
-  try {
-    const mod = await import('onnxruntime-web/ort-wasm-simd-threaded.jsep.wasm?url');
-    const url = typeof mod.default === 'string' ? mod.default : undefined;
-    if (!url) return undefined;
+async function resolveBundledWasmAssets(): Promise<{
+  wasmUrl?: string;
+  mjsUrl?: string;
+}> {
+  const toAbs = (url: unknown): string | undefined => {
+    if (typeof url !== 'string' || !url) return undefined;
     return typeof window !== 'undefined' ? new URL(url, window.location.href).href : url;
-  } catch {
-    return undefined;
-  }
+  };
+  const [wasmRes, mjsRes] = await Promise.allSettled([
+    import('onnxruntime-web/ort-wasm-simd-threaded.jsep.wasm?url'),
+    import('onnxruntime-web/ort-wasm-simd-threaded.jsep.mjs?url'),
+  ]);
+  return {
+    wasmUrl: wasmRes.status === 'fulfilled' ? toAbs(wasmRes.value.default) : undefined,
+    mjsUrl: mjsRes.status === 'fulfilled' ? toAbs(mjsRes.value.default) : undefined,
+  };
 }
 
 function getSharedWorker(): Worker {
@@ -169,7 +187,13 @@ function createPreparedMicrophoneSync(): PreparedMicrophone {
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as {webkitAudioContext: typeof AudioContext}).webkitAudioContext;
-  const context = new AudioCtx({latencyHint: 'interactive'});
+
+  let context: AudioContext;
+  try {
+    context = new AudioCtx({sampleRate: 16000, latencyHint: 'interactive'});
+  } catch {
+    context = new AudioCtx({latencyHint: 'interactive'});
+  }
   void context.resume().catch(() => {});
 
   // Tilawa explicitly recommends raw mic audio (echoCancellation/NS/AGC off)
@@ -249,7 +273,41 @@ export class RecitationAudioStreamer {
     this.callbacks = callbacks;
   }
 
-  async start(): Promise<void> {
+  get isActive(): boolean {
+    return this.active;
+  }
+
+  /**
+   * Re-anchors an already-active audio stream onto a new passage (or switches between
+   * Tasmee memorization mode and free recitation) with zero audio/model reload.
+   */
+  updateSessionMode(options?: RecitationStartOptions): boolean {
+    if (!this.active || !sharedWorker || !sharedModelReady || !this.audioCtx || !this.workletNode) {
+      return false;
+    }
+
+    const oldSid = this.activeSessionId;
+    if (oldSid > 0) {
+      sharedWorker.postMessage({
+        type: 'end_session',
+        sessionId: oldSid,
+      } satisfies WorkerInMessage);
+    }
+
+    const newSid = nextSessionId++;
+    this.activeSessionId = newSid;
+    this.seq = 0;
+
+    sharedWorker.postMessage({
+      type: 'start_session',
+      sessionId: newSid,
+      tasmeePassage: options?.tasmeePassage,
+    } satisfies WorkerInMessage);
+
+    return true;
+  }
+
+  async start(options?: RecitationStartOptions): Promise<void> {
     if (this.active) return;
 
     if (
@@ -301,7 +359,7 @@ export class RecitationAudioStreamer {
         this.callbacks.onStatusChange('connecting');
       }
 
-      const bundledWasmUrl = await resolveBundledWasmUrl();
+      const {wasmUrl: bundledWasmUrl, mjsUrl: bundledMjsUrl} = await resolveBundledWasmAssets();
       if (!this.active) {
         prepared.release();
         this.preparedMic = null;
@@ -350,6 +408,7 @@ export class RecitationAudioStreamer {
           requestId,
           tier: detectAutoWebTier(),
           bundledWasmUrl,
+          bundledMjsUrl,
         };
         worker.postMessage(initMsg);
       });
@@ -390,11 +449,13 @@ export class RecitationAudioStreamer {
         return;
       }
 
-      // Attach live session listener to worker
+      // Attach live session listener to worker using `this.activeSessionId` so seamless
+      // session transitions (`updateSessionMode`) route cleanly.
       const onSessionMessage = (ev: MessageEvent<WorkerOutMessage>) => {
         if (!this.active) return;
         const m = ev.data;
-        if (m.type === 'position' && m.sessionId === sessionId) {
+        const curSid = this.activeSessionId;
+        if (m.type === 'position' && m.sessionId === curSid) {
           this.callbacks.onTranscript({
             type: 'transcript',
             seq: ++this.seq,
@@ -407,7 +468,7 @@ export class RecitationAudioStreamer {
               spanStart: m.spanStart,
             },
           });
-        } else if (m.type === 'error' && m.sessionId === sessionId) {
+        } else if (m.type === 'error' && m.sessionId === curSid) {
           console.error('Boslah Tilawa worker session error:', m.message);
           const err = new Error(m.message);
           this.cleanupResources();
@@ -420,7 +481,11 @@ export class RecitationAudioStreamer {
       this.workerListener = onSessionMessage;
       worker.addEventListener('message', onSessionMessage);
 
-      const startMsg: WorkerInMessage = {type: 'start_session', sessionId};
+      const startMsg: WorkerInMessage = {
+        type: 'start_session',
+        sessionId: this.activeSessionId,
+        tasmeePassage: options?.tasmeePassage,
+      };
       worker.postMessage(startMsg);
 
       const source = ctx.createMediaStreamSource(stream);
@@ -428,7 +493,9 @@ export class RecitationAudioStreamer {
       this.workletNode = tap;
 
       const sampleRate = ctx.sampleRate;
-      tap.port.onmessage = (ev: MessageEvent<{type: 'audio'; samples: Float32Array} | {type: 'level'; db: number}>) => {
+      tap.port.onmessage = (
+        ev: MessageEvent<{type: 'audio'; samples: Float32Array} | {type: 'level'; db: number}>
+      ) => {
         if (!this.active) return;
         const msg = ev.data;
         if (msg.type === 'level') {
@@ -438,10 +505,10 @@ export class RecitationAudioStreamer {
           this.callbacks.onAudioLevel(level01);
           return;
         }
-        if (msg.type === 'audio' && msg.samples.length > 0) {
+        if (msg.type === 'audio' && msg.samples.length > 0 && this.activeSessionId > 0) {
           const audioMsg: WorkerInMessage = {
             type: 'audio',
-            sessionId,
+            sessionId: this.activeSessionId,
             sampleRate,
             samples: msg.samples,
           };

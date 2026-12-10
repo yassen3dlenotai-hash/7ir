@@ -49,8 +49,6 @@ function injectThemeStylesIntoSvg(
     .ayah_markers .ayah-mark-ornament path,
     .ayah-mark-ornament,
     .ayah-mark-ornament path { fill: ${theme.ornament} !important; }
-    svg[data-edition="maknoon-hafs"] [fill="#c0e2ca"],
-    svg[data-edition="maknoon-hafs"] g[fill="#c0e2ca"] path { fill: ${theme.ornament} !important; fill-opacity: 0.34 !important; }
     svg[data-edition="madinah-tajweed"] path[data-tj="madd_long"]:not(.ayahPolygon) { fill: ${theme.isDark ? '#f87171' : '#dc2626'} !important; }
     svg[data-edition="madinah-tajweed"] path[data-tj="madd_medium"]:not(.ayahPolygon) { fill: ${theme.isDark ? '#fb923c' : '#ea580c'} !important; }
     svg[data-edition="madinah-tajweed"] path[data-tj="madd_normal"]:not(.ayahPolygon) { fill: ${theme.isDark ? '#fbbf24' : '#b45309'} !important; }

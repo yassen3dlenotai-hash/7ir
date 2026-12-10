@@ -15,13 +15,16 @@ import {
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   SunDim,
   Trash2,
   X,
   ZoomIn,
 } from 'lucide-react';
+import {HighContrastOpticsPattern, type OpticsPatternKind} from './HighContrastOpticsPattern';
+import {LiquidGlassSlider, LiquidGlassSwitch} from './InteractiveGlassControls';
 import {AnimatePresence, motion} from 'motion/react';
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {memo, useCallback, useEffect, useId, useMemo, useRef, useState} from 'react';
 import {usePWAInstall} from '../hooks/usePWAInstall';
 import {
   APP_LOCALES,
@@ -32,6 +35,13 @@ import {
 } from '../lib/i18n';
 import {IOS_TAB_PILL_SPRING} from '../lib/iosMotion';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
+import {getLiquidGlassCapabilities} from '../lib/liquidGlass/browserGlassSupport';
+import {getOrGenerateDisplacementMap} from '../lib/liquidGlass/displacementMapGenerator';
+import {
+  ensureLiquidGlassSvgFilter,
+  getOrGenerateSpecularHighlight,
+  removeLiquidGlassSvgFilter,
+} from '../lib/liquidGlass/specularHighlight';
 import {
   clearAllOfflineMushafData,
   getOfflineInventory,
@@ -88,7 +98,163 @@ const TAJWEED_LEGEND_RULES = [
   {id: 'idgham_no_ghunnah', color: '#6b7280', labelAr: 'إدغام بلا غنة', labelEn: 'Idgham no Ghunnah'},
 ] as const;
 
-export function FloatingSettingsSheet({
+function StudioGlassSandboxPill({
+  performanceProfile,
+  settings,
+  opticsPattern,
+}: {
+  performanceProfile: PerformanceProfile;
+  settings: ReadingSettings;
+  opticsPattern: OpticsPatternKind;
+}) {
+  const pillRef = useRef<HTMLDivElement | null>(null);
+  const rawId = useId();
+  const cloneFilterId = `boslah_studio_clone_${rawId.replace(/:/g, '_')}`;
+  const [size, setSize] = useState({w: 280, h: 64});
+  const [cloneFilterReady, setCloneFilterReady] = useState(false);
+
+  const capabilities = useMemo(() => getLiquidGlassCapabilities(), []);
+  const needsCloneFallback =
+    performanceProfile === 'performance' && !capabilities.svgBackdropFilter;
+
+  useEffect(() => {
+    const el = pillRef.current;
+    if (!el) return;
+    const update = () => {
+      setSize({
+        w: Math.max(48, Math.round(el.offsetWidth || 280)),
+        h: Math.max(36, Math.round(el.offsetHeight || 64)),
+      });
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const cornerRadius =
+    settings.surfaceType === 'pill' || settings.surfaceType === 'lens'
+      ? Math.min(size.w, size.h) / 2
+      : 16;
+
+  useEffect(() => {
+    if (!needsCloneFallback) {
+      setCloneFilterReady(false);
+      return;
+    }
+
+    let cancelled = false;
+    const isDark =
+      typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : true;
+    const dispMap = getOrGenerateDisplacementMap({
+      width: size.w,
+      height: size.h,
+      cornerRadius,
+      bezelWidth: settings.bezelWidth,
+      glassThickness: settings.glassThickness,
+      refractionStrength: 22,
+      surfaceType: settings.surfaceType,
+    });
+    const specular = getOrGenerateSpecularHighlight({
+      width: size.w,
+      height: size.h,
+      cornerRadius,
+      bezelWidth: settings.bezelWidth,
+      specularOpacity: settings.specularOpacity,
+      specularSaturation: settings.specularSaturation,
+      surfaceType: settings.surfaceType,
+      isDark,
+    });
+
+    const inject = () => {
+      if (cancelled) return;
+      const ok = ensureLiquidGlassSvgFilter({
+        filterId: cloneFilterId,
+        dispMap,
+        specular,
+        blurRadius: 0.8,
+        targetWidth: size.w,
+        targetHeight: size.h,
+      });
+      setCloneFilterReady(ok);
+    };
+
+    if (dispMap.isDecoded && specular.isDecoded) {
+      inject();
+    } else {
+      void Promise.all([dispMap.waitDecoded(), specular.waitDecoded()]).then(inject);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    needsCloneFallback,
+    cloneFilterId,
+    size.w,
+    size.h,
+    cornerRadius,
+    settings.bezelWidth,
+    settings.glassThickness,
+    settings.surfaceType,
+    settings.specularOpacity,
+    settings.specularSaturation,
+  ]);
+
+  useEffect(() => {
+    return () => removeLiquidGlassSvgFilter(cloneFilterId);
+  }, [cloneFilterId]);
+
+  const borderRadiusStyle =
+    settings.surfaceType === 'pill' || settings.surfaceType === 'lens'
+      ? '9999px'
+      : '16px';
+
+  return (
+    <div
+      ref={pillRef}
+      style={{borderRadius: borderRadiusStyle}}
+      className="relative z-10 my-auto mx-auto w-[88%] max-w-[320px] py-3.5 px-4 border lg-rim-edge text-center shadow-lg overflow-hidden flex flex-col items-center justify-center gap-1.5"
+    >
+      {/* Non-Chromium Fallback Clone Layer: CSS `filter: url(#...)` works on Android/Safari/Firefox */}
+      {needsCloneFallback && cloneFilterReady && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -inset-6 overflow-hidden"
+          style={{
+            filter: `url(#${cloneFilterId})`,
+            WebkitFilter: `url(#${cloneFilterId})`,
+          }}
+        >
+          <HighContrastOpticsPattern pattern={opticsPattern} />
+        </div>
+      )}
+
+      <LiquidGlassSurface
+        performanceProfile={performanceProfile}
+        tier="pill"
+        backdropMode="dom"
+        cornerRadius={
+          settings.surfaceType === 'pill' || settings.surfaceType === 'lens' ? 'pill' : 16
+        }
+        glassThickness={settings.glassThickness}
+        bezelWidth={settings.bezelWidth}
+        specularOpacity={settings.specularOpacity}
+        specularSaturation={settings.specularSaturation}
+        surfaceType={settings.surfaceType}
+      />
+      <div className="relative z-10 text-xs font-bold" style={{color: LIQUID_GLASS.textPrimary}}>
+        انكسار ضوئي حقيقي (Snell Displacement)
+      </div>
+      <div className="relative z-10 text-[10px] font-mono text-amber-300/90">
+        {settings.surfaceType.toUpperCase()} • {settings.glassThickness.toFixed(1)}x •{' '}
+        {settings.bezelWidth}px
+      </div>
+    </div>
+  );
+}
+
+export const FloatingSettingsSheet = memo(function FloatingSettingsSheet({
   open,
   settings,
   performanceProfile,
@@ -106,6 +272,9 @@ export function FloatingSettingsSheet({
 
   const [view, setView] = useState<SettingsView>('main');
   const [advExpanded, setAdvExpanded] = useState<AdvancedExpandedRow>('none');
+  const [opticsPattern, setOpticsPattern] = useState<OpticsPatternKind>('checkerboard');
+  const [studioSlider, setStudioSlider] = useState<number>(65);
+  const [studioSwitch, setStudioSwitch] = useState<boolean>(true);
 
   const [savedPages, setSavedPages] = useState<number[]>([]);
   const [savedTafsir, setSavedTafsir] = useState<number[]>([]);
@@ -252,6 +421,7 @@ export function FloatingSettingsSheet({
               performanceProfile={performanceProfile}
               tier="frosted"
               cornerRadius={28}
+              active={open}
             />
 
             {/* Header */}
@@ -413,7 +583,7 @@ export function FloatingSettingsSheet({
                     </div>
                   </section>
 
-                  {/* 2. Mushaf Edition (Madinah Clean, Maknoon Hafs & Madinah Tajweed) */}
+                  {/* 2. Mushaf Edition (Madinah Clean & Madinah Tajweed) */}
                   <section className="space-y-2.5">
                     <div className="font-bold text-xs" style={{color: LIQUID_GLASS.textSecondary}}>
                       {strings.settings.sectionMushaf}
@@ -424,15 +594,11 @@ export function FloatingSettingsSheet({
                         const title =
                           edition.id === 'madinah-tajweed'
                             ? strings.settings.tajweedMushafTitle
-                            : edition.id === 'maknoon-hafs'
-                              ? strings.settings.maknoonMushafTitle
-                              : strings.settings.cleanMushafTitle;
+                            : strings.settings.cleanMushafTitle;
                         const desc =
                           edition.id === 'madinah-tajweed'
                             ? strings.settings.tajweedMushafDesc
-                            : edition.id === 'maknoon-hafs'
-                              ? strings.settings.maknoonMushafDesc
-                              : strings.settings.cleanMushafDesc;
+                            : strings.settings.cleanMushafDesc;
 
                         return (
                           <button
@@ -832,8 +998,34 @@ export function FloatingSettingsSheet({
                     </div>
                   </section>
 
-                  {/* Entry to Advanced Settings ("المتقدم") */}
-                  <section className="pt-1 pb-2">
+                  {/* Quick Floating Lens Toggle & Advanced Settings */}
+                  <section className="pt-1 pb-2 space-y-2.5">
+                    <div
+                      className="liquid-glass-nested p-3.5 rounded-[20px] border flex items-center justify-between gap-3"
+                      style={{borderColor: LIQUID_GLASS.borderHairline}}
+                    >
+                      <div className="flex items-center gap-2.5">
+                        <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+                        <div>
+                          <div className="text-xs font-bold" style={{color: LIQUID_GLASS.textPrimary}}>
+                            عدسة الزجاج البصري العائمة
+                          </div>
+                          <div className="text-[10px]" style={{color: LIQUID_GLASS.textMuted}}>
+                            سحب عدسة زجاجية حقيقية فوق المصحف لتكبير وانكسار الكلمات
+                          </div>
+                        </div>
+                      </div>
+                      <LiquidGlassSwitch
+                        checked={settings.draggableLensActive}
+                        performanceProfile={performanceProfile}
+                        onChange={(checked) => {
+                          onUpdateSettings({draggableLensActive: checked});
+                          if (checked) onClose();
+                        }}
+                        ariaLabel="عدسة الزجاج البصري العائمة"
+                      />
+                    </div>
+
                     <button
                       type="button"
                       onClick={() => setView('advanced')}
@@ -858,6 +1050,243 @@ export function FloatingSettingsSheet({
               ) : (
                 /* Advanced View ("المتقدم") — grouped hairline-divided layout in Liquid Glass styling */
                 <div className="space-y-5 pb-2">
+                  {/* Liquid Glass Studio / معمل الزجاج البصري */}
+                  <section className="space-y-2">
+                    <div
+                      className="px-1.5 text-[11px] font-semibold flex items-center justify-between gap-2"
+                      style={{color: LIQUID_GLASS.textMuted}}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+                        <span>معمل الزجاج البصري (Liquid Glass Studio)</span>
+                      </span>
+                      <span className="text-[9.5px] font-mono opacity-80">
+                        {performanceProfile === 'light'
+                          ? 'Light Mode (Static)'
+                          : getLiquidGlassCapabilities().svgBackdropFilter
+                          ? 'SVG Backdrop Filter'
+                          : 'WebGL Snell + Clone'}
+                      </span>
+                    </div>
+                    <div
+                      className="liquid-glass-nested rounded-[22px] border p-3.5 sm:p-4 space-y-4"
+                      style={{borderColor: LIQUID_GLASS.borderHairline}}
+                    >
+                      {/* High-Contrast Interactive Optical Playground */}
+                      <div
+                        className="relative rounded-[18px] border overflow-hidden p-3.5 flex flex-col gap-3 min-h-[170px]"
+                        style={{borderColor: LIQUID_GLASS.divider}}
+                      >
+                        {/* Background High-Contrast Pattern for Displacement Demonstration */}
+                        <div className="absolute inset-0 z-0 overflow-hidden">
+                          <HighContrastOpticsPattern
+                            pattern={opticsPattern}
+                          />
+                        </div>
+
+                        {/* Top pattern switcher */}
+                        <div className="relative z-10 flex items-center justify-between gap-1.5 bg-black/45 backdrop-blur-md p-1 rounded-xl border border-white/10">
+                          {(
+                            [
+                              {id: 'checkerboard', label: 'شطرنج بصري'},
+                              {id: 'grid', label: 'أشعة سنيل'},
+                              {id: 'stripes', label: 'خطوط حادة'},
+                              {id: 'quran', label: 'آيات مذهبة'},
+                            ] as const
+                          ).map((pat) => {
+                            const active = opticsPattern === pat.id;
+                            return (
+                              <button
+                                key={pat.id}
+                                type="button"
+                                onClick={() => setOpticsPattern(pat.id)}
+                                className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold transition-all ${
+                                  active
+                                    ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
+                                    : 'text-white/70 hover:text-white'
+                                }`}
+                              >
+                                {pat.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Refractive Glass Element Suspended Over Pattern */}
+                        <StudioGlassSandboxPill
+                          performanceProfile={performanceProfile}
+                          settings={settings}
+                          opticsPattern={opticsPattern}
+                        />
+                      </div>
+
+                      {/* Surface Type selector (5 Geometric Profiles including Lip) */}
+                      <div className="space-y-1.5">
+                        <div className="text-xs font-semibold" style={{color: LIQUID_GLASS.textPrimary}}>
+                          شكل السطح البصري (Surface Type)
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                          {(
+                            [
+                              {id: 'squircle', label: 'مربع محدب', sub: 'Squircle'},
+                              {id: 'lip', label: 'شفة تفاعلية', sub: 'Lip'},
+                              {id: 'pill', label: 'كبسولة ناعمة', sub: 'Pill'},
+                              {id: 'lens', label: 'عدسة محدبة', sub: 'Dome Lens'},
+                              {id: 'chamfer', label: 'حافة مائلة', sub: 'Chamfer'},
+                            ] as const
+                          ).map((st) => {
+                            const active = settings.surfaceType === st.id;
+                            return (
+                              <button
+                                key={st.id}
+                                type="button"
+                                onClick={() => onUpdateSettings({surfaceType: st.id})}
+                                style={{
+                                  color: active ? LIQUID_GLASS.textPrimary : LIQUID_GLASS.textMuted,
+                                }}
+                                className={`liquid-glass-interactive px-2 py-2 rounded-xl border text-xs font-semibold flex flex-col items-center justify-center gap-0.5 ${
+                                  active ? 'liquid-glass-pill-active' : 'lg-hover-surface'
+                                }`}
+                              >
+                                <span>{st.label}</span>
+                                <span className="text-[9px] font-mono opacity-70">{st.sub}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* 4 Optical Sliders */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
+                        {/* 1. Glass Thickness */}
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-xs font-semibold" style={{color: LIQUID_GLASS.textPrimary}}>
+                            <span>سمك الزجاج (Thickness)</span>
+                            <span className="font-mono text-[11px]" style={{color: LIQUID_GLASS.textMuted}}>{settings.glassThickness.toFixed(1)}x</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.5}
+                            max={2.5}
+                            step={0.1}
+                            value={settings.glassThickness}
+                            onChange={(e) => onUpdateSettings({glassThickness: Number(e.target.value)})}
+                            className="w-full cursor-pointer"
+                            style={{accentColor: LIQUID_GLASS.accent}}
+                            aria-label="سمك الزجاج"
+                          />
+                        </div>
+
+                        {/* 2. Bezel Width */}
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-xs font-semibold" style={{color: LIQUID_GLASS.textPrimary}}>
+                            <span>عرض الحافة (Bezel Width)</span>
+                            <span className="font-mono text-[11px]" style={{color: LIQUID_GLASS.textMuted}}>{settings.bezelWidth}px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={10}
+                            max={44}
+                            step={2}
+                            value={settings.bezelWidth}
+                            onChange={(e) => onUpdateSettings({bezelWidth: Number(e.target.value)})}
+                            className="w-full cursor-pointer"
+                            style={{accentColor: LIQUID_GLASS.accent}}
+                            aria-label="عرض الحافة"
+                          />
+                        </div>
+
+                        {/* 3. Specular Opacity */}
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-xs font-semibold" style={{color: LIQUID_GLASS.textPrimary}}>
+                            <span>اللمعان الانعكاسي (Specular)</span>
+                            <span className="font-mono text-[11px]" style={{color: LIQUID_GLASS.textMuted}}>{Math.round(settings.specularOpacity * 100)}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.2}
+                            max={1.4}
+                            step={0.05}
+                            value={settings.specularOpacity}
+                            onChange={(e) => onUpdateSettings({specularOpacity: Number(e.target.value)})}
+                            className="w-full cursor-pointer"
+                            style={{accentColor: LIQUID_GLASS.accent}}
+                            aria-label="اللمعان الانعكاسي"
+                          />
+                        </div>
+
+                        {/* 4. Specular Saturation (Reducing Color Refraction) */}
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-xs font-semibold" style={{color: LIQUID_GLASS.textPrimary}}>
+                            <span>تشبع ألوان اللمعان (Saturation)</span>
+                            <span className="font-mono text-[11px]" style={{color: LIQUID_GLASS.textMuted}}>{Math.round(settings.specularSaturation * 100)}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.0}
+                            max={1.0}
+                            step={0.05}
+                            value={settings.specularSaturation}
+                            onChange={(e) => onUpdateSettings({specularSaturation: Number(e.target.value)})}
+                            className="w-full cursor-pointer"
+                            style={{accentColor: LIQUID_GLASS.accent}}
+                            aria-label="تشبع ألوان اللمعان"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Practical Live Interactive Glass Controls Showcase */}
+                      <div className="space-y-2.5 pt-2 border-t" style={{borderColor: LIQUID_GLASS.divider}}>
+                        <div className="text-xs font-semibold" style={{color: LIQUID_GLASS.textPrimary}}>
+                          تطبيقات تفاعلية حية (Interactive Glass Controls)
+                        </div>
+
+                        {/* Interactive Glass Slider */}
+                        <div className="p-3 rounded-xl bg-black/20 border border-white/5 space-y-1.5">
+                          <LiquidGlassSlider
+                            value={studioSlider}
+                            onChange={setStudioSlider}
+                            min={0}
+                            max={100}
+                            performanceProfile={performanceProfile}
+                            label="شريط تمرير زجاجي تفاعلي مع انكسار حقيقي"
+                          />
+                        </div>
+
+                        {/* Interactive Glass Switch */}
+                        <div className="p-3 rounded-xl bg-black/20 border border-white/5 flex items-center justify-between gap-3">
+                          <span className="text-xs" style={{color: LIQUID_GLASS.textPrimary}}>
+                            مفتاح زجاجي بانزلاق انكساري (Glass Lip Switch)
+                          </span>
+                          <LiquidGlassSwitch
+                            checked={studioSwitch}
+                            onChange={setStudioSwitch}
+                            performanceProfile={performanceProfile}
+                            ariaLabel="مفتاح زجاجي"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Launcher Button for Floating Draggable Lens */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateSettings({draggableLensActive: true});
+                          onClose();
+                        }}
+                        style={{
+                          background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.18) 0%, rgba(217, 119, 6, 0.12) 100%)',
+                          borderColor: LIQUID_GLASS.accentBorder,
+                          color: LIQUID_GLASS.textPrimary,
+                        }}
+                        className="liquid-glass-interactive w-full py-3 px-4 rounded-2xl border font-bold text-xs flex items-center justify-center gap-2.5 shadow-md active:scale-[0.98] transition-transform"
+                      >
+                        <Sparkles className="w-4 h-4 text-amber-400 animate-pulse" />
+                        <span>تشغيل العدسة العائمة القابلة للسحب فوق المصحف</span>
+                      </button>
+                    </div>
+                  </section>
+
                   {/* Group 1: Quran & Tafsir */}
                   <section className="space-y-2">
                     <div
@@ -1300,4 +1729,4 @@ export function FloatingSettingsSheet({
       )}
     </AnimatePresence>
   );
-}
+});

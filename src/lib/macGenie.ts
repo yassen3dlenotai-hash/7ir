@@ -36,7 +36,7 @@ export const DOCK_FALLBACK_ANCHOR_X: Record<DockAction, number> = {
   settings: 0.16,
 };
 
-const GENIE_SLICE_STEPS = 20;
+const GENIE_SLICE_STEPS = 10;
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;

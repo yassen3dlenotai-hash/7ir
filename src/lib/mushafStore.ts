@@ -1,4 +1,10 @@
 import {
+  applyTajweedToLetterSvg,
+  extractWordsFromLetterSvg,
+  type PageWordIndexEntry,
+  type TajweedAnnotationsDataset,
+} from './tajweedSvgColorizer';
+import {
   type MushafEditionId,
   type MushafPagePayload,
   type PageTranslationPayload,
@@ -31,7 +37,13 @@ const DEFAULT_SETTINGS: ReadingSettings = {
   focusedNightMode: false,
   nightDimLevel: 0.45,
   tafsirLanguageMode: 'arabic',
-  foreignTranslationEdition: 'en.sahih',
+  foreignTranslationEdition: 'en_sahih',
+  glassThickness: 1.2,
+  bezelWidth: 26,
+  specularOpacity: 0.85,
+  specularSaturation: 0.35,
+  surfaceType: 'squircle',
+  draggableLensActive: false,
 };
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -121,8 +133,7 @@ export async function deleteBookmarkById(id: string): Promise<void> {
   });
 }
 
-const MAKNOON_PAGE_KEY_PREFIX = 'maknoon-page:';
-const TAJWEED_PAGE_KEY_PREFIX = 'tajweed-page:';
+const TAJWEED_PAGE_KEY_PREFIX = 'tajweed-page-v2:';
 
 export async function getOfflinePage(
   page: number,
@@ -130,17 +141,6 @@ export async function getOfflinePage(
 ): Promise<MushafPagePayload | null> {
   try {
     const db = await openDb();
-    if (edition === 'maknoon-hafs') {
-      return await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_META, 'readonly');
-        const req = tx.objectStore(STORE_META).get(`${MAKNOON_PAGE_KEY_PREFIX}${page}`);
-        req.onsuccess = () => {
-          const rec = req.result as {key: string; value: MushafPagePayload} | undefined;
-          resolve(rec?.value ?? null);
-        };
-        req.onerror = () => reject(req.error);
-      });
-    }
     if (edition === 'madinah-tajweed') {
       return await new Promise((resolve, reject) => {
         const tx = db.transaction(STORE_META, 'readonly');
@@ -169,18 +169,6 @@ export async function saveOfflinePage(
 ): Promise<void> {
   const db = await openDb();
   const tagged: MushafPagePayload = {...payload, edition};
-  if (edition === 'maknoon-hafs') {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_META, 'readwrite');
-      tx.objectStore(STORE_META).put({
-        key: `${MAKNOON_PAGE_KEY_PREFIX}${payload.page}`,
-        value: tagged,
-      });
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    return;
-  }
   if (edition === 'madinah-tajweed') {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_META, 'readwrite');
@@ -231,22 +219,7 @@ export async function getOfflineInventory(
   try {
     const db = await openDb();
     let pagesPromise: Promise<number[]>;
-    if (edition === 'maknoon-hafs') {
-      pagesPromise = new Promise<number[]>((resolve, reject) => {
-        const tx = db.transaction(STORE_META, 'readonly');
-        const req = tx.objectStore(STORE_META).getAllKeys();
-        req.onsuccess = () => {
-          const keys = (req.result as string[]) ?? [];
-          const nums = keys
-            .filter((k) => typeof k === 'string' && k.startsWith(MAKNOON_PAGE_KEY_PREFIX))
-            .map((k) => Number.parseInt(k.slice(MAKNOON_PAGE_KEY_PREFIX.length), 10))
-            .filter((n) => Number.isFinite(n))
-            .sort((a, b) => a - b);
-          resolve(nums);
-        };
-        req.onerror = () => reject(req.error);
-      });
-    } else if (edition === 'madinah-tajweed') {
+    if (edition === 'madinah-tajweed') {
       pagesPromise = new Promise<number[]>((resolve, reject) => {
         const tx = db.transaction(STORE_META, 'readonly');
         const req = tx.objectStore(STORE_META).getAllKeys();
@@ -289,24 +262,6 @@ export async function clearAllOfflineMushafData(
   edition?: MushafEditionId
 ): Promise<void> {
   const db = await openDb();
-  if (edition === 'maknoon-hafs') {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_META, 'readwrite');
-      const store = tx.objectStore(STORE_META);
-      const req = store.getAllKeys();
-      req.onsuccess = () => {
-        const keys = (req.result as string[]) ?? [];
-        for (const k of keys) {
-          if (typeof k === 'string' && k.startsWith(MAKNOON_PAGE_KEY_PREFIX)) {
-            store.delete(k);
-          }
-        }
-      };
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    return;
-  }
   if (edition === 'madinah-tajweed') {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_META, 'readwrite');
@@ -396,119 +351,244 @@ async function fetchFromCdnWithFallback(relPath: string): Promise<Response> {
 
 const inFlightPages = new Map<string, Promise<MushafPagePayload>>();
 
-function projectPolygonToMaknoonBox(
-  polygon: string,
-  mapX: (x: number) => number,
-  mapY: (y: number) => number
-): {projectedPolygon: string; svgPathD: string} {
-  const trimmed = polygon.trim();
-  if (!trimmed) return {projectedPolygon: '', svgPathD: ''};
+const TAJWEED_LETTER_SVG_BASE = 'https://cdn.quran.ws/svg/elements/v2.0.0/letters/pages';
+const TAJWEED_WORD_INDEX_BASE = 'https://cdn.quran.ws/svg/elements/v2.0.0/words/index/by-page';
+const TAJWEED_ANNOTATIONS_ENDPOINTS = [
+  'https://cdn.jsdelivr.net/npm/@quran.ws/tajwid-annotations@0.1.0/uthmani-hafs.json',
+  'https://unpkg.com/@quran.ws/tajwid-annotations@0.1.0/uthmani-hafs.json',
+];
+const TAJWEED_ANNOTATIONS_META_KEY = 'tajweed-annotations-v0.1.0';
 
-  const segments = /^M/i.test(trimmed)
-    ? trimmed.split(/(?=\b[Mm]\b)/).map((s) => s.trim()).filter(Boolean)
-    : [trimmed];
+let backendApiUnavailable = false;
+let tajweedAnnotationsPromise: Promise<TajweedAnnotationsDataset> | null = null;
+const clientWordIndexCache = new Map<number, PageWordIndexEntry[]>();
 
-  const projectedPaths: string[] = [];
-  for (const seg of segments) {
-    const nums = seg.match(/-?\d+(?:\.\d+)?/g);
-    if (!nums || nums.length < 6) continue;
-    const cmds: string[] = [];
-    for (let i = 0; i + 1 < nums.length; i += 2) {
-      const px = mapX(Number(nums[i]));
-      const py = mapY(Number(nums[i + 1]));
-      cmds.push(`${i === 0 ? 'M' : 'L'} ${px.toFixed(2)} ${py.toFixed(2)}`);
-    }
-    cmds.push('Z');
-    projectedPaths.push(cmds.join(' '));
+function shouldTryBackendApi(): boolean {
+  if (backendApiUnavailable) return false;
+  if (typeof window !== 'undefined' && /\.github\.io$/i.test(window.location.hostname)) {
+    return false;
   }
-
-  const joined = projectedPaths.join(' ');
-  return {projectedPolygon: joined, svgPathD: joined};
+  return true;
 }
 
-function buildMaknoonPageSvgAndAyahs(
-  rawSvg: string,
-  page: number,
-  rawAyahs: RawAyahEntry[]
-): {svg: string; ayahs: RawAyahEntry[]} {
-  const vbMatch = rawSvg.match(/viewBox="([^"]+)"/);
-  const vbNums = vbMatch?.[1]
-    .trim()
-    .split(/\s+/)
-    .map(Number)
-    .filter((n) => Number.isFinite(n));
-  const vbW = vbNums && vbNums.length === 4 ? vbNums[2] : page <= 2 ? 240.74 : 293.23;
-  const vbH = vbNums && vbNums.length === 4 ? vbNums[3] : page <= 2 ? 323.95 : 484.99;
-
-  let minX = 0;
-  let maxX = 342.5;
-  let minY = 0;
-  let maxY = 550;
-
-  if (page <= 2 && rawAyahs.length > 0) {
-    minX = Infinity;
-    minY = Infinity;
-    maxX = -Infinity;
-    maxY = -Infinity;
-    for (const a of rawAyahs) {
-      const nums = a.polygon.match(/-?\d+(?:\.\d+)?/g);
-      if (!nums) continue;
-      for (let i = 0; i + 1 < nums.length; i += 2) {
-        const px = Number(nums[i]);
-        const py = Number(nums[i + 1]);
-        if (px < minX) minX = px;
-        if (px > maxX) maxX = px;
-        if (py < minY) minY = py;
-        if (py > maxY) maxY = py;
+async function tryFetchSvgFromBackendApi(apiPath: string): Promise<string | null> {
+  if (!shouldTryBackendApi()) return null;
+  try {
+    const res = await fetch(apiPath);
+    if (!res.ok) {
+      if (res.status === 404 || res.status === 405) {
+        backendApiUnavailable = true;
       }
+      return null;
     }
-    if (!Number.isFinite(minX)) {
-      minX = 0;
-      maxX = 240;
-      minY = 0;
-      maxY = 260;
+    const text = await res.text();
+    if (!text.includes('<svg')) {
+      backendApiUnavailable = true;
+      return null;
     }
+    return text;
+  } catch {
+    return null;
   }
+}
 
-  const targetLeft = page <= 2 ? 34 : 22.16;
-  const targetWidth = page <= 2 ? Math.max(80, vbW - 68) : 248.91;
-  const targetTop = page <= 2 ? 78 : vbH * (38 / 484.99);
-  const targetHeight = page <= 2 ? Math.max(80, vbH - 162) : vbH * (411.43 / 484.99);
-
-  const srcW = Math.max(1, maxX - minX);
-  const srcH = Math.max(1, maxY - minY);
-  const mapX = (sx: number) => targetLeft + ((sx - minX) / srcW) * targetWidth;
-  const mapY = (sy: number) => targetTop + ((sy - minY) / srcH) * targetHeight;
-
-  const projectedAyahs: RawAyahEntry[] = [];
-  const polygonElements: string[] = [];
-
-  for (const ayah of rawAyahs) {
-    const {projectedPolygon, svgPathD} = projectPolygonToMaknoonBox(ayah.polygon, mapX, mapY);
-    projectedAyahs.push({
-      surahNumber: ayah.surahNumber,
-      ayahNumber: ayah.ayahNumber,
-      x: Number(mapX(ayah.x).toFixed(2)),
-      y: Number(mapY(ayah.y).toFixed(2)),
-      polygon: projectedPolygon,
+async function fetchSvgFromAnyEndpoint(urls: string[], timeoutMs = 8000): Promise<string> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const attempts = urls.map(async (url) => {
+      const res = await fetch(url, {signal: controller.signal});
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      if (!text.includes('<svg')) {
+        throw new Error('Invalid SVG response');
+      }
+      return text;
     });
-    if (svgPathD) {
-      polygonElements.push(
-        `<path class="ayahPolygon" data-surah="${ayah.surahNumber}" data-ayah="${ayah.ayahNumber}" d="${svgPathD}" />`
+    return await Promise.any(attempts);
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+async function loadTajweedAnnotationsClient(): Promise<TajweedAnnotationsDataset> {
+  if (tajweedAnnotationsPromise) return tajweedAnnotationsPromise;
+
+  tajweedAnnotationsPromise = (async (): Promise<TajweedAnnotationsDataset> => {
+    try {
+      const db = await openDb();
+      const cached = await new Promise<{key: string; value: TajweedAnnotationsDataset} | null>(
+        (resolve, reject) => {
+          const tx = db.transaction(STORE_META, 'readonly');
+          const req = tx.objectStore(STORE_META).get(TAJWEED_ANNOTATIONS_META_KEY);
+          req.onsuccess = () =>
+            resolve(
+              (req.result as {key: string; value: TajweedAnnotationsDataset}) ?? null
+            );
+          req.onerror = () => reject(req.error);
+        }
+      );
+      if (
+        cached?.value &&
+        Array.isArray(cached.value.ruleIds) &&
+        cached.value.spans &&
+        typeof cached.value.spans === 'object'
+      ) {
+        return cached.value;
+      }
+    } catch {
+      // Proceed to network fetch
+    }
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 14000);
+    let dataset: TajweedAnnotationsDataset;
+    try {
+      dataset = await Promise.any(
+        TAJWEED_ANNOTATIONS_ENDPOINTS.map(async (url) => {
+          const res = await fetch(url, {signal: controller.signal});
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const json = (await res.json()) as TajweedAnnotationsDataset;
+          if (!json || !Array.isArray(json.ruleIds) || !json.spans) {
+            throw new Error('Invalid Tajweed dataset');
+          }
+          return json;
+        })
+      );
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    void (async () => {
+      try {
+        const db = await openDb();
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(STORE_META, 'readwrite');
+          tx.objectStore(STORE_META).put({
+            key: TAJWEED_ANNOTATIONS_META_KEY,
+            value: dataset,
+          });
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch {
+        // Ignore IndexedDB cache errors
+      }
+    })();
+
+    return dataset;
+  })().catch((err) => {
+    tajweedAnnotationsPromise = null;
+    throw err;
+  });
+
+  return tajweedAnnotationsPromise;
+}
+
+async function fetchWordIndexClient(pageNum: number): Promise<PageWordIndexEntry[]> {
+  const cached = clientWordIndexCache.get(pageNum);
+  if (cached) return cached;
+
+  const code = String(pageNum).padStart(3, '0');
+  const res = await fetch(`${TAJWEED_WORD_INDEX_BASE}/${code}.json`);
+  if (!res.ok) return [];
+  const parsed = (await res.json()) as {words?: PageWordIndexEntry[]};
+  const words = Array.isArray(parsed.words) ? parsed.words : [];
+  clientWordIndexCache.set(pageNum, words);
+  if (clientWordIndexCache.size > 60) {
+    const oldest = clientWordIndexCache.keys().next().value;
+    if (oldest !== undefined) clientWordIndexCache.delete(oldest);
+  }
+  return words;
+}
+
+async function buildTajweedSvgClientSide(page: number): Promise<string> {
+  const code = String(page).padStart(3, '0');
+  const [rawSvg, annotations] = await Promise.all([
+    fetchSvgFromAnyEndpoint([`${TAJWEED_LETTER_SVG_BASE}/${code}.svg`], 10000),
+    loadTajweedAnnotationsClient(),
+  ]);
+
+  const pageWords = extractWordsFromLetterSvg(rawSvg);
+  const contextPromises: Array<Promise<PageWordIndexEntry[]>> = [];
+
+  if (pageWords.length > 0) {
+    const firstWord = pageWords[0];
+    if (firstWord.wordNum > 1 && page > 1) {
+      contextPromises.push(
+        fetchWordIndexClient(page - 1)
+          .then((list) => list.filter((w) => w.ayah_key === firstWord.ayahKey))
+          .catch(() => [])
+      );
+    }
+    const lastWord = pageWords[pageWords.length - 1];
+    if (page < 604 && !rawSvg.includes(`data-ayah-key="${lastWord.ayahKey}"`)) {
+      contextPromises.push(
+        fetchWordIndexClient(page + 1)
+          .then((list) => list.filter((w) => w.ayah_key === lastWord.ayahKey))
+          .catch(() => [])
       );
     }
   }
 
-  let taggedSvg = rawSvg;
-  if (!/data-edition=/.test(taggedSvg)) {
-    taggedSvg = taggedSvg.replace(/<svg\b/, '<svg data-edition="maknoon-hafs"');
-  }
-  if (polygonElements.length > 0) {
-    const overlayGroup = `<g class="maknoon-ayah-polygons">${polygonElements.join('')}</g>`;
-    taggedSvg = taggedSvg.replace(/<\/svg>\s*$/i, `${overlayGroup}</svg>`);
+  const extraChunks = contextPromises.length > 0 ? await Promise.all(contextPromises) : [];
+  return applyTajweedToLetterSvg(rawSvg, annotations, extraChunks.flat());
+}
+
+export const TAJWEED_FATIHAT_OFFSET_X = 53.3109;
+export const TAJWEED_FATIHAT_OFFSET_Y = 198.4777;
+
+function shiftPolygonCoordinates(polygon: string, dx: number, dy: number): string {
+  const trimmed = polygon.trim();
+  if (!trimmed) return polygon;
+  if (/^[Mm]/i.test(trimmed)) {
+    const segments = trimmed.split(/(?=\b[Mm]\b)/).map((s) => s.trim()).filter(Boolean);
+    const paths: string[] = [];
+    for (const seg of segments) {
+      const nums = seg.match(/-?\d+(?:\.\d+)?/g);
+      if (!nums || nums.length < 6) continue;
+      const cmds: string[] = [];
+      for (let i = 0; i + 1 < nums.length; i += 2) {
+        const px = Number(nums[i]) + dx;
+        const py = Number(nums[i + 1]) + dy;
+        cmds.push(`${i === 0 ? 'M' : 'L'} ${px.toFixed(2)} ${py.toFixed(2)}`);
+      }
+      cmds.push('Z');
+      paths.push(cmds.join(' '));
+    }
+    return paths.join(' ');
   }
 
-  return {svg: taggedSvg, ayahs: projectedAyahs};
+  const nums = trimmed.match(/-?\d+(?:\.\d+)?/g);
+  if (!nums || nums.length < 6) return polygon;
+  const pairs: string[] = [];
+  for (let i = 0; i + 1 < nums.length; i += 2) {
+    const px = Number(nums[i]) + dx;
+    const py = Number(nums[i + 1]) + dy;
+    pairs.push(`${px.toFixed(2)},${py.toFixed(2)}`);
+  }
+  return pairs.join(' ');
+}
+
+/**
+ * Aligns kfqc/json Ayah coordinates into letters/pages SVG coordinates on pages 1-2
+ * where quran-ws/svg/elements uses viewBox="0 0 345 550" shifted by (+53.3109, +198.4777).
+ */
+export function alignAyahsForTajweedPage(
+  page: number,
+  ayahs: RawAyahEntry[]
+): RawAyahEntry[] {
+  if (page > 2 || ayahs.length === 0) return ayahs;
+  return ayahs.map((a) => ({
+    ...a,
+    x: Number((a.x + TAJWEED_FATIHAT_OFFSET_X).toFixed(2)),
+    y: Number((a.y + TAJWEED_FATIHAT_OFFSET_Y).toFixed(2)),
+    polygon: shiftPolygonCoordinates(
+      a.polygon,
+      TAJWEED_FATIHAT_OFFSET_X,
+      TAJWEED_FATIHAT_OFFSET_Y
+    ),
+  }));
 }
 
 export function injectAyahPolygonsIfMissing(
@@ -545,7 +625,7 @@ export function injectAyahPolygonsIfMissing(
 }
 
 /**
- * Fetches an authentic Mushaf SVG page (King Fahd Clean SVG or Maknoon Hafs SVG)
+ * Fetches an authentic Mushaf SVG page (King Fahd Clean SVG or Madinah Tajweed SVG)
  * with resilient caching and automatic fallback.
  */
 export async function loadPageResilient(
@@ -576,56 +656,12 @@ export async function loadPageResilient(
 
     try {
       const code = String(page).padStart(3, '0');
-      if (edition === 'maknoon-hafs') {
-        const [svgRes, jsonRes] = await Promise.all([
-          fetch(`/api/mushaf/maknoon/${page}`),
-          fetchFromCdnWithFallback(`json/${code}.json`).catch(() => null),
-        ]);
-        if (!svgRes.ok) {
-          throw new Error(`HTTP ${svgRes.status}`);
-        }
-        const rawSvg = await svgRes.text();
-        let rawAyahs: RawAyahEntry[] = [];
-        if (jsonRes) {
-          const jsonRaw = await jsonRes.text();
-          rawAyahs = await safeParseJsonText<RawAyahEntry[]>(
-            jsonRaw,
-            `تعذر قراءة بيانات إحداثيات الصفحة ${page}`
-          ).catch(() => []);
-        }
-
-        const {svg, ayahs} = buildMaknoonPageSvgAndAyahs(rawSvg, page, rawAyahs);
-        const payload: MushafPagePayload = {
-          page,
-          edition: 'maknoon-hafs',
-          svg,
-          ayahs,
-          sha256Svg: '',
-          sha256Json: '',
-          cached: false,
-        };
-
-        void (async () => {
-          try {
-            const shaSvg = await computeSha256Hex(svg);
-            await saveOfflinePage({...payload, sha256Svg: shaSvg}, 'maknoon-hafs');
-          } catch {
-            // Ignore background save error
-          }
-        })();
-
-        return payload;
-      }
-
       if (edition === 'madinah-tajweed') {
-        const [svgRes, jsonRes] = await Promise.all([
-          fetch(`/api/mushaf/madinah-tajweed/${page}`),
+        const [apiSvg, jsonRes] = await Promise.all([
+          tryFetchSvgFromBackendApi(`/api/mushaf/madinah-tajweed/${page}`),
           fetchFromCdnWithFallback(`json/${code}.json`).catch(() => null),
         ]);
-        if (!svgRes.ok) {
-          throw new Error(`HTTP ${svgRes.status}`);
-        }
-        const rawSvg = await svgRes.text();
+        const rawSvg = apiSvg ?? (await buildTajweedSvgClientSide(page));
         let parsedAyahs: RawAyahEntry[] = [];
         if (jsonRes) {
           const jsonRaw = await jsonRes.text();
@@ -635,12 +671,13 @@ export async function loadPageResilient(
           ).catch(() => []);
         }
 
-        const svgWithPolygons = injectAyahPolygonsIfMissing(rawSvg, parsedAyahs);
+        const alignedAyahs = alignAyahsForTajweedPage(page, parsedAyahs);
+        const svgWithPolygons = injectAyahPolygonsIfMissing(rawSvg, alignedAyahs);
         const payload: MushafPagePayload = {
           page,
           edition: 'madinah-tajweed',
           svg: svgWithPolygons,
-          ayahs: parsedAyahs,
+          ayahs: alignedAyahs,
           sha256Svg: '',
           sha256Json: '',
           cached: false,
@@ -963,10 +1000,16 @@ export async function loadPageTranslationResilient(
   return payload;
 }
 
+let cachedReadingSettings: ReadingSettings | null = null;
+
 export function loadReadingSettings(): ReadingSettings {
+  if (cachedReadingSettings) return cachedReadingSettings;
   try {
     const raw = localStorage.getItem('mushaf-settings-v2');
-    if (!raw) return DEFAULT_SETTINGS;
+    if (!raw) {
+      cachedReadingSettings = DEFAULT_SETTINGS;
+      return DEFAULT_SETTINGS;
+    }
     const parsed = JSON.parse(raw) as Partial<ReadingSettings>;
     const themeId =
       parsed.themeId === 'classic-dark' || parsed.themeId === 'classic-light'
@@ -994,13 +1037,9 @@ export function loadReadingSettings(): ReadingSettings {
 
     const editionCandidate = parsed.mushafEdition;
     const mushafEdition: MushafEditionId =
-      editionCandidate === 'maknoon-hafs'
-        ? 'maknoon-hafs'
-        : editionCandidate === 'madinah-tajweed'
-        ? 'madinah-tajweed'
-        : 'madinah-clean';
+      editionCandidate === 'madinah-tajweed' ? 'madinah-tajweed' : 'madinah-clean';
 
-    return {
+    const resolved: ReadingSettings = {
       themeId,
       mushafEdition,
       zoom: parsed.zoom ?? DEFAULT_SETTINGS.zoom,
@@ -1018,13 +1057,40 @@ export function loadReadingSettings(): ReadingSettings {
         parsed.foreignTranslationEdition.trim().length > 0
           ? parsed.foreignTranslationEdition
           : DEFAULT_SETTINGS.foreignTranslationEdition,
+      glassThickness:
+        typeof parsed.glassThickness === 'number' && Number.isFinite(parsed.glassThickness)
+          ? Math.max(0.4, Math.min(2.5, parsed.glassThickness))
+          : DEFAULT_SETTINGS.glassThickness,
+      bezelWidth:
+        typeof parsed.bezelWidth === 'number' && Number.isFinite(parsed.bezelWidth)
+          ? Math.max(8, Math.min(48, parsed.bezelWidth))
+          : DEFAULT_SETTINGS.bezelWidth,
+      specularOpacity:
+        typeof parsed.specularOpacity === 'number' && Number.isFinite(parsed.specularOpacity)
+          ? Math.max(0.1, Math.min(1.5, parsed.specularOpacity))
+          : DEFAULT_SETTINGS.specularOpacity,
+      specularSaturation:
+        typeof parsed.specularSaturation === 'number' && Number.isFinite(parsed.specularSaturation)
+          ? Math.max(0.0, Math.min(1.0, parsed.specularSaturation))
+          : DEFAULT_SETTINGS.specularSaturation,
+      surfaceType:
+        parsed.surfaceType === 'pill' ||
+        parsed.surfaceType === 'lens' ||
+        parsed.surfaceType === 'chamfer' ||
+        parsed.surfaceType === 'lip'
+          ? parsed.surfaceType
+          : 'squircle',
+      draggableLensActive: Boolean(parsed.draggableLensActive),
     };
+    cachedReadingSettings = resolved;
+    return resolved;
   } catch {
     return DEFAULT_SETTINGS;
   }
 }
 
 export function saveReadingSettings(settings: ReadingSettings): void {
+  cachedReadingSettings = settings;
   try {
     localStorage.setItem('mushaf-settings-v2', JSON.stringify(settings));
   } catch {

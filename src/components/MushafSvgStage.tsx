@@ -9,7 +9,7 @@ import {
   TAP_MOVE_TOLERANCE_PX,
   type ReadingInteractionMode,
 } from '../lib/gestureEngine';
-import type {MushafWordBox} from '../lib/mushafWordLayout';
+import type {MushafWordBox, PageWordLayout} from '../lib/mushafWordLayout';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import {AyahGlassHighlightOverlay} from './AyahGlassHighlightOverlay';
 import {AyahMiniActions} from './AyahMiniActions';
@@ -74,13 +74,15 @@ interface Props {
   contextMenuPage?: number;
   interactionMode: ReadingInteractionMode;
   tasmeeMode?: boolean;
+  tasmeeTargetRange?: {surahNumber: number; startAyah: number; endAyah: number} | null;
+  wordLayoutsByPage?: Record<number, PageWordLayout>;
+  revealedWordMaxByAyah?: Record<string, number>;
   revealedAyahKeys?: Set<string>;
   errorAyahKeys?: Set<string>;
   uncertainAyahKeys?: Set<string>;
   recitedAyahKeys?: Set<string>;
   activeAyahKey?: string;
   trackedWord?: MushafWordBox | null;
-  trackedAudioLevel?: number;
   trackedGlideDurationMs?: number;
   onViewportLayoutChange: (viewport: ViewportSize, base: PageBaseLayout) => void;
   onZoomPanChange: (zoom: number, pan: PanOffset) => void;
@@ -94,6 +96,8 @@ interface Props {
 }
 
 const EMPTY_STRING_SET = new Set<string>();
+const EMPTY_WORD_LAYOUTS: Record<number, PageWordLayout> = {};
+const EMPTY_WORD_REVEAL_MAP: Record<string, number> = {};
 
 export const MushafSvgStage = memo(function MushafSvgStage({
   pageData,
@@ -112,13 +116,15 @@ export const MushafSvgStage = memo(function MushafSvgStage({
   contextMenuPage,
   interactionMode,
   tasmeeMode = false,
+  tasmeeTargetRange = null,
+  wordLayoutsByPage = EMPTY_WORD_LAYOUTS,
+  revealedWordMaxByAyah = EMPTY_WORD_REVEAL_MAP,
   revealedAyahKeys = EMPTY_STRING_SET,
   errorAyahKeys = EMPTY_STRING_SET,
   uncertainAyahKeys = EMPTY_STRING_SET,
   recitedAyahKeys = EMPTY_STRING_SET,
   activeAyahKey,
   trackedWord = null,
-  trackedAudioLevel = 0,
   trackedGlideDurationMs = 145,
   onViewportLayoutChange,
   onZoomPanChange,
@@ -1033,7 +1039,29 @@ export const MushafSvgStage = memo(function MushafSvgStage({
             }}
             className="mushaf-gpu-layer absolute top-0 left-0"
           >
-            <MushafSvgMarkup svgHtml={svgHtml} className="w-full h-full" />
+            <div className="relative w-full h-full">
+              <MushafSvgMarkup svgHtml={svgHtml} className="w-full h-full" />
+              {targetPayload &&
+                (tasmeeMode ||
+                  errorAyahKeys.size > 0 ||
+                  uncertainAyahKeys.size > 0 ||
+                  recitedAyahKeys.size > 0 ||
+                  Boolean(activeAyahKey)) && (
+                  <TasmeeSvgMaskOverlay
+                    payload={targetPayload}
+                    theme={theme}
+                    tasmeeMode={tasmeeMode}
+                    tasmeeTargetRange={tasmeeTargetRange}
+                    wordLayout={wordLayoutsByPage[targetPayload.page] ?? null}
+                    revealedWordMaxByAyah={revealedWordMaxByAyah}
+                    revealedAyahKeys={revealedAyahKeys}
+                    errorAyahKeys={errorAyahKeys}
+                    uncertainAyahKeys={uncertainAyahKeys}
+                    recitedAyahKeys={recitedAyahKeys}
+                    activeAyahKey={activeAyahKey}
+                  />
+                )}
+            </div>
           </div>
         ) : (
           <div
@@ -1211,6 +1239,9 @@ export const MushafSvgStage = memo(function MushafSvgStage({
                       payload={rightPagePayload}
                       theme={theme}
                       tasmeeMode={tasmeeMode}
+                      tasmeeTargetRange={tasmeeTargetRange}
+                      wordLayout={wordLayoutsByPage[rightPagePayload.page] ?? null}
+                      revealedWordMaxByAyah={revealedWordMaxByAyah}
                       revealedAyahKeys={revealedAyahKeys}
                       errorAyahKeys={errorAyahKeys}
                       uncertainAyahKeys={uncertainAyahKeys}
@@ -1239,9 +1270,8 @@ export const MushafSvgStage = memo(function MushafSvgStage({
                       viewBox={rightViewBox}
                       theme={theme}
                       performanceProfile={performanceProfile}
-                      audioLevel={trackedAudioLevel}
                       glideDurationMs={trackedGlideDurationMs}
-                      clipToPage
+                      clipToPage={true}
                     />
                   )}
                 </div>
@@ -1277,6 +1307,9 @@ export const MushafSvgStage = memo(function MushafSvgStage({
                       payload={leftPagePayload}
                       theme={theme}
                       tasmeeMode={tasmeeMode}
+                      tasmeeTargetRange={tasmeeTargetRange}
+                      wordLayout={wordLayoutsByPage[leftPagePayload.page] ?? null}
+                      revealedWordMaxByAyah={revealedWordMaxByAyah}
                       revealedAyahKeys={revealedAyahKeys}
                       errorAyahKeys={errorAyahKeys}
                       uncertainAyahKeys={uncertainAyahKeys}
@@ -1305,9 +1338,8 @@ export const MushafSvgStage = memo(function MushafSvgStage({
                       viewBox={leftViewBox}
                       theme={theme}
                       performanceProfile={performanceProfile}
-                      audioLevel={trackedAudioLevel}
                       glideDurationMs={trackedGlideDurationMs}
-                      clipToPage
+                      clipToPage={true}
                     />
                   )}
                 </div>
@@ -1413,6 +1445,9 @@ export const MushafSvgStage = memo(function MushafSvgStage({
                   payload={pageData}
                   theme={theme}
                   tasmeeMode={tasmeeMode}
+                  tasmeeTargetRange={tasmeeTargetRange}
+                  wordLayout={wordLayoutsByPage[pageData.page] ?? null}
+                  revealedWordMaxByAyah={revealedWordMaxByAyah}
                   revealedAyahKeys={revealedAyahKeys}
                   errorAyahKeys={errorAyahKeys}
                   uncertainAyahKeys={uncertainAyahKeys}
@@ -1435,9 +1470,8 @@ export const MushafSvgStage = memo(function MushafSvgStage({
                 viewBox={viewBox}
                 theme={theme}
                 performanceProfile={performanceProfile}
-                audioLevel={trackedAudioLevel}
                 glideDurationMs={trackedGlideDurationMs}
-                clipToPage={false}
+                clipToPage={true}
               />
             </div>
           </div>

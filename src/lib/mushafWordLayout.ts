@@ -24,6 +24,8 @@ export interface MushafWordBox {
   norm: string;
   expanded: string;
   rect: AyahGlassRect;
+  lineRect?: AyahGlassRect;
+  fullLineRect?: AyahGlassRect;
 }
 
 export interface PageWordLayout {
@@ -58,17 +60,34 @@ export function estimateArabicWordWeight(word: string): number {
 }
 
 /**
- * Trims the verse-end medallion (ayah.x, ayah.y) cleanly from the left edge of the final line rectangle.
+ * Computes proportional verse-end medallion horizontal radius in SVG coordinates
+ * across Madinah Clean and Madinah Tajweed (including pages 1-2).
  */
-function trimMedallionFromFinalRect(ayah: RawAyahEntry, rect: AyahGlassRect): AyahGlassRect {
+export function resolveMedallionRadius(lineHeight: number): number {
+  const safeH = Number.isFinite(lineHeight) && lineHeight > 0 ? lineHeight : 34;
+  return Math.max(6.2, Math.min(10.5, safeH * 0.28));
+}
+
+/**
+ * Trims the verse-end medallion (ayah.x, ayah.y) cleanly from the left edge of the final line rectangle
+ * so verse numbers remain 100% visible across all Mushaf editions and themes.
+ */
+export function trimMedallionFromFinalRect(ayah: RawAyahEntry, rect: AyahGlassRect): AyahGlassRect {
   const medNearLeft =
     Number.isFinite(ayah.x) &&
+    Number.isFinite(ayah.y) &&
+    (ayah.x > 0 || ayah.y > 0) &&
     ayah.x >= rect.x - 6 &&
-    ayah.x <= rect.x + rect.width * 0.6 &&
-    Math.abs(ayah.y - (rect.y + rect.height / 2)) <= rect.height * 0.85;
+    ayah.x <= rect.x + rect.width - 4 &&
+    ayah.y >= rect.y - 6 &&
+    ayah.y <= rect.y + rect.height + 6;
   if (!medNearLeft) return rect;
-  const trimmedLeft = Math.min(rect.x + rect.width - 14, Math.max(rect.x, ayah.x + 8.5));
-  const trimmedW = Math.max(14, rect.x + rect.width - trimmedLeft);
+  const medRadius = resolveMedallionRadius(rect.height);
+  const trimmedLeft = Math.min(
+    rect.x + rect.width - 8,
+    Math.max(rect.x, ayah.x + medRadius)
+  );
+  const trimmedW = Math.max(8, rect.x + rect.width - trimmedLeft);
   return {
     ...rect,
     x: trimmedLeft,
@@ -77,10 +96,10 @@ function trimMedallionFromFinalRect(ayah: RawAyahEntry, rect: AyahGlassRect): Ay
 }
 
 /**
- * Splits tall polygons (such as page 1 Ayah 1:7 spanning 3 lines inside one polygon)
- * into approximate horizontal lines synchronously so initial layout is already line-aware.
+ * Splits tall polygons into horizontal line rectangles synchronously WITHOUT trimming the verse medallion,
+ * used by Tasmee masking to cover full lines including verse numbers.
  */
-function normalizeAyahLineRectsSynchronous(ayah: RawAyahEntry): AyahGlassRect[] {
+export function normalizeAyahLineRectsUntrimmed(ayah: RawAyahEntry): AyahGlassRect[] {
   const rawRects = getAyahGlassRects(ayah.polygon).sort((a, b) => a.y - b.y);
   if (rawRects.length === 0) return [];
 
@@ -100,7 +119,15 @@ function normalizeAyahLineRectsSynchronous(ayah: RawAyahEntry): AyahGlassRect[] 
       expanded.push(rect);
     }
   }
+  return expanded;
+}
 
+/**
+ * Splits tall polygons (such as page 1 Ayah 1:7 spanning 3 lines inside one polygon)
+ * into approximate horizontal lines synchronously so initial layout is already line-aware.
+ */
+export function normalizeAyahLineRectsSynchronous(ayah: RawAyahEntry): AyahGlassRect[] {
+  const expanded = normalizeAyahLineRectsUntrimmed(ayah);
   return expanded.map((rect, idx) =>
     idx === expanded.length - 1 ? trimMedallionFromFinalRect(ayah, rect) : rect
   );
@@ -152,6 +179,33 @@ function distributeWordsAcrossLines(
 }
 
 /**
+ * quran-uthmani prepends Basmalah (4 tokens) to Ayah 1 of all Surahs except 1 & 9,
+ * while Mushaf SVG renders Basmalah in its own header above Ayah 1's polygon.
+ */
+export function stripPrependedBasmalahTokens(
+  surahNumber: number,
+  ayahNumber: number,
+  tokens: string[]
+): string[] {
+  if (surahNumber === 1 || surahNumber === 9 || ayahNumber !== 1 || tokens.length <= 4) {
+    return tokens;
+  }
+  const n0 = normalizeQuranicWord(tokens[0]);
+  const n1 = normalizeQuranicWord(tokens[1]);
+  const n2 = normalizeQuranicWord(tokens[2]);
+  const n3 = normalizeQuranicWord(tokens[3]);
+  if (
+    n0 === 'بسم' &&
+    n1 === 'الله' &&
+    (n2 === 'الرحمن' || n2 === 'الرحمٰن') &&
+    n3 === 'الرحيم'
+  ) {
+    return tokens.slice(4);
+  }
+  return tokens;
+}
+
+/**
  * Splits a single Ayah's words across its ordered line rectangles [rect_0..rect_{L-1}].
  */
 function buildEstimatedAyahWordBoxes({
@@ -165,14 +219,18 @@ function buildEstimatedAyahWordBoxes({
   ayahText: string;
   startingGlobalIdx: number;
 }): {words: MushafWordBox[]; lineRects: AyahGlassRect[]} {
-  const lineRects = normalizeAyahLineRectsSynchronous(ayah);
+  const untrimmedRects = normalizeAyahLineRectsUntrimmed(ayah);
+  const lineRects = untrimmedRects.map((rect, idx) =>
+    idx === untrimmedRects.length - 1 ? trimMedallionFromFinalRect(ayah, rect) : rect
+  );
   if (lineRects.length === 0) return {words: [], lineRects: []};
 
-  const tokens = ayahText
+  const rawTokens = ayahText
     .trim()
     .split(/\s+/)
     .map((t) => t.trim())
     .filter((t) => normalizeQuranicWord(t).length > 0);
+  const tokens = stripPrependedBasmalahTokens(ayah.surahNumber, ayah.ayahNumber, rawTokens);
 
   if (tokens.length === 0) return {words: [], lineRects};
 
@@ -222,6 +280,8 @@ function buildEstimatedAyahWordBoxes({
           height: boxH,
           rx: Math.min(8, boxH * 0.32),
         },
+        lineRect: lr,
+        fullLineRect: untrimmedRects[l] ?? lr,
       });
 
       cursorRightX = leftX;
@@ -700,7 +760,7 @@ export async function refinePageWordLayoutWithSvgInk(
     return estimated;
   }
 
-  const cacheKey = `${payload.page}:${payload.sha256Svg || estimated.words.length}`;
+  const cacheKey = `${payload.edition ?? 'clean'}:${payload.page}:${payload.sha256Svg || estimated.words.length}`;
   const hit = inkRefinedCache.get(cacheKey);
   if (hit) return hit;
 
@@ -777,8 +837,11 @@ export async function refinePageWordLayoutWithSvgInk(
       );
 
       const lineScans = trimmedLines
-        .map((lr) => scanLineInkProfile(lr, vb, scale, imgData, canvasW, canvasH))
-        .filter((s): s is LineInkScan => s !== null);
+        .map((lr, idx) => {
+          const scan = scanLineInkProfile(lr, vb, scale, imgData, canvasW, canvasH);
+          return scan ? {scan, fullRect: visualLineRects[idx] ?? lr} : null;
+        })
+        .filter((s): s is {scan: LineInkScan; fullRect: AyahGlassRect} => s !== null);
 
       if (lineScans.length === 0) {
         refinedWords.push(...ayahWords);
@@ -789,14 +852,14 @@ export async function refinePageWordLayoutWithSvgInk(
       // Allocate words across lines using REAL measured active ink width on each line
       const lineBuckets = distributeWordsAcrossLines(
         weights,
-        lineScans.map((s) => s.inkActiveWidth)
+        lineScans.map((s) => s.scan.inkActiveWidth)
       );
 
       for (let l = 0; l < lineScans.length; l++) {
         const indices = lineBuckets[l];
         if (indices.length === 0) continue;
 
-        const scan = lineScans[l];
+        const {scan, fullRect} = lineScans[l];
         const subWeights = indices.map((idx) => weights[idx]);
         const boxes = alignLineWordsByDp(scan, subWeights, vb, scale);
 
@@ -818,6 +881,8 @@ export async function refinePageWordLayoutWithSvgInk(
               height: boxH,
               rx: Math.min(8, boxH * 0.34),
             },
+            lineRect: scan.rect,
+            fullLineRect: fullRect,
           });
         }
       }

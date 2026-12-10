@@ -10,6 +10,7 @@ import {
   compareQuranicPosition,
   createProgressBookmark,
   findFurthestBookmarkId,
+  normalizeTasmeeAyahRange,
   resolveTargetPageForSurahAyah,
   searchSurahs,
 } from '../src/lib/bookmarks.ts';
@@ -78,7 +79,25 @@ import {
   AUTO_SCROLL_SPEED_OPTIONS,
   getAutoScrollPxPerSec,
 } from '../src/components/AutoScrollPill.tsx';
-import {resolveTasmeeBadgePosition} from '../src/components/TasmeeSvgMaskOverlay.tsx';
+import {
+  computeTasmeeMaskRectsForAyah,
+  isAyahInTasmeeRange,
+  resolveTasmeeBadgePosition,
+} from '../src/components/TasmeeSvgMaskOverlay.tsx';
+import {
+  buildEstimatedPageWordLayout,
+  resolveMedallionRadius,
+  stripPrependedBasmalahTokens,
+} from '../src/lib/mushafWordLayout.ts';
+import {
+  alignAyahsForTajweedPage,
+  TAJWEED_FATIHAT_OFFSET_X,
+  TAJWEED_FATIHAT_OFFSET_Y,
+} from '../src/lib/mushafStore.ts';
+import {
+  buildQuranSearchIndex,
+  searchQuranAyahs,
+} from '../src/lib/quranSearch.ts';
 import {parseTajweedTaggedText, stripTajweedTags} from '../src/lib/tajweedParser.ts';
 import {computeReadingMotivation} from '../src/lib/readingMotivation.ts';
 import {
@@ -739,13 +758,11 @@ test('TajweedParser parses nested quran-tajweed annotations cleanly without leav
   assert.ok(!stripped.includes('[') && !stripped.includes(']'));
 });
 
-test('MUSHAF_EDITIONS exposes Clean SVG, Maknoon Hafs, and Madinah Tajweed editions', () => {
-  assert.equal(MUSHAF_EDITIONS.length, 3);
+test('MUSHAF_EDITIONS exposes Clean SVG and Madinah Tajweed editions', () => {
+  assert.equal(MUSHAF_EDITIONS.length, 2);
   assert.equal(MUSHAF_EDITIONS[0].id, 'madinah-clean');
-  assert.equal(MUSHAF_EDITIONS[1].id, 'maknoon-hafs');
-  assert.equal(MUSHAF_EDITIONS[2].id, 'madinah-tajweed');
+  assert.equal(MUSHAF_EDITIONS[1].id, 'madinah-tajweed');
   assert.equal(getMushafEditionMeta('madinah-clean').svgSource, 'hafs');
-  assert.equal(getMushafEditionMeta('maknoon-hafs').svgSource, 'maknoon');
   assert.equal(getMushafEditionMeta('madinah-tajweed').svgSource, 'hafs-tajweed');
 });
 
@@ -937,7 +954,7 @@ test('MacGenie builds soft-cornered S-funnel polygon with continuous shadow hand
   assert.equal(openFrame.filter, 'none');
   assert.equal(openFrame.opacity, 1);
 
-  // 2. Mid-transition (progress = 0.55) produces a smooth 42-vertex S-funnel + active drop-shadow
+  // 2. Mid-transition (progress = 0.55) produces a smooth 22-vertex S-funnel + active drop-shadow
   const midSettings = computeGenieFrame({
     progress: 0.55,
     anchorEdge: 'bottom',
@@ -946,7 +963,7 @@ test('MacGenie builds soft-cornered S-funnel polygon with continuous shadow hand
   });
   assert.ok(midSettings.clipPath.startsWith('polygon('));
   const vertexMatches = midSettings.clipPath.match(/%/g);
-  assert.equal(vertexMatches?.length, 84); // 42 vertices * (x% + y%)
+  assert.equal(vertexMatches?.length, 44); // 22 vertices * (x% + y%)
   assert.ok(midSettings.transform.includes('translate3d('));
   assert.ok(midSettings.transformOrigin.startsWith(`${(DOCK_FALLBACK_ANCHOR_X.settings * 100).toFixed(1)}% 100%`));
   assert.ok(midSettings.filter.startsWith('drop-shadow('));
@@ -1022,7 +1039,7 @@ test('Onboarding confirmation and Restart strings are cleanly localized across a
     assert.ok(locale.settings.restartIntroBtn.trim().length > 0);
     assert.ok(locale.settings.advancedBtn.trim().length > 0);
     assert.ok(locale.settings.advancedTitle.trim().length > 0);
-    assert.ok(locale.settings.maknoonMushafTitle.trim().length > 0);
+    assert.ok(locale.settings.cleanMushafTitle.trim().length > 0);
     assert.ok(locale.settings.tajweedMushafTitle.trim().length > 0);
     assert.ok(locale.settings.tajweedMushafDesc.trim().length > 0);
     assert.ok(locale.settings.tajweedLegendTitle.trim().length > 0);
@@ -1043,7 +1060,228 @@ test('Tajweed letter colorizer tags glyphs with data-tj and sets madinah-tajweed
   assert.ok(colored.includes('data-tj="madd_long"'));
 });
 
+test('Madinah Tajweed Page 1-2 aligns kfqc Ayah polygons into letters SVG viewBox while preserving Page 3+', () => {
+  const samplePage1 = [
+    {
+      surahNumber: 1,
+      ayahNumber: 1,
+      x: 66.48,
+      y: 34.46,
+      polygon: '181.08,18.31 57.54,18.31 57.54,48.94 181.08,48.94',
+    },
+  ];
+  const aligned1 = alignAyahsForTajweedPage(1, samplePage1);
+  assert.equal(aligned1.length, 1);
+  assert.ok(Math.abs(aligned1[0].x - (66.48 + TAJWEED_FATIHAT_OFFSET_X)) < 0.02);
+  assert.ok(Math.abs(aligned1[0].y - (34.46 + TAJWEED_FATIHAT_OFFSET_Y)) < 0.02);
 
+  const subpaths1 = parsePolygonSubpaths(aligned1[0].polygon);
+  assert.equal(subpaths1.length, 1);
+  assert.ok(Math.abs(subpaths1[0][0].x - (181.08 + TAJWEED_FATIHAT_OFFSET_X)) < 0.02);
+  assert.ok(Math.abs(subpaths1[0][0].y - (18.31 + TAJWEED_FATIHAT_OFFSET_Y)) < 0.02);
 
+  const aligned2 = alignAyahsForTajweedPage(2, samplePage1);
+  assert.ok(aligned2[0].y > 200);
 
+  const page3Unchanged = alignAyahsForTajweedPage(3, samplePage1);
+  assert.deepEqual(page3Unchanged, samplePage1);
+
+  const vb = parseViewBox('<svg data-edition="madinah-tajweed" viewBox="0 0 345 550"></svg>', 1, aligned1);
+  assert.ok(vb.minY <= 118);
+  assert.ok(vb.minY + vb.height >= subpaths1[0][2].y);
+
+  // Clean Madinah page 1 behavior remains independent of madinah-tajweed header inclusion
+  const cleanVb = parseViewBox('<svg viewBox="-53.31 -198.48 345 550"></svg>', 1, samplePage1);
+  assert.ok(cleanVb.minY < 0);
+});
+
+test('Tasmee Ayah range normalizer and mask filter handle optional bounds, Arabic digits, and multi-surah pages', () => {
+  // Both empty -> whole Surah
+  const whole = normalizeTasmeeAyahRange({surahNumber: 1, startInput: '', endInput: ''});
+  assert.equal(whole.surahNumber, 1);
+  assert.equal(whole.startAyah, 1);
+  assert.equal(whole.endAyah, 7);
+  assert.equal(whole.isWholeSurah, true);
+  assert.equal(whole.startPage, 1);
+
+  // Start only -> start..maxAyah
+  const startOnly = normalizeTasmeeAyahRange({surahNumber: 2, startInput: '٢٥٥', endInput: ''});
+  assert.equal(startOnly.startAyah, 255);
+  assert.equal(startOnly.endAyah, 286);
+  assert.equal(startOnly.startPage, resolveTargetPageForSurahAyah(2, 255));
+  assert.equal(startOnly.isWholeSurah, false);
+
+  // End only -> 1..end
+  const endOnly = normalizeTasmeeAyahRange({surahNumber: 2, startInput: null, endInput: '٥'});
+  assert.equal(endOnly.startAyah, 1);
+  assert.equal(endOnly.endAyah, 5);
+  assert.equal(endOnly.totalAyahs, 5);
+
+  // Swapped bounds -> automatically ordered
+  const swapped = normalizeTasmeeAyahRange({surahNumber: 18, startInput: '20', endInput: '10'});
+  assert.equal(swapped.startAyah, 10);
+  assert.equal(swapped.endAyah, 20);
+  assert.equal(swapped.totalAyahs, 11);
+
+  // Range filter isolates targeted Surah & Ayahs on shared pages
+  const range = {surahNumber: 113, startAyah: 1, endAyah: 5};
+  assert.equal(isAyahInTasmeeRange({surahNumber: 113, ayahNumber: 3}, range), true);
+  assert.equal(isAyahInTasmeeRange({surahNumber: 112, ayahNumber: 1}, range), false);
+  assert.equal(isAyahInTasmeeRange({surahNumber: 114, ayahNumber: 1}, range), false);
+  assert.equal(isAyahInTasmeeRange({surahNumber: 112, ayahNumber: 1}, null), true);
+});
+
+test('Quran Ayah text search matches Uthmani verses across standard Arabic queries with page numbers', () => {
+  const index = buildQuranSearchIndex([
+    {s: 1, a: 1, w: ['بِسْمِ', 'ٱللَّهِ', 'ٱلرَّحْمَـٰنِ', 'ٱلرَّحِيمِ']},
+    {s: 2, a: 3, w: ['ٱلَّذِينَ', 'يُؤْمِنُونَ', 'بِٱلْغَيْبِ', 'وَيُقِيمُونَ', 'ٱلصَّلَوٰةَ']},
+    {s: 2, a: 284, w: ['لِّلَّهِ', 'مَا', 'فِى', 'ٱلسَّمَـٰوَٰتِ', 'وَمَا', 'فِى', 'ٱلْأَرْضِ']},
+  ]);
+
+  const rahmanHits = searchQuranAyahs(index, 'الرحمن');
+  assert.equal(rahmanHits.total, 1);
+  assert.equal(rahmanHits.results[0].surahNumber, 1);
+  assert.equal(rahmanHits.results[0].ayahNumber, 1);
+  assert.equal(rahmanHits.results[0].page, 1);
+
+  const salahHits = searchQuranAyahs(index, 'يقيمون الصلاة');
+  assert.equal(salahHits.total, 1);
+  assert.equal(salahHits.results[0].surahNumber, 2);
+  assert.equal(salahHits.results[0].ayahNumber, 3);
+  assert.equal(salahHits.results[0].page, 2);
+
+  const samawatHits = searchQuranAyahs(index, 'السماوات');
+  assert.equal(samawatHits.total, 1);
+  assert.equal(samawatHits.results[0].surahNumber, 2);
+  assert.equal(samawatHits.results[0].ayahNumber, 284);
+  assert.equal(samawatHits.results[0].page, 49);
+});
+
+test('Basmalah stripping aligns Surah 68 Ayah 1 word boxes directly to ن والقلم without shifting', () => {
+  const qalamTokens = ['بِسْمِ', 'ٱللَّهِ', 'ٱلرَّحْمَٰنِ', 'ٱلرَّحِيمِ', 'نٓ', 'وَٱلْقَلَمِ', 'وَمَا', 'يَسْطُرُونَ'];
+  const stripped = stripPrependedBasmalahTokens(68, 1, qalamTokens);
+  assert.deepEqual(stripped, ['نٓ', 'وَٱلْقَلَمِ', 'وَمَا', 'يَسْطُرُونَ']);
+
+  // Surah 1 keeps Basmalah (it IS Ayah 1:1) and Surah 9 has no Basmalah
+  const fatiha = stripPrependedBasmalahTokens(1, 1, ['بِسْمِ', 'ٱللَّهِ', 'ٱلرَّحْمَٰنِ', 'ٱلرَّحِيمِ']);
+  assert.equal(fatiha.length, 4);
+
+  const tawbah = stripPrependedBasmalahTokens(9, 1, ['بَرَآءَةٌۭ', 'مِّنَ', 'ٱللَّهِ']);
+  assert.equal(tawbah.length, 3);
+});
+
+test('Tasmee rectangular background masks cover full Ayahs + medallions cleanly and peel away word-by-word RTL', () => {
+  const payload = {
+    page: 564,
+    svg: '<svg viewBox="0 0 345 550"></svg>',
+    sha256Svg: '',
+    sha256Json: '',
+    ayahs: [
+      {
+        surahNumber: 68,
+        ayahNumber: 1,
+        x: 203.33,
+        y: 278.53,
+        polygon: 'M 193.0 257.0 L 341.25 257.0 L 341.25 291.0 L 193.0 291.0 Z',
+      },
+      {
+        surahNumber: 68,
+        ayahNumber: 2,
+        x: 40.31,
+        y: 278.38,
+        polygon: 'M 30.38 257.0 L 193.0 257.0 L 193.0 291.0 L 30.38 291.0 Z',
+      },
+      // Simulate Surah Al-Mulk adjacent-line geometry where Ayah 10's medallion sits just above Ayah 12's line
+      {
+        surahNumber: 67,
+        ayahNumber: 10,
+        x: 282.4,
+        y: 495.8,
+        polygon: 'M 271.0 476.3 L 341.3 476.3 L 341.3 510.0 L 271.0 510.0 Z',
+      },
+      {
+        surahNumber: 67,
+        ayahNumber: 12,
+        x: 16.2,
+        y: 531.8,
+        polygon: 'M 0.0 508.0 L 341.3 508.0 L 341.3 550.0 L 0.0 550.0 Z',
+      },
+    ],
+  };
+
+  const layout = buildEstimatedPageWordLayout(payload, [
+    {
+      globalNumber: 5272,
+      surahNumber: 68,
+      surahName: 'القلم',
+      ayahNumber: 1,
+      text: 'بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ نٓ ۚ وَٱلْقَلَمِ وَمَا يَسْطُرُونَ',
+      tafsirMuyassar: '',
+    },
+    {
+      globalNumber: 5273,
+      surahNumber: 68,
+      surahName: 'القلم',
+      ayahNumber: 2,
+      text: 'مَآ أَنتَ بِنِعْمَةِ رَبِّكَ بِمَجْنُونٍۢ',
+      tafsirMuyassar: '',
+    },
+  ]);
+
+  const ayah1Words = layout.words.filter((w) => w.ayahKey === '68:1');
+  assert.equal(ayah1Words.length, 4);
+  assert.equal(ayah1Words[0].norm, 'ن');
+
+  const medRadius = resolveMedallionRadius(34);
+
+  // Before speaking any word -> whole Ayah AND verse medallion (x = 203.33) are completely hidden
+  const unrevealedMasks = computeTasmeeMaskRectsForAyah({
+    ayah: payload.ayahs[0],
+    ayahWords: ayah1Words,
+    revealedMaxWordIdx: -1,
+  });
+  assert.equal(unrevealedMasks.length, 1);
+  assert.ok(unrevealedMasks[0].x <= 203.33 - medRadius);
+  const fullRight = unrevealedMasks[0].x + unrevealedMasks[0].width;
+  assert.ok(fullRight >= 341.0);
+
+  // Glass moves onto word 0 ("نٓ") -> mask peels RTL from the right edge, words 1..3 + medallion stay hidden
+  const afterWord0 = computeTasmeeMaskRectsForAyah({
+    ayah: payload.ayahs[0],
+    ayahWords: ayah1Words,
+    revealedMaxWordIdx: 0,
+  });
+  assert.equal(afterWord0.length, 1);
+  assert.ok(afterWord0[0].x + afterWord0[0].width < fullRight);
+  assert.ok(afterWord0[0].x <= 203.33 - medRadius);
+
+  // Glass moves onto word 1 -> mask shrinks even further
+  const afterWord1 = computeTasmeeMaskRectsForAyah({
+    ayah: payload.ayahs[0],
+    ayahWords: ayah1Words,
+    revealedMaxWordIdx: 1,
+  });
+  assert.equal(afterWord1.length, 1);
+  assert.ok(afterWord1[0].x + afterWord1[0].width < afterWord0[0].x + afterWord0[0].width);
+
+  // Glass reaches final word (word 3) -> entire mask (words + medallion) disappears cleanly
+  const afterFinalWord = computeTasmeeMaskRectsForAyah({
+    ayah: payload.ayahs[0],
+    ayahWords: ayah1Words,
+    revealedMaxWordIdx: 3,
+  });
+  assert.equal(afterFinalWord.length, 0);
+
+  // Next-page / unlayouted fallback covers full width without adjacent-line medallions carving holes
+  const mulk12Masks = computeTasmeeMaskRectsForAyah({
+    ayah: payload.ayahs[3],
+    revealedMaxWordIdx: -1,
+  });
+  assert.equal(mulk12Masks.length, 1);
+  assert.ok(mulk12Masks[0].x <= 0.5);
+  assert.ok(mulk12Masks[0].x + mulk12Masks[0].width >= 341.0);
+
+  // Maknoon scale proportionally reduces medallion clearance
+  assert.ok(resolveMedallionRadius(25) < resolveMedallionRadius(34));
+});
 

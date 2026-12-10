@@ -128,3 +128,57 @@ export function searchSurahs(query: string): SurahInfo[] {
     );
   });
 }
+
+/**
+ * Resolves Surah + optional Start/End Ayah numbers cleanly into valid [1..ayahCount] bounds
+ * so users can choose whole Surah (both empty), start-only, end-only, or explicit range.
+ */
+export function normalizeTasmeeAyahRange(params: {
+  surahNumber: number;
+  startInput?: string | number | null;
+  endInput?: string | number | null;
+}): {
+  surahNumber: number;
+  startAyah: number;
+  endAyah: number;
+  totalAyahs: number;
+  startPage: number;
+  isWholeSurah: boolean;
+} {
+  const clampedSurah = Math.max(1, Math.min(114, Math.trunc(params.surahNumber || 1)));
+  const surah = getSurah(clampedSurah) ?? mushafIndex.surahs[0];
+  const maxAyah = surah.ayahCount;
+
+  const parseOptional = (val?: string | number | null): number | null => {
+    if (val === null || val === undefined) return null;
+    if (typeof val === 'number') {
+      return Number.isFinite(val) && val >= 1 ? Math.trunc(val) : null;
+    }
+    const ascii = String(val)
+      .trim()
+      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660));
+    if (!ascii) return null;
+    const n = Number.parseInt(ascii, 10);
+    return Number.isFinite(n) && n >= 1 ? n : null;
+  };
+
+  const rawStart = parseOptional(params.startInput);
+  const rawEnd = parseOptional(params.endInput);
+
+  let startAyah = rawStart !== null ? Math.min(maxAyah, Math.max(1, rawStart)) : 1;
+  let endAyah = rawEnd !== null ? Math.min(maxAyah, Math.max(1, rawEnd)) : maxAyah;
+  if (startAyah > endAyah) {
+    const tmp = startAyah;
+    startAyah = endAyah;
+    endAyah = tmp;
+  }
+
+  return {
+    surahNumber: surah.number,
+    startAyah,
+    endAyah,
+    totalAyahs: endAyah - startAyah + 1,
+    startPage: resolveTargetPageForSurahAyah(surah.number, startAyah),
+    isWholeSurah: startAyah === 1 && endAyah === maxAyah,
+  };
+}

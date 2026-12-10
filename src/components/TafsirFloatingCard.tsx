@@ -1,6 +1,6 @@
 import {X} from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
-import {useEffect, useState} from 'react';
+import {memo, useEffect, useState} from 'react';
 import {getAppStrings, type AppStrings} from '../lib/i18n';
 import {IOS_SCRIM_TRANSITION} from '../lib/iosMotion';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
@@ -27,7 +27,7 @@ interface Props {
   onClose: () => void;
 }
 
-export function TafsirFloatingCard({
+export const TafsirFloatingCard = memo(function TafsirFloatingCard({
   page,
   ayah,
   performanceProfile,
@@ -112,7 +112,7 @@ export function TafsirFloatingCard({
           exit={{opacity: 0}}
           transition={IOS_SCRIM_TRANSITION}
           style={{backgroundColor: LIQUID_GLASS.scrimBg}}
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-6"
+          className="fixed inset-0 z-50 pointer-events-auto flex items-end sm:items-center justify-center p-3 sm:p-6"
           onClick={onClose}
         >
           <GenieMotionBox
@@ -128,6 +128,7 @@ export function TafsirFloatingCard({
               performanceProfile={performanceProfile}
               tier="frosted"
               cornerRadius={28}
+              active={Boolean(ayah)}
             />
 
         <div className="relative z-10 p-5 space-y-4 overflow-y-auto liquid-glass-scroll">
@@ -207,4 +208,4 @@ export function TafsirFloatingCard({
       )}
     </AnimatePresence>
   );
-}
+});

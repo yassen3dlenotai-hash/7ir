@@ -1,4 +1,10 @@
-import {useMemo} from 'react';
+import {useId, useMemo} from 'react';
+import {
+  normalizeAyahLineRectsUntrimmed,
+  resolveMedallionRadius,
+  type MushafWordBox,
+  type PageWordLayout,
+} from '../lib/mushafWordLayout';
 import {
   formatViewBoxString,
   getAyahGlassRects,
@@ -6,16 +12,36 @@ import {
   type AyahGlassRect,
 } from '../lib/polygonUtils';
 import {
-  toArabicIndic,
   type MushafPagePayload,
   type MushafThemeConfig,
   type RawAyahEntry,
 } from '../types/mushaf';
 
+export interface TasmeeTargetRange {
+  surahNumber: number;
+  startAyah: number;
+  endAyah: number;
+}
+
+export function isAyahInTasmeeRange(
+  ayah: Pick<RawAyahEntry, 'surahNumber' | 'ayahNumber'>,
+  range?: TasmeeTargetRange | null
+): boolean {
+  if (!range) return true;
+  return (
+    ayah.surahNumber === range.surahNumber &&
+    ayah.ayahNumber >= range.startAyah &&
+    ayah.ayahNumber <= range.endAyah
+  );
+}
+
 interface Props {
   payload: MushafPagePayload;
   theme: MushafThemeConfig;
   tasmeeMode?: boolean;
+  tasmeeTargetRange?: TasmeeTargetRange | null;
+  wordLayout?: PageWordLayout | null;
+  revealedWordMaxByAyah?: Record<string, number>;
   revealedAyahKeys?: Set<string>;
   errorAyahKeys?: Set<string>;
   uncertainAyahKeys?: Set<string>;
@@ -25,8 +51,7 @@ interface Props {
 
 /**
  * Resolves the exact center coordinates of the Mushaf's verse-end medallion (﴿١٣﴾)
- * so the veiled Ayah number badge appears in the exact position of the original Mushaf ornament
- * (at the RTL end of the Ayah, never duplicated at the start).
+ * at the RTL end of the Ayah.
  */
 export function resolveTasmeeBadgePosition(
   ayah: Pick<RawAyahEntry, 'x' | 'y'>,
@@ -43,72 +68,294 @@ export function resolveTasmeeBadgePosition(
   };
 }
 
-const EMPTY_SET = new Set<string>();
+export interface TasmeeMaskRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function includeMedallionBounds(
+  leftEdge: number,
+  top: number,
+  bottom: number,
+  ayah: Pick<RawAyahEntry, 'x' | 'y'>,
+  lineHeight: number
+): {leftEdge: number; top: number; bottom: number} {
+  if (!Number.isFinite(ayah.x) || !Number.isFinite(ayah.y) || (ayah.x <= 0 && ayah.y <= 0)) {
+    return {leftEdge, top, bottom};
+  }
+  const medR = resolveMedallionRadius(lineHeight);
+  const medRY = Math.max(7.5, Math.min(13.5, lineHeight * 0.36));
+  const nearVertically = ayah.y >= top - 8 && ayah.y <= bottom + 8;
+  if (!nearVertically) {
+    return {leftEdge, top, bottom};
+  }
+  return {
+    leftEdge: Math.min(leftEdge, ayah.x - medR - 2.2),
+    top: Math.min(top, ayah.y - medRY),
+    bottom: Math.max(bottom, ayah.y + medRY),
+  };
+}
 
 /**
- * Overlays 100%-opaque Tasmee' memorization masks over unrecited Ayahs on SVG Mushaf pages,
- * draws crisp underlines beneath Ayahs containing recitation discrepancies,
- * and draws dashed sky-blue underlines beneath uncertain ("غير واضح") Ayahs.
+ * Computes clean rectangular background-matched masks for all unrevealed words of a single Ayah,
+ * hiding every unrecited word and verse number medallion, and peeling away word-by-word RTL
+ * strictly as the moving liquid glass touches each word.
+ */
+export function computeTasmeeMaskRectsForAyah(params: {
+  ayah: RawAyahEntry;
+  ayahWords?: MushafWordBox[];
+  revealedMaxWordIdx: number;
+}): TasmeeMaskRect[] {
+  const {ayah, ayahWords, revealedMaxWordIdx} = params;
+  if (revealedMaxWordIdx === Infinity) return [];
+
+  const untrimmedLineRects = normalizeAyahLineRectsUntrimmed(ayah);
+  const out: TasmeeMaskRect[] = [];
+  const MASK_PAD_X = 0.55;
+  const MASK_PAD_Y = 0.85;
+
+  if (ayahWords && ayahWords.length > 0 && revealedMaxWordIdx >= 0) {
+    const maxWordIdxInAyah = ayahWords.reduce(
+      (max, w) => (w.wordIndexInAyah > max ? w.wordIndexInAyah : max),
+      -1
+    );
+    if (revealedMaxWordIdx >= maxWordIdxInAyah) {
+      return [];
+    }
+
+    const lines = new Map<number, MushafWordBox[]>();
+    for (const w of ayahWords) {
+      const bucket = lines.get(w.lineIndexInAyah);
+      if (bucket) bucket.push(w);
+      else lines.set(w.lineIndexInAyah, [w]);
+    }
+
+    const sortedLineKeys = Array.from(lines.keys()).sort((a, b) => a - b);
+    const maxLineKey = sortedLineKeys[sortedLineKeys.length - 1];
+
+    for (const lineIdx of sortedLineKeys) {
+      const lineWords = lines
+        .get(lineIdx)!
+        .slice()
+        .sort((a, b) => a.wordIndexInAyah - b.wordIndexInAyah);
+
+      const hiddenWords = lineWords.filter(
+        (w) => w.wordIndexInAyah > revealedMaxWordIdx
+      );
+      if (hiddenWords.length === 0) continue;
+
+      const baseRect =
+        hiddenWords[0].fullLineRect ??
+        untrimmedLineRects[lineIdx] ??
+        hiddenWords[0].lineRect;
+
+      let minHiddenY = Infinity;
+      let maxHiddenBottom = -Infinity;
+      for (const hw of hiddenWords) {
+        if (hw.rect.y < minHiddenY) minHiddenY = hw.rect.y;
+        const b = hw.rect.y + hw.rect.height;
+        if (b > maxHiddenBottom) maxHiddenBottom = b;
+      }
+
+      let top = Math.min(baseRect ? baseRect.y : Infinity, minHiddenY) - MASK_PAD_Y;
+      let bottom =
+        Math.max(baseRect ? baseRect.y + baseRect.height : -Infinity, maxHiddenBottom) +
+        MASK_PAD_Y;
+
+      let rightEdge: number;
+      if (hiddenWords.length === lineWords.length) {
+        rightEdge =
+          Math.max(
+            baseRect ? baseRect.x + baseRect.width : -Infinity,
+            hiddenWords[0].rect.x + hiddenWords[0].rect.width
+          ) + MASK_PAD_X;
+      } else {
+        const revealedCountOnLine = lineWords.length - hiddenWords.length;
+        const lastRevealed = lineWords[Math.max(0, revealedCountOnLine - 1)];
+        const revLeft = lastRevealed.rect.x;
+        const hidRight = hiddenWords[0].rect.x + hiddenWords[0].rect.width;
+        const mid = (revLeft + hidRight) / 2;
+        rightEdge = Math.min(revLeft + 0.5, Math.max(hidRight - 0.5, mid));
+      }
+
+      const lastHidden = hiddenWords[hiddenWords.length - 1];
+      let leftEdge =
+        Math.min(baseRect ? baseRect.x : Infinity, lastHidden.rect.x) - MASK_PAD_X;
+
+      if (lineIdx === maxLineKey) {
+        const medAdjusted = includeMedallionBounds(
+          leftEdge,
+          top,
+          bottom,
+          ayah,
+          Math.max(12, bottom - top)
+        );
+        leftEdge = medAdjusted.leftEdge;
+        top = medAdjusted.top;
+        bottom = medAdjusted.bottom;
+      }
+
+      const width = rightEdge - leftEdge;
+      const height = bottom - top;
+      if (width >= 2 && height >= 4) {
+        out.push({x: leftEdge, y: top, width, height});
+      }
+    }
+
+    return out;
+  }
+
+  // Whole Ayah hidden (initial state, next/prev page during animation, or before wordLayout loads):
+  // cover every untrimmed line rectangle + verse medallion cleanly.
+  const lineRectsToMask =
+    ayahWords && ayahWords.length > 0
+      ? Array.from(
+          new Map(
+            ayahWords.map((w) => [
+              w.lineIndexInAyah,
+              w.fullLineRect ?? untrimmedLineRects[w.lineIndexInAyah] ?? w.lineRect,
+            ])
+          ).entries()
+        )
+          .sort((a, b) => a[0] - b[0])
+          .map(([, rect]) => rect)
+          .filter((r): r is AyahGlassRect => Boolean(r))
+      : untrimmedLineRects;
+
+  for (let i = 0; i < lineRectsToMask.length; i++) {
+    const lr = lineRectsToMask[i];
+    let leftEdge = lr.x - MASK_PAD_X;
+    const rightEdge = lr.x + lr.width + MASK_PAD_X;
+    let top = lr.y - MASK_PAD_Y;
+    let bottom = lr.y + lr.height + MASK_PAD_Y;
+
+    if (i === lineRectsToMask.length - 1) {
+      const medAdjusted = includeMedallionBounds(leftEdge, top, bottom, ayah, lr.height);
+      leftEdge = medAdjusted.leftEdge;
+      top = medAdjusted.top;
+      bottom = medAdjusted.bottom;
+    }
+
+    const width = rightEdge - leftEdge;
+    const height = bottom - top;
+    if (width >= 2 && height >= 4) {
+      out.push({x: leftEdge, y: top, width, height});
+    }
+  }
+
+  return out;
+}
+
+const EMPTY_SET = new Set<string>();
+const EMPTY_WORD_MAP: Record<string, number> = {};
+
+/**
+ * Overlays clean, seamless background-colored rectangular masks over unrecited Tasmee words
+ * and verse medallions, peeling word-by-word cleanly with zero underlines during Tasmee.
  */
 export function TasmeeSvgMaskOverlay({
   payload,
   theme,
   tasmeeMode = false,
+  tasmeeTargetRange = null,
+  wordLayout = null,
+  revealedWordMaxByAyah = EMPTY_WORD_MAP,
   revealedAyahKeys,
   errorAyahKeys,
   uncertainAyahKeys = EMPTY_SET,
   recitedAyahKeys = EMPTY_SET,
   activeAyahKey,
 }: Props) {
-  const geometry = useMemo(() => {
-    const hasAnyMarks =
-      tasmeeMode ||
-      (errorAyahKeys && errorAyahKeys.size > 0) ||
-      (uncertainAyahKeys && uncertainAyahKeys.size > 0) ||
-      (recitedAyahKeys && recitedAyahKeys.size > 0) ||
-      Boolean(activeAyahKey);
+  const uid = useId().replace(/:/g, '');
+  const bgGradientId = `tasmee-bg-${uid}`;
 
-    if (!hasAnyMarks) return null;
+  const geometry = useMemo(() => {
+    const hasNonTasmeeMarks =
+      !tasmeeMode &&
+      ((errorAyahKeys && errorAyahKeys.size > 0) ||
+        (uncertainAyahKeys && uncertainAyahKeys.size > 0) ||
+        (recitedAyahKeys && recitedAyahKeys.size > 0) ||
+        Boolean(activeAyahKey));
+
+    if (!tasmeeMode && !hasNonTasmeeMarks) return null;
 
     const vb = parseViewBox(payload.svg, payload.page, payload.ayahs);
+
+    const wordsByAyahKey = new Map<string, MushafWordBox[]>();
+    if (tasmeeMode && wordLayout && wordLayout.page === payload.page) {
+      for (const w of wordLayout.words) {
+        const list = wordsByAyahKey.get(w.ayahKey);
+        if (list) list.push(w);
+        else wordsByAyahKey.set(w.ayahKey, [w]);
+      }
+    }
+
     const items = payload.ayahs.map((ayah) => {
       const key = `${ayah.surahNumber}:${ayah.ayahNumber}`;
-      const isRevealed = !tasmeeMode || Boolean(revealedAyahKeys?.has(key));
-      const hasError = Boolean(errorAyahKeys?.has(key));
-      const hasUncertain = !hasError && Boolean(uncertainAyahKeys?.has(key));
-      const isRecited = !hasError && (Boolean(recitedAyahKeys?.has(key)) || key === activeAyahKey);
-      const isActiveReciting = key === activeAyahKey;
-      const rects = getAyahGlassRects(ayah.polygon);
-      const badgePos = resolveTasmeeBadgePosition(ayah, rects);
+      const inScope = tasmeeMode && isAyahInTasmeeRange(ayah, tasmeeTargetRange);
+      const isWholeAyahRevealed = Boolean(revealedAyahKeys?.has(key));
+      const revealedMax = isWholeAyahRevealed
+        ? Infinity
+        : revealedWordMaxByAyah[key] ?? -1;
+
+      const maskRects =
+        inScope && revealedMax !== Infinity
+          ? computeTasmeeMaskRectsForAyah({
+              ayah,
+              ayahWords: wordsByAyahKey.get(key),
+              revealedMaxWordIdx: revealedMax,
+            })
+          : [];
+
+      const lineRects = !tasmeeMode ? getAyahGlassRects(ayah.polygon) : [];
+      const hasError = !tasmeeMode && Boolean(errorAyahKeys?.has(key));
+      const hasUncertain =
+        !tasmeeMode && !hasError && Boolean(uncertainAyahKeys?.has(key));
+      const isRecited =
+        !tasmeeMode &&
+        !hasError &&
+        (Boolean(recitedAyahKeys?.has(key)) || key === activeAyahKey);
+      const isActiveReciting = !tasmeeMode && key === activeAyahKey;
+
       return {
         key,
-        ayahNumber: ayah.ayahNumber,
-        isRevealed,
+        maskRects,
+        lineRects,
         hasError,
         hasUncertain,
         isRecited,
         isActiveReciting,
-        rects,
-        badgePos,
       };
     });
 
     return {
+      vb,
       viewBox: formatViewBoxString(vb),
       items,
     };
-  }, [payload, tasmeeMode, revealedAyahKeys, errorAyahKeys, uncertainAyahKeys, recitedAyahKeys, activeAyahKey]);
+  }, [
+    payload,
+    tasmeeMode,
+    tasmeeTargetRange,
+    wordLayout,
+    revealedWordMaxByAyah,
+    revealedAyahKeys,
+    errorAyahKeys,
+    uncertainAyahKeys,
+    recitedAyahKeys,
+    activeAyahKey,
+  ]);
 
   if (!geometry) return null;
 
-  const maskFill = theme.isDark ? '#1B1A16' : '#F3E9D2';
-  const maskStroke = theme.isDark ? '#2D2B24' : '#DFD0AF';
-  const badgeFill = theme.isDark ? '#24221C' : '#FAF2DF';
-  const badgeTextFill = theme.isDark ? '#E5DEC9' : '#2C2215';
-  const errorUnderline = '#EF4444'; // Clean red underline for recitation errors
-  const recitedUnderline = '#10B981'; // Luminous emerald underline for pronounced/verified Ayahs
-  const activeUnderline = '#F59E0B'; // Amber underline for the currently active pronounced Ayah
-  const uncertainUnderline = '#38BDF8'; // Dashed sky-blue underline for unclear segments
+  const {vb} = geometry;
+  const maskFill = theme.bgGradient ? `url(#${bgGradientId})` : theme.bg;
+  const errorUnderline = '#EF4444';
+  const recitedUnderline = '#10B981';
+  const activeUnderline = '#F59E0B';
+  const uncertainUnderline = '#38BDF8';
 
   return (
     <svg
@@ -117,57 +364,59 @@ export function TasmeeSvgMaskOverlay({
       preserveAspectRatio="xMidYMid meet"
       className="pointer-events-none absolute inset-0 w-full h-full block"
     >
+      {theme.bgGradient && (
+        <defs>
+          {theme.isDark ? (
+            <radialGradient
+              id={bgGradientId}
+              gradientUnits="userSpaceOnUse"
+              cx={vb.minX + vb.width * 0.5}
+              cy={vb.minY + vb.height * 0.42}
+              r={Math.max(vb.width, vb.height) * 0.62}
+            >
+              <stop offset="0%" stopColor="#1D1C19" />
+              <stop offset="68%" stopColor="#141412" />
+              <stop offset="100%" stopColor="#0E0E0C" />
+            </radialGradient>
+          ) : (
+            <linearGradient
+              id={bgGradientId}
+              gradientUnits="userSpaceOnUse"
+              x1={vb.minX}
+              y1={vb.minY}
+              x2={vb.minX}
+              y2={vb.minY + vb.height}
+            >
+              <stop offset="0%" stopColor="#FDF9EE" />
+              <stop offset="100%" stopColor="#F8F1DF" />
+            </linearGradient>
+          )}
+        </defs>
+      )}
+
       {geometry.items.map((item) => {
-        if (item.rects.length === 0) return null;
-        const badgeRadius = item.ayahNumber >= 100 ? 8.4 : 7.2;
+        if (item.maskRects.length === 0 && item.lineRects.length === 0) {
+          return null;
+        }
 
         return (
           <g key={item.key}>
-            {!item.isRevealed &&
-              item.rects.map((rect, idx) => (
-                <rect
-                  key={`${item.key}-mask-${idx}`}
-                  x={rect.x - 1.2}
-                  y={rect.y - 1.0}
-                  width={Math.max(6, rect.width + 2.4)}
-                  height={Math.max(6, rect.height + 2.0)}
-                  rx={Math.max(2.5, Math.min(4.5, rect.rx))}
-                  ry={Math.max(2.5, Math.min(4.5, rect.rx))}
-                  fill={maskFill}
-                  fillOpacity={1}
-                  stroke={maskStroke}
-                  strokeWidth={0.4}
-                />
-              ))}
+            {item.maskRects.map((rect, idx) => (
+              <rect
+                key={`${item.key}-mask-${idx}`}
+                x={rect.x}
+                y={rect.y}
+                width={rect.width}
+                height={rect.height}
+                rx={1.2}
+                ry={1.2}
+                fill={maskFill}
+                fillOpacity={1}
+              />
+            ))}
 
-            {!item.isRevealed && item.badgePos && (
-              <g>
-                <circle
-                  cx={item.badgePos.x}
-                  cy={item.badgePos.y}
-                  r={badgeRadius}
-                  fill={badgeFill}
-                  fillOpacity={1}
-                  stroke={theme.ornament}
-                  strokeWidth={0.75}
-                />
-                <text
-                  x={item.badgePos.x}
-                  y={item.badgePos.y + 2.4}
-                  textAnchor="middle"
-                  fontSize={item.ayahNumber >= 100 ? 6.4 : 7.3}
-                  fontFamily="Cairo, sans-serif"
-                  fontWeight="700"
-                  fill={badgeTextFill}
-                >
-                  {toArabicIndic(item.ayahNumber)}
-                </text>
-              </g>
-            )}
-
-            {/* Clean red underline beneath Ayahs with confirmed recitation discrepancies */}
             {item.hasError &&
-              item.rects.map((rect, idx) => (
+              item.lineRects.map((rect, idx) => (
                 <line
                   key={`${item.key}-err-${idx}`}
                   x1={rect.x + 2}
@@ -181,10 +430,9 @@ export function TasmeeSvgMaskOverlay({
                 />
               ))}
 
-            {/* Luminous emerald or amber line beneath the recited/pronounced Ayah */}
             {!item.hasError &&
               item.isRecited &&
-              item.rects.map((rect, idx) => (
+              item.lineRects.map((rect, idx) => (
                 <line
                   key={`${item.key}-recited-${idx}`}
                   x1={rect.x + 2}
@@ -198,11 +446,10 @@ export function TasmeeSvgMaskOverlay({
                 />
               ))}
 
-            {/* Dashed sky-blue underline for unclear segments */}
             {!item.hasError &&
               !item.isRecited &&
               item.hasUncertain &&
-              item.rects.map((rect, idx) => (
+              item.lineRects.map((rect, idx) => (
                 <line
                   key={`${item.key}-unc-${idx}`}
                   x1={rect.x + 2}

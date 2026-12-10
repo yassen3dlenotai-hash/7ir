@@ -1,4 +1,4 @@
-import {CheckCircle2} from 'lucide-react';
+import {Eye, Mic, MicOff, Sparkles, X} from 'lucide-react';
 import {AnimatePresence, motion, MotionConfig} from 'motion/react';
 import {
   useCallback,
@@ -13,6 +13,7 @@ import {AutoScrollPill, type AutoScrollSpeed} from './components/AutoScrollPill'
 import {BookmarksFloatingPanel} from './components/BookmarksFloatingPanel';
 import {BottomControlDock, type DockAction} from './components/BottomControlDock';
 import {ContinuousMushafStage} from './components/ContinuousMushafStage';
+import {DraggableRefractionLens} from './components/DraggableRefractionLens';
 import {FloatingSettingsSheet} from './components/FloatingSettingsSheet';
 import {GenieMotionBox} from './components/GenieMotion';
 import {LiquidGlassSurface} from './components/LiquidGlassSurface';
@@ -21,11 +22,11 @@ import {MushafSvgStage} from './components/MushafSvgStage';
 import {OnboardingStepOne} from './components/OnboardingStepOne';
 import {IntroSplashSequence} from './components/IntroSplashSequence';
 import {QuranSearchPanel} from './components/QuranSearchPanel';
-
+import {ReciteTrackingBanner} from './components/ReciteTrackingBanner';
 import {TafsirFloatingCard} from './components/TafsirFloatingCard';
 import {MushafBackdropProvider} from './contexts/MushafBackdropContext';
 import {useOnlineStatus} from './hooks/usePWAInstall';
-import {createProgressBookmark} from './lib/bookmarks';
+import {createProgressBookmark, resolveTargetPageForSurahAyah} from './lib/bookmarks';
 import {
   clearFullIntroPlayed,
   clearOnboardingStep1,
@@ -91,11 +92,18 @@ import {
   buildEstimatedPageWordLayout,
   refinePageWordLayoutWithSvgInk,
   type MushafWordBox,
+  type PageWordLayout,
 } from './lib/mushafWordLayout';
 import {
   RecitationAudioStreamer,
   type TrackerConnectionStatus,
 } from './lib/recitationAudioStreamer';
+import {
+  resetReciteStatusStore,
+  setReciteAudioLevel,
+  setReciteLastText,
+  setReciteProgress,
+} from './lib/reciteStatusStore';
 import {
   advanceWordTracker,
   createInitialWordTrackerState,
@@ -276,15 +284,8 @@ export default function App() {
   // Live streaming recitation word-tracking state
   const [reciteTrackActive, setReciteTrackActive] = useState<boolean>(false);
   const [reciteTrackStatus, setReciteTrackStatus] = useState<TrackerConnectionStatus>('idle');
-  const [reciteTrackProgress, setReciteTrackProgress] = useState<{
-    progress: number;
-    loadedBytes?: number;
-    totalBytes?: number;
-  } | null>(null);
-  const [reciteTrackAudioLevel, setReciteTrackAudioLevel] = useState<number>(0);
   const [trackedWord, setTrackedWord] = useState<MushafWordBox | null>(null);
   const [trackedGlideDurationMs, setTrackedGlideDurationMs] = useState<number>(145);
-  const [reciteTrackLastText, setReciteTrackLastText] = useState<string>('');
 
   const streamerRef = useRef<RecitationAudioStreamer | null>(null);
   const trackerStateRef = useRef<WordTrackerState>(createInitialWordTrackerState());
@@ -300,7 +301,28 @@ export default function App() {
   const lastAudioUiEmitRef = useRef<{atMs: number; value: number}>({atMs: 0, value: -1});
 
   trackedWordRef.current = trackedWord;
-  reciteTrackActiveRef.current = reciteTrackActive;
+
+  // Interactive Tasmee' (memorization) session state
+  const [tasmeeSession, setTasmeeSession] = useState<{
+    active: boolean;
+    surahNumber: number;
+    startAyah: number;
+    endAyah: number;
+  } | null>(null);
+  const [tasmeeRevealedWordMaxByAyah, setTasmeeRevealedWordMaxByAyah] = useState<
+    Record<string, number>
+  >({});
+  const [pageWordLayouts, setPageWordLayouts] = useState<Record<string, PageWordLayout>>({});
+  const pageWordLayoutsRef = useRef(pageWordLayouts);
+  const settingsEditionRef = useRef(settings.mushafEdition);
+  const ayahWordCountsRef = useRef<Record<string, number>>({});
+  const tasmeeRevealedWordMaxRef = useRef(tasmeeRevealedWordMaxByAyah);
+  const tasmeeSessionRef = useRef(tasmeeSession);
+  const tasmeeCompletedToastRef = useRef<boolean>(false);
+  pageWordLayoutsRef.current = pageWordLayouts;
+  settingsEditionRef.current = settings.mushafEdition;
+  tasmeeRevealedWordMaxRef.current = tasmeeRevealedWordMaxByAyah;
+  tasmeeSessionRef.current = tasmeeSession;
 
   // Two completely independent reading modes:
   // false -> Single-Page Mode (horizontal RTL page turning)
@@ -1044,10 +1066,104 @@ export default function App() {
     setTafsirState({page, ayah});
   }, []);
 
+  const handleSaveCurrentReadingBookmark = useCallback(() => {
+    const pos = readingPositionRef.current;
+    void handleSaveBookmarkFromAyah(pos.page, {
+      surahNumber: pos.surahNumber,
+      ayahNumber: pos.ayahNumber,
+      x: 0,
+      y: 0,
+      polygon: '',
+    });
+  }, [handleSaveBookmarkFromAyah]);
+
+  const handleDeleteBookmarkProp = useCallback(
+    (id: string) => {
+      void handleDeleteBookmark(id);
+    },
+    [handleDeleteBookmark]
+  );
+
+  const handleJumpToPageProp = useCallback(
+    (page: number) => {
+      handleJumpToTarget({page});
+    },
+    [handleJumpToTarget]
+  );
+
+  const handleCloseBookmarks = useCallback(() => setBookmarksOpen(false), []);
+  const handleCloseSearch = useCallback(() => setSearchOpen(false), []);
+  const handleCloseSettings = useCallback(() => setSettingsSheetOpen(false), []);
+  const handleCloseTafsir = useCallback(() => setTafsirState(null), []);
+  const handleCloseDraggableLens = useCallback(
+    () => updateSettings({draggableLensActive: false}),
+    [updateSettings]
+  );
+
+  const handleUpdatePerformanceProfile = useCallback((nextProfile: PerformanceProfile) => {
+    savePerformanceProfile(nextProfile);
+    setPerformanceProfile(nextProfile);
+  }, []);
+
+  const handleRestartIntro = useCallback(() => {
+    clearOnboardingStep1();
+    clearFullIntroPlayed();
+    setSettingsSheetOpen(false);
+    setIntroOpen(false);
+    setShowIntroVideo(true);
+  }, []);
+
+  const revealTasmeeWord = useCallback(
+    (word: {surahNumber: number; ayahNumber: number; ayahKey: string; wordIndexInAyah: number}) => {
+      const sess = tasmeeSessionRef.current;
+      if (
+        !sess ||
+        !sess.active ||
+        word.surahNumber !== sess.surahNumber ||
+        word.ayahNumber < sess.startAyah ||
+        word.ayahNumber > sess.endAyah
+      ) {
+        return;
+      }
+
+      const prevSnap = tasmeeRevealedWordMaxRef.current;
+      const snapMax = prevSnap[word.ayahKey] ?? -1;
+      if (word.wordIndexInAyah <= snapMax) return;
+      tasmeeRevealedWordMaxRef.current = {...prevSnap, [word.ayahKey]: word.wordIndexInAyah};
+
+      setTasmeeRevealedWordMaxByAyah((prev) => {
+        const curMax = prev[word.ayahKey] ?? -1;
+        if (word.wordIndexInAyah <= curMax) return prev;
+        const next = {...prev, [word.ayahKey]: word.wordIndexInAyah};
+        tasmeeRevealedWordMaxRef.current = next;
+        const knownTotal = ayahWordCountsRef.current[word.ayahKey];
+        if (knownTotal && word.wordIndexInAyah >= knownTotal - 1) {
+          let doneCount = 0;
+          for (let a = sess.startAyah; a <= sess.endAyah; a++) {
+            const k = `${sess.surahNumber}:${a}`;
+            const m = next[k] ?? -1;
+            const wCnt = ayahWordCountsRef.current[k];
+            if (m === Infinity || (wCnt && m >= wCnt - 1)) {
+              doneCount++;
+            }
+          }
+          const targetCount = sess.endAyah - sess.startAyah + 1;
+          if (doneCount >= targetCount && !tasmeeCompletedToastRef.current) {
+            tasmeeCompletedToastRef.current = true;
+            showToast('ما شاء الله! تم إتمام تسميع المقطع بنجاح', 4200);
+          }
+        }
+        return next;
+      });
+    },
+    [showToast]
+  );
+
   const applyActiveTrackedWord = useCallback(
     (word: MushafWordBox) => {
       setTrackedWord(word);
       triggerLivingGlassWordBloom();
+      revealTasmeeWord(word);
 
       if (!isContinuousStage) {
         const activeMode = displayModeRef.current;
@@ -1064,7 +1180,7 @@ export default function App() {
         }
       }
     },
-    [isContinuousStage]
+    [isContinuousStage, revealTasmeeWord]
   );
 
   const clearWordGlideQueue = useCallback(() => {
@@ -1077,15 +1193,14 @@ export default function App() {
 
   const computeAdaptiveStepMs = useCallback((remainingQueueLen: number): number => {
     const asrDelay = lastTranscriptDelayMsRef.current;
-    // Heavy delay or large queue backlog -> speed up ~58-70% to catch up smoothly
-    if (remainingQueueLen >= 9 || asrDelay > 1750) return 44;
-    if (remainingQueueLen >= 6 || asrDelay > 1400) return 56;
-    if (remainingQueueLen >= 4) return 68;
-    // Moderate delay or small backlog -> speed up ~28-40%
-    if (remainingQueueLen >= 2 || asrDelay > 850) return 72;
-    if (remainingQueueLen === 1) return 84;
+    // Heavy delay or large queue backlog -> speed up cleanly to catch up smoothly
+    if (remainingQueueLen >= 9 || asrDelay > 1750) return 36;
+    if (remainingQueueLen >= 6 || asrDelay > 1400) return 48;
+    if (remainingQueueLen >= 4) return 56;
+    if (remainingQueueLen >= 2 || asrDelay > 850) return 62;
+    if (remainingQueueLen === 1) return 70;
     // Live caught-up word-by-word cadence
-    return 95;
+    return 78;
   }, []);
 
   const pumpWordGlideQueue = useCallback(() => {
@@ -1094,7 +1209,6 @@ export default function App() {
       wordGlideQueueRef.current = [];
       return;
     }
-    const prevWord = trackedWordRef.current;
     const nextWord = wordGlideQueueRef.current.shift();
     if (!nextWord) return;
 
@@ -1104,14 +1218,7 @@ export default function App() {
     applyActiveTrackedWord(nextWord);
 
     if (qLen > 0) {
-      const isLineWrap =
-        Boolean(prevWord) &&
-        prevWord!.page === nextWord.page &&
-        nextWord.rect.y - prevWord!.rect.y >=
-          Math.min(prevWord!.rect.height, nextWord.rect.height) * 0.45;
-      const speedRatio = Math.max(0.42, Math.min(1.1, stepMs / 145));
-      const holdMs = isLineWrap ? Math.round(270 * speedRatio) : stepMs;
-      glideTimerRef.current = window.setTimeout(pumpWordGlideQueue, holdMs);
+      glideTimerRef.current = window.setTimeout(pumpWordGlideQueue, stepMs);
     }
   }, [applyActiveTrackedWord, computeAdaptiveStepMs]);
 
@@ -1136,6 +1243,7 @@ export default function App() {
 
   const stopRecitationTracking = useCallback(
     (options?: {keepErrorStatus?: boolean}) => {
+      reciteTrackActiveRef.current = false;
       const streamer = streamerRef.current;
       streamerRef.current = null;
       if (streamer) {
@@ -1148,167 +1256,424 @@ export default function App() {
       visibleAnchorPagesRef.current = [];
       trackedPageKeyRef.current = '';
       setTrackedWord(null);
-      setReciteTrackLastText('');
-      setReciteTrackAudioLevel(0);
+      resetReciteStatusStore();
       setLivingGlassListening(false);
-      setReciteTrackProgress(null);
       setReciteTrackActive(false);
       setReciteTrackStatus(options?.keepErrorStatus ? 'error' : 'idle');
     },
     [clearWordGlideQueue]
   );
 
-  const startRecitationTracking = useCallback(async () => {
-    if (streamerRef.current) {
-      streamerRef.current.stop();
-      streamerRef.current = null;
-    }
-    clearWordGlideQueue();
-    pendingTilawaWordRef.current = null;
-    trackerStateRef.current = createInitialWordTrackerState();
-    setTrackedWord(null);
-    setReciteTrackLastText('');
-    setReciteTrackAudioLevel(0);
-    setReciteTrackStatus('connecting');
-    setReciteTrackProgress(null);
-    setReciteTrackActive(true);
-    setLivingGlassListening(true);
+  const startRecitationTracking = useCallback(
+    async (tasmeeOverride?: {surahNumber: number; startAyah: number; endAyah: number} | null) => {
+      const effectiveTasmee =
+        tasmeeOverride !== undefined
+          ? tasmeeOverride
+          : tasmeeSessionRef.current?.active
+            ? tasmeeSessionRef.current
+            : null;
+      const tasmeePassage = effectiveTasmee
+        ? {
+            surah: effectiveTasmee.surahNumber,
+            fromAyah: effectiveTasmee.startAyah,
+            toAyah: effectiveTasmee.endAyah,
+          }
+        : undefined;
 
-    const streamer = new RecitationAudioStreamer({
-      onStatusChange: (status) => {
-        if (!reciteTrackActiveRef.current && status !== 'idle' && status !== 'error') return;
-        setReciteTrackStatus(status);
-        if (status === 'loading_model') {
-          setReciteTrackProgress((prev) => prev ?? {progress: 0});
-        } else if (status === 'listening' || status === 'idle' || status === 'error') {
-          setReciteTrackProgress(null);
+      // If mic & model are already live (e.g. starting Tasmee with active tracking), switch
+      // Tilawa's session to the passage cleanly with zero audio/model reload.
+      if (reciteTrackActiveRef.current && streamerRef.current?.isActive) {
+        const switched = streamerRef.current.updateSessionMode({tasmeePassage});
+        if (switched) {
+          clearWordGlideQueue();
+          pendingTilawaWordRef.current = null;
+          trackerStateRef.current = createInitialWordTrackerState();
+          setReciteLastText('');
+          if (effectiveTasmee && visibleWordsRef.current.length > 0) {
+            const firstTasmeeWord = visibleWordsRef.current.find(
+              (w) =>
+                w.surahNumber === effectiveTasmee.surahNumber &&
+                w.ayahNumber === effectiveTasmee.startAyah &&
+                w.wordIndexInAyah === 0
+            );
+            setTrackedWord(firstTasmeeWord ?? null);
+          } else {
+            setTrackedWord(null);
+          }
+          return;
         }
-      },
-      onProgress: (info) => {
-        if (!reciteTrackActiveRef.current) return;
-        if (typeof info.progress !== 'number') return;
-        const pct = Math.max(0, Math.min(100, Math.round(info.progress)));
-        setReciteTrackProgress({
-          progress: pct,
-          loadedBytes: info.loadedBytes,
-          totalBytes: info.totalBytes,
-        });
-      },
-      onAudioLevel: (lvl) => {
-        if (!reciteTrackActiveRef.current) return;
-        pushLivingGlassAudioLevel(lvl * 100);
-        const now = performance.now();
-        const quantized = Math.round(lvl * 12) / 12;
-        const prev = lastAudioUiEmitRef.current;
-        if (now - prev.atMs >= 120 && Math.abs(quantized - prev.value) >= 0.04) {
-          lastAudioUiEmitRef.current = {atMs: now, value: quantized};
-          setReciteTrackAudioLevel(quantized);
-        }
-      },
-      onTranscript: (msg) => {
-        if (!reciteTrackActiveRef.current) return;
+      }
 
-        if (msg.wordRef) {
-          const ref = msg.wordRef;
-          const words = visibleWordsRef.current;
-          const resolved = words.length > 0 ? resolveWordBoxFromTilawaRef(words, ref) : null;
+      if (streamerRef.current) {
+        streamerRef.current.stop();
+        streamerRef.current = null;
+      }
+      reciteTrackActiveRef.current = true;
+      clearWordGlideQueue();
+      pendingTilawaWordRef.current = null;
+      trackerStateRef.current = createInitialWordTrackerState();
+      setTrackedWord(null);
+      resetReciteStatusStore();
+      setReciteTrackStatus('connecting');
+      setReciteTrackActive(true);
+      setLivingGlassListening(true);
 
-          if (!resolved) {
-            if (ref.state === 'locked') {
-              const targetPage = findMushafPageForAyah(ref.surah, ref.ayah);
-              pendingTilawaWordRef.current = ref;
-              if (targetPage !== currentPageRef.current) {
-                setCurrentPage(targetPage);
-                if (isContinuousStageRef.current) {
-                  setContinuousJump({page: targetPage, seq: Date.now()});
+      const streamer = new RecitationAudioStreamer({
+        onStatusChange: (status) => {
+          if (!reciteTrackActiveRef.current && status !== 'idle' && status !== 'error') return;
+          setReciteTrackStatus(status);
+          if (status === 'loading_model') {
+            setReciteProgress({progress: 0});
+          } else if (status === 'listening' || status === 'idle' || status === 'error') {
+            setReciteProgress(null);
+          }
+        },
+        onProgress: (info) => {
+          if (!reciteTrackActiveRef.current) return;
+          if (typeof info.progress !== 'number') return;
+          const pct = Math.max(0, Math.min(100, Math.round(info.progress)));
+          setReciteProgress({
+            progress: pct,
+            loadedBytes: info.loadedBytes,
+            totalBytes: info.totalBytes,
+          });
+        },
+        onAudioLevel: (lvl) => {
+          if (!reciteTrackActiveRef.current) return;
+          pushLivingGlassAudioLevel(lvl * 100);
+          const now = performance.now();
+          const quantized = Math.round(lvl * 12) / 12;
+          const prev = lastAudioUiEmitRef.current;
+          if (now - prev.atMs >= 110 && Math.abs(quantized - prev.value) >= 0.04) {
+            lastAudioUiEmitRef.current = {atMs: now, value: quantized};
+            setReciteAudioLevel(quantized);
+          }
+        },
+        onTranscript: (msg) => {
+          if (!reciteTrackActiveRef.current) return;
+
+          if (msg.wordRef) {
+            const ref = msg.wordRef;
+            const words = visibleWordsRef.current;
+            const resolved = words.length > 0 ? resolveWordBoxFromTilawaRef(words, ref) : null;
+
+            if (!resolved) {
+              if (ref.state === 'locked') {
+                const targetPage = findMushafPageForAyah(ref.surah, ref.ayah);
+                pendingTilawaWordRef.current = ref;
+                if (targetPage !== currentPageRef.current) {
+                  setCurrentPage(targetPage);
+                  if (isContinuousStageRef.current) {
+                    setContinuousJump({page: targetPage, seq: Date.now()});
+                  }
                 }
               }
+              return;
+            }
+
+            pendingTilawaWordRef.current = null;
+            setReciteLastText(resolved.wordBox.text);
+            lastTranscriptDelayMsRef.current = 0;
+
+            const prevCursorIdx = trackerStateRef.current.cursorIndex;
+            trackerStateRef.current = {
+              anchored: true,
+              cursorIndex: resolved.globalIdx,
+              currentWord: resolved.wordBox,
+              lastWindowTokens: [resolved.wordBox.norm],
+              lastMatchedAtMs: Date.now(),
+            };
+
+            const activeTasmee = tasmeeSessionRef.current;
+            if (prevCursorIdx === -1 && activeTasmee?.active) {
+              // Reveal & glide seamlessly from word 0 of the Tasmee passage if Tilawa locks
+              // cleanly within the first few words of the passage.
+              const tasmeeStartIdx =
+                resolved.wordBox.surahNumber === activeTasmee.surahNumber &&
+                resolved.wordBox.ayahNumber >= activeTasmee.startAyah &&
+                resolved.wordBox.ayahNumber <= activeTasmee.endAyah
+                  ? words.findIndex(
+                      (w) =>
+                        w.surahNumber === activeTasmee.surahNumber &&
+                        w.ayahNumber === activeTasmee.startAyah &&
+                        w.wordIndexInAyah === 0
+                    )
+                  : -1;
+
+              if (
+                tasmeeStartIdx >= 0 &&
+                resolved.globalIdx > tasmeeStartIdx &&
+                resolved.globalIdx - tasmeeStartIdx <= 8
+              ) {
+                const slice = words.slice(tasmeeStartIdx, resolved.globalIdx + 1);
+                for (const w of slice) {
+                  revealTasmeeWord(w);
+                }
+                enqueueTrackedWords(slice);
+                return;
+              }
+            }
+
+            // Ensure word is revealed even when the glass was pre-positioned on it before speech
+            revealTasmeeWord(resolved.wordBox);
+
+            const maxBridgeGap = activeTasmee?.active ? 40 : 24;
+            if (
+              prevCursorIdx >= 0 &&
+              resolved.globalIdx > prevCursorIdx &&
+              resolved.globalIdx - prevCursorIdx <= maxBridgeGap
+            ) {
+              enqueueTrackedWords(words.slice(prevCursorIdx + 1, resolved.globalIdx + 1));
+            } else if (resolved.globalIdx !== prevCursorIdx) {
+              clearWordGlideQueue();
+              enqueueTrackedWords([resolved.wordBox]);
             }
             return;
           }
 
-          pendingTilawaWordRef.current = null;
-          setReciteTrackLastText(resolved.wordBox.text);
-          lastTranscriptDelayMsRef.current = 0;
+          if (!msg.transcript) return;
+          const cleanTranscript = msg.transcript.trim();
+          if (cleanTranscript) {
+            setReciteLastText(cleanTranscript);
+          }
+          if (typeof msg.latencyMs === 'number' && Number.isFinite(msg.latencyMs)) {
+            lastTranscriptDelayMsRef.current = msg.latencyMs;
+          }
+          const words = visibleWordsRef.current;
+          if (words.length === 0) return;
 
           const prevCursorIdx = trackerStateRef.current.cursorIndex;
-          trackerStateRef.current = {
-            anchored: true,
-            cursorIndex: resolved.globalIdx,
-            currentWord: resolved.wordBox,
-            lastWindowTokens: [resolved.wordBox.norm],
-            lastMatchedAtMs: Date.now(),
-          };
-
-          if (
-            prevCursorIdx >= 0 &&
-            resolved.globalIdx > prevCursorIdx &&
-            resolved.globalIdx - prevCursorIdx <= 24
-          ) {
-            enqueueTrackedWords(words.slice(prevCursorIdx + 1, resolved.globalIdx + 1));
-          } else if (resolved.globalIdx !== prevCursorIdx) {
-            clearWordGlideQueue();
-            enqueueTrackedWords([resolved.wordBox]);
+          const update = advanceWordTracker(
+            trackerStateRef.current,
+            cleanTranscript,
+            words,
+            Date.now(),
+            {visiblePages: visibleAnchorPagesRef.current}
+          );
+          trackerStateRef.current = update.state;
+          if (update.matched && update.advancedWords.length > 0) {
+            const newCursorIdx = update.state.cursorIndex;
+            const sequentialBridge =
+              prevCursorIdx >= 0 &&
+              newCursorIdx > prevCursorIdx &&
+              newCursorIdx - prevCursorIdx <= 32
+                ? words.slice(prevCursorIdx + 1, newCursorIdx + 1)
+                : update.advancedWords;
+            enqueueTrackedWords(sequentialBridge);
           }
-          return;
-        }
+        },
+        onError: (msg) => {
+          stopRecitationTracking({keepErrorStatus: true});
+          showToast(msg, 3600);
+        },
+      });
 
-        if (!msg.transcript) return;
-        const cleanTranscript = msg.transcript.trim();
-        if (cleanTranscript) {
-          setReciteTrackLastText(cleanTranscript);
-        }
-        if (typeof msg.latencyMs === 'number' && Number.isFinite(msg.latencyMs)) {
-          lastTranscriptDelayMsRef.current = msg.latencyMs;
-        }
-        const words = visibleWordsRef.current;
-        if (words.length === 0) return;
-
-        const prevCursorIdx = trackerStateRef.current.cursorIndex;
-        const update = advanceWordTracker(
-          trackerStateRef.current,
-          cleanTranscript,
-          words,
-          Date.now(),
-          {visiblePages: visibleAnchorPagesRef.current}
-        );
-        trackerStateRef.current = update.state;
-        if (update.matched && update.advancedWords.length > 0) {
-          const newCursorIdx = update.state.cursorIndex;
-          const sequentialBridge =
-            prevCursorIdx >= 0 &&
-            newCursorIdx > prevCursorIdx &&
-            newCursorIdx - prevCursorIdx <= 32
-              ? words.slice(prevCursorIdx + 1, newCursorIdx + 1)
-              : update.advancedWords;
-          enqueueTrackedWords(sequentialBridge);
-        }
-      },
-      onError: (msg) => {
+      streamerRef.current = streamer;
+      try {
+        await streamer.start({tasmeePassage});
+      } catch (err) {
         stopRecitationTracking({keepErrorStatus: true});
-        showToast(msg, 3600);
-      },
-    });
+        showToast(
+          err instanceof Error
+            ? err.message
+            : 'تعذر تشغيل الميكروفون لمتابعة التلاوة المباشرة',
+          3600
+        );
+      }
+    },
+    [clearWordGlideQueue, enqueueTrackedWords, revealTasmeeWord, showToast, stopRecitationTracking]
+  );
 
-    streamerRef.current = streamer;
-    try {
-      await streamer.start();
-    } catch (err) {
-      stopRecitationTracking({keepErrorStatus: true});
+  const handleStartTasmeeSession = useCallback(
+    (params: {
+      surahNumber: number;
+      startAyah: number;
+      endAyah: number;
+      startPage: number;
+    }) => {
+      tasmeeCompletedToastRef.current = false;
+      setContextMenuAyah(null);
+      setContextMenuPage(undefined);
+      setContinuousContextMenu(null);
+      setHighlightedAyah(null);
+      setHighlightedAyahPage(undefined);
+      setContinuousHighlight(null);
+      pendingHighlightRef.current = null;
+
+      const nextSess = {
+        active: true,
+        surahNumber: params.surahNumber,
+        startAyah: params.startAyah,
+        endAyah: params.endAyah,
+      };
+      tasmeeSessionRef.current = nextSess;
+      setTasmeeSession(nextSess);
+      setTasmeeRevealedWordMaxByAyah({});
+
+      setCurrentPage(params.startPage);
+      if (isContinuousStageRef.current) {
+        setContinuousJump({page: params.startPage, seq: Date.now()});
+      }
+
+      const surah = getSurah(params.surahNumber);
       showToast(
-        err instanceof Error
-          ? err.message
-          : 'تعذر تشغيل الميكروفون لمتابعة التلاوة المباشرة',
-        3600
+        strings.dir === 'rtl'
+          ? `بدأ تسميع سورة ${surah?.nameArabic ?? params.surahNumber} (الآية ${toArabicIndic(params.startAyah)})`
+          : `Started Tasmee: ${surah?.nameEnglish ?? params.surahNumber} (${params.startAyah})`,
+        3200
       );
-    }
-  }, [clearWordGlideQueue, enqueueTrackedWords, showToast, stopRecitationTracking]);
+      void startRecitationTracking(nextSess);
+    },
+    [showToast, startRecitationTracking, strings.dir]
+  );
 
-  // Keep ordered Quran word boxes synchronized with visible Mushaf page(s) while tracking is active
+  const handleStopTasmeeSession = useCallback(() => {
+    setTasmeeSession(null);
+    setTasmeeRevealedWordMaxByAyah({});
+    tasmeeCompletedToastRef.current = false;
+    if (reciteTrackActiveRef.current) {
+      stopRecitationTracking();
+    }
+  }, [stopRecitationTracking]);
+
+  const handleRevealNextTasmeeAyah = useCallback(() => {
+    const sess = tasmeeSessionRef.current;
+    if (!sess || !sess.active) return;
+
+    const edition = settingsEditionRef.current;
+    const revealedMap = tasmeeRevealedWordMaxRef.current;
+
+    const pickNextCandidateAyah = (): number | null => {
+      const tracked = trackedWordRef.current;
+      const startFrom =
+        tracked &&
+        tracked.surahNumber === sess.surahNumber &&
+        tracked.ayahNumber >= sess.startAyah &&
+        tracked.ayahNumber <= sess.endAyah
+          ? tracked.ayahNumber
+          : sess.startAyah;
+
+      for (let pass = 0; pass < 2; pass++) {
+        const lo = pass === 0 ? startFrom : sess.startAyah;
+        const hi = pass === 0 ? sess.endAyah : startFrom - 1;
+        for (let a = lo; a <= hi; a++) {
+          const k = `${sess.surahNumber}:${a}`;
+          const curMax = revealedMap[k] ?? -1;
+          const targetPage = resolveTargetPageForSurahAyah(sess.surahNumber, a);
+          const layout = pageWordLayoutsRef.current[`${edition}:${targetPage}`];
+          const layoutAyahWords = layout
+            ? layout.words.filter((w) => w.ayahKey === k)
+            : null;
+          const knownTotal =
+            ayahWordCountsRef.current[k] ??
+            (layoutAyahWords && layoutAyahWords.length > 0 ? layoutAyahWords.length : undefined);
+
+          if (curMax === Infinity) continue;
+          if (knownTotal !== undefined && curMax >= knownTotal - 1) continue;
+          return a;
+        }
+      }
+      return null;
+    };
+
+    const a = pickNextCandidateAyah();
+    if (a === null) return;
+
+    const k = `${sess.surahNumber}:${a}`;
+    const targetPage = resolveTargetPageForSurahAyah(sess.surahNumber, a);
+    const layoutKey = `${edition}:${targetPage}`;
+    const existingLayout = pageWordLayoutsRef.current[layoutKey];
+
+    const applyReveal = (layoutForPage?: PageWordLayout) => {
+      const latestMap = tasmeeRevealedWordMaxRef.current;
+      const curMax = latestMap[k] ?? -1;
+      const ayahWords = layoutForPage
+        ? layoutForPage.words.filter((w) => w.ayahKey === k)
+        : [];
+      const knownTotal =
+        ayahWordCountsRef.current[k] ??
+        (ayahWords.length > 0 ? ayahWords.length : undefined);
+
+      if (curMax === Infinity || (knownTotal !== undefined && curMax >= knownTotal - 1)) {
+        return;
+      }
+
+      const nextWordIdx =
+        layoutForPage && ayahWords.length === 0 ? Infinity : curMax + 1;
+
+      revealTasmeeWord({
+        surahNumber: sess.surahNumber,
+        ayahNumber: a,
+        ayahKey: k,
+        wordIndexInAyah: nextWordIdx,
+      });
+
+      const revealedWordBox =
+        Number.isFinite(nextWordIdx)
+          ? ayahWords.find((w) => w.wordIndexInAyah === nextWordIdx)
+          : undefined;
+      if (revealedWordBox && reciteTrackActiveRef.current) {
+        setTrackedWord(revealedWordBox);
+      }
+
+      if (targetPage !== currentPageRef.current) {
+        setCurrentPage(targetPage);
+        if (isContinuousStageRef.current) {
+          setContinuousJump({page: targetPage, seq: Date.now()});
+        }
+      }
+    };
+
+    if (existingLayout) {
+      applyReveal(existingLayout);
+      return;
+    }
+
+    // Target page word layout is not loaded yet: switch to page and fetch layout immediately before revealing
+    if (targetPage !== currentPageRef.current) {
+      setCurrentPage(targetPage);
+      if (isContinuousStageRef.current) {
+        setContinuousJump({page: targetPage, seq: Date.now()});
+      }
+    }
+
+    void Promise.all([fetchWithLru(targetPage), loadPageWordsTextResilient(targetPage)])
+      .then(([payload, textPayload]) => {
+        if (!tasmeeSessionRef.current?.active) return;
+        const estimated = buildEstimatedPageWordLayout(payload, textPayload.ayahs);
+        const counts = new Map<string, number>();
+        for (const w of estimated.words) {
+          const prevMax = counts.get(w.ayahKey) ?? 0;
+          if (w.wordIndexInAyah + 1 > prevMax) {
+            counts.set(w.ayahKey, w.wordIndexInAyah + 1);
+          }
+        }
+        for (const [ck, cnt] of counts.entries()) {
+          ayahWordCountsRef.current[ck] = cnt;
+        }
+        setPageWordLayouts((prev) => {
+          if (prev[layoutKey]?.refinedByInk) return prev;
+          return {...prev, [layoutKey]: estimated};
+        });
+        applyReveal(estimated);
+      })
+      .catch(() => {
+        revealTasmeeWord({
+          surahNumber: sess.surahNumber,
+          ayahNumber: a,
+          ayahKey: k,
+          wordIndexInAyah: Infinity,
+        });
+      });
+  }, [fetchWithLru, revealTasmeeWord]);
+
+  // Keep ordered Quran word boxes synchronized with visible Mushaf page(s) while tracking or Tasmee is active
   useEffect(() => {
-    if (!reciteTrackActive) return;
+    const isTasmeeActive = Boolean(tasmeeSession?.active);
+    if (!reciteTrackActive && !isTasmeeActive) return;
 
     let cancelled = false;
+    const edition = settings.mushafEdition;
     const anchorPages: number[] = (() => {
       if (!isContinuousStage && settings.displayMode === 'spread') {
         const rightOdd = currentPage % 2 !== 0 ? currentPage : Math.max(1, currentPage - 1);
@@ -1331,66 +1696,115 @@ export default function App() {
     const lookaheadPages = pages.filter((p) => !anchorPages.includes(p));
     const pageKey = pages.join(',');
 
+    const registerAyahCounts = (layout: PageWordLayout) => {
+      const counts = new Map<string, number>();
+      for (const w of layout.words) {
+        const prevMax = counts.get(w.ayahKey) ?? 0;
+        if (w.wordIndexInAyah + 1 > prevMax) {
+          counts.set(w.ayahKey, w.wordIndexInAyah + 1);
+        }
+      }
+      for (const [k, cnt] of counts.entries()) {
+        ayahWordCountsRef.current[k] = cnt;
+      }
+    };
+
     const loadPageEstimated = async (p: number) => {
       const [payload, textPayload] = await Promise.all([
         fetchWithLru(p),
         loadPageWordsTextResilient(p),
       ]);
       const estimated = buildEstimatedPageWordLayout(payload, textPayload.ayahs);
+      registerAyahCounts(estimated);
       return {payload, estimated};
     };
 
     const applyPageResults = (
       pageResults: Array<{
         payload: MushafPagePayload;
-        estimated: ReturnType<typeof buildEstimatedPageWordLayout>;
+        estimated: PageWordLayout;
       }>
     ) => {
-      if (cancelled || !reciteTrackActiveRef.current || pageResults.length === 0) return;
-
-      const combined: MushafWordBox[] = [];
-      for (const {estimated} of pageResults) {
-        for (const w of estimated.words) {
-          combined.push({...w, globalWordIndex: combined.length});
-        }
+      if (cancelled || (!reciteTrackActiveRef.current && !tasmeeSessionRef.current?.active) || pageResults.length === 0) {
+        return;
       }
 
-      // Preserve anchored cursor if current tracked word stays on visible page(s); otherwise reset cleanly
-      const currentTrackedId = trackerStateRef.current.currentWord?.id;
-      const preservedIdx = currentTrackedId
-        ? combined.findIndex((w) => w.id === currentTrackedId)
-        : -1;
+      setPageWordLayouts((prev) => {
+        const next: Record<string, PageWordLayout> = {...prev};
+        for (const k of Object.keys(next)) {
+          const colonIdx = k.indexOf(':');
+          const pNum = colonIdx >= 0 ? Number(k.slice(colonIdx + 1)) : 0;
+          if (!k.startsWith(`${edition}:`) || Math.abs(pNum - currentPageRef.current) > 4) {
+            delete next[k];
+          }
+        }
+        for (const {payload, estimated} of pageResults) {
+          const layoutKey = `${edition}:${payload.page}`;
+          if (!next[layoutKey]?.refinedByInk) {
+            next[layoutKey] = estimated;
+          }
+        }
+        return next;
+      });
 
-      visibleWordsRef.current = combined;
-      visibleAnchorPagesRef.current = anchorPages;
-      trackedPageKeyRef.current = pageKey;
+      if (reciteTrackActiveRef.current) {
+        const combined: MushafWordBox[] = [];
+        for (const {estimated} of pageResults) {
+          for (const w of estimated.words) {
+            combined.push({...w, globalWordIndex: combined.length});
+          }
+        }
 
-      const pendingTilawa = pendingTilawaWordRef.current;
-      const pendingResolved = pendingTilawa
-        ? resolveWordBoxFromTilawaRef(combined, pendingTilawa)
-        : null;
+        const currentTrackedId = trackerStateRef.current.currentWord?.id;
+        const preservedIdx = currentTrackedId
+          ? combined.findIndex((w) => w.id === currentTrackedId)
+          : -1;
 
-      if (pendingResolved) {
-        pendingTilawaWordRef.current = null;
-        trackerStateRef.current = {
-          anchored: true,
-          cursorIndex: pendingResolved.globalIdx,
-          currentWord: pendingResolved.wordBox,
-          lastWindowTokens: [pendingResolved.wordBox.norm],
-          lastMatchedAtMs: Date.now(),
-        };
-        setReciteTrackLastText(pendingResolved.wordBox.text);
-        enqueueTrackedWords([pendingResolved.wordBox]);
-      } else if (preservedIdx >= 0) {
-        trackerStateRef.current = {
-          ...trackerStateRef.current,
-          cursorIndex: preservedIdx,
-          currentWord: combined[preservedIdx],
-        };
-      } else if (currentTrackedId) {
-        clearWordGlideQueue();
-        trackerStateRef.current = createInitialWordTrackerState();
-        setTrackedWord(null);
+        visibleWordsRef.current = combined;
+        visibleAnchorPagesRef.current = anchorPages;
+        trackedPageKeyRef.current = pageKey;
+
+        const pendingTilawa = pendingTilawaWordRef.current;
+        const pendingResolved = pendingTilawa
+          ? resolveWordBoxFromTilawaRef(combined, pendingTilawa)
+          : null;
+
+        if (pendingResolved) {
+          pendingTilawaWordRef.current = null;
+          trackerStateRef.current = {
+            anchored: true,
+            cursorIndex: pendingResolved.globalIdx,
+            currentWord: pendingResolved.wordBox,
+            lastWindowTokens: [pendingResolved.wordBox.norm],
+            lastMatchedAtMs: Date.now(),
+          };
+          setReciteLastText(pendingResolved.wordBox.text);
+          revealTasmeeWord(pendingResolved.wordBox);
+          enqueueTrackedWords([pendingResolved.wordBox]);
+        } else if (preservedIdx >= 0) {
+          trackerStateRef.current = {
+            ...trackerStateRef.current,
+            cursorIndex: preservedIdx,
+            currentWord: combined[preservedIdx],
+          };
+        } else if (currentTrackedId) {
+          clearWordGlideQueue();
+          trackerStateRef.current = createInitialWordTrackerState();
+          setTrackedWord(null);
+        } else if (!trackerStateRef.current.anchored && tasmeeSessionRef.current?.active) {
+          // Immediately place the Liquid Glass lens softly at the beginning of the Tasmee passage
+          // without revealing hidden text yet, so glass tracking is visibly active from step 1.
+          const sess = tasmeeSessionRef.current;
+          const firstTasmeeWord = combined.find(
+            (w) =>
+              w.surahNumber === sess.surahNumber &&
+              w.ayahNumber === sess.startAyah &&
+              w.wordIndexInAyah === 0
+          );
+          if (firstTasmeeWord) {
+            setTrackedWord(firstTasmeeWord);
+          }
+        }
       }
 
       // Refine word boxes against rendered SVG calligraphy ink in background without interrupting tracking
@@ -1399,16 +1813,25 @@ export default function App() {
           .then((refined) => {
             if (
               cancelled ||
-              !reciteTrackActiveRef.current ||
-              trackedPageKeyRef.current !== pageKey ||
+              (!reciteTrackActiveRef.current && !tasmeeSessionRef.current?.active) ||
               !refined.refinedByInk
             ) {
               return;
             }
-            const rectById = new Map(refined.words.map((w) => [w.id, w.rect]));
+            registerAyahCounts(refined);
+            setPageWordLayouts((prev) => ({
+              ...prev,
+              [`${edition}:${payload.page}`]: refined,
+            }));
+
+            if (!reciteTrackActiveRef.current || trackedPageKeyRef.current !== pageKey) {
+              return;
+            }
+
+            const rectById = new Map(refined.words.map((w) => [w.id, {rect: w.rect, lineRect: w.lineRect}]));
             visibleWordsRef.current = visibleWordsRef.current.map((w) => {
-              const nextRect = rectById.get(w.id);
-              return nextRect ? {...w, rect: nextRect} : w;
+              const nextBox = rectById.get(w.id);
+              return nextBox ? {...w, rect: nextBox.rect, lineRect: nextBox.lineRect} : w;
             });
 
             const anchorId = trackerStateRef.current.currentWord?.id;
@@ -1424,8 +1847,8 @@ export default function App() {
 
             setTrackedWord((prev) => {
               if (!prev) return prev;
-              const nextRect = rectById.get(prev.id);
-              return nextRect ? {...prev, rect: nextRect} : prev;
+              const nextBox = rectById.get(prev.id);
+              return nextBox ? {...prev, rect: nextBox.rect, lineRect: nextBox.lineRect} : prev;
             });
           })
           .catch(() => {});
@@ -1434,9 +1857,9 @@ export default function App() {
 
     void (async () => {
       try {
-        // Phase 1: Immediately load visible anchor page(s) so word tracking activates with zero lookahead wait
+        // Phase 1: Immediately load visible anchor page(s)
         const anchorSettled = await Promise.allSettled(anchorPages.map(loadPageEstimated));
-        if (cancelled || !reciteTrackActiveRef.current) return;
+        if (cancelled || (!reciteTrackActiveRef.current && !tasmeeSessionRef.current?.active)) return;
 
         const anchorResults = anchorSettled
           .filter(
@@ -1444,7 +1867,7 @@ export default function App() {
               r
             ): r is PromiseFulfilledResult<{
               payload: MushafPagePayload;
-              estimated: ReturnType<typeof buildEstimatedPageWordLayout>;
+              estimated: PageWordLayout;
             }> => r.status === 'fulfilled'
           )
           .map((r) => r.value);
@@ -1453,10 +1876,10 @@ export default function App() {
           applyPageResults(anchorResults);
         }
 
-        // Phase 2: Quietly load next-page lookahead in the background for seamless page-turn spillover
+        // Phase 2: Quietly load next-page lookahead in background
         if (lookaheadPages.length > 0) {
           const lookaheadSettled = await Promise.allSettled(lookaheadPages.map(loadPageEstimated));
-          if (cancelled || !reciteTrackActiveRef.current) return;
+          if (cancelled || (!reciteTrackActiveRef.current && !tasmeeSessionRef.current?.active)) return;
 
           const lookaheadResults = lookaheadSettled
             .filter(
@@ -1464,7 +1887,7 @@ export default function App() {
                 r
               ): r is PromiseFulfilledResult<{
                 payload: MushafPagePayload;
-                estimated: ReturnType<typeof buildEstimatedPageWordLayout>;
+                estimated: PageWordLayout;
               }> => r.status === 'fulfilled'
             )
             .map((r) => r.value);
@@ -1486,11 +1909,14 @@ export default function App() {
     };
   }, [
     reciteTrackActive,
+    tasmeeSession?.active,
+    settings.mushafEdition,
     currentPage,
     settings.displayMode,
     isContinuousStage,
     fetchWithLru,
     clearWordGlideQueue,
+    enqueueTrackedWords,
   ]);
 
   // Ensure microphone stream and timers stop cleanly on unmount
@@ -1547,6 +1973,50 @@ export default function App() {
 
   const dockBaseOffset = uiVisible ? 'bottom-[74px]' : 'bottom-4';
   const autoScrollBottomOffset = dockBaseOffset;
+  const tasmeeHudBottomOffset = autoScrollActive
+    ? uiVisible
+      ? 'bottom-[128px]'
+      : 'bottom-[70px]'
+    : dockBaseOffset;
+  const tasmeeTargetRange = useMemo(
+    () =>
+      tasmeeSession?.active
+        ? {
+            surahNumber: tasmeeSession.surahNumber,
+            startAyah: tasmeeSession.startAyah,
+            endAyah: tasmeeSession.endAyah,
+          }
+        : null,
+    [tasmeeSession]
+  );
+  const tasmeeWordLayoutsForEdition = useMemo(() => {
+    const out: Record<number, PageWordLayout> = {};
+    const prefix = `${settings.mushafEdition}:`;
+    for (const [key, layout] of Object.entries(pageWordLayouts)) {
+      if (key.startsWith(prefix)) {
+        out[layout.page] = layout;
+      }
+    }
+    return out;
+  }, [pageWordLayouts, settings.mushafEdition]);
+
+  const tasmeeSurahMeta = tasmeeSession?.active ? getSurah(tasmeeSession.surahNumber) : undefined;
+  const tasmeeTotalCount = tasmeeSession?.active
+    ? Math.max(1, tasmeeSession.endAyah - tasmeeSession.startAyah + 1)
+    : 0;
+  const tasmeeRevealedCount = useMemo(() => {
+    if (!tasmeeSession?.active) return 0;
+    let done = 0;
+    for (let a = tasmeeSession.startAyah; a <= tasmeeSession.endAyah; a++) {
+      const k = `${tasmeeSession.surahNumber}:${a}`;
+      const max = tasmeeRevealedWordMaxByAyah[k] ?? -1;
+      const wCnt = ayahWordCountsRef.current[k];
+      if (max === Infinity || (wCnt && max >= wCnt - 1)) {
+        done++;
+      }
+    }
+    return done;
+  }, [tasmeeSession, tasmeeRevealedWordMaxByAyah, pageWordLayouts]);
   const showMotivationalBanner =
     !introOpen &&
     !motivationBannerDismissed &&
@@ -1591,124 +2061,13 @@ export default function App() {
       </motion.div>
 
       {/* Brief non-blocking confirmation toast or live recitation tracking glass pill */}
-      <AnimatePresence>
-        {reciteTrackActive &&
-        (reciteTrackStatus === 'connecting' ||
-          reciteTrackStatus === 'loading_model' ||
-          (reciteTrackStatus === 'listening' && !bookmarkToast)) ? (
-          <div
-            key="recite-track-glass-backdrop"
-            dir={strings.dir}
-            className="fixed inset-x-0 top-9 z-50 px-4 flex justify-center pointer-events-none"
-          >
-            <GenieMotionBox
-              role="status"
-              anchorEdge="top"
-              anchorX={0.5}
-              travelPx={28}
-              performanceProfile={performanceProfile}
-              style={{color: LIQUID_GLASS.textPrimary}}
-              className="liquid-glass-lens lg-rim-edge relative rounded-full border overflow-hidden max-w-full"
-            >
-              <LiquidGlassSurface
-                performanceProfile={performanceProfile}
-                tier="lens"
-                cornerRadius="pill"
-                audioActivity={reciteTrackStatus === 'listening' ? reciteTrackAudioLevel : 0}
-              />
-              {reciteTrackStatus === 'connecting' ? (
-                <div className="relative z-10 px-4 py-2 flex items-center gap-2 text-xs font-semibold whitespace-nowrap">
-                  <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
-                  <span>
-                    {isRtlUi ? 'جاري تهيئة متابعة التلاوة...' : 'Preparing live recitation...'}
-                  </span>
-                </div>
-              ) : reciteTrackStatus === 'loading_model' ? (
-                <>
-                  <div className="relative z-10 px-4 py-2 flex items-center gap-2 text-xs font-semibold whitespace-nowrap">
-                    <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
-                    <span>{isRtlUi ? 'جاري تحميل النموذج' : 'Loading Quran model'}</span>
-                    <span
-                      style={{color: LIQUID_GLASS.textPrimary}}
-                      className="tabular-nums font-bold px-1.5 py-0.5 rounded-full bg-white/10"
-                    >
-                      {isRtlUi
-                        ? `${toArabicIndic(reciteTrackProgress?.progress ?? 0)}٪`
-                        : `${reciteTrackProgress?.progress ?? 0}%`}
-                    </span>
-                    {reciteTrackProgress?.totalBytes && reciteTrackProgress.totalBytes > 0 ? (
-                      <span
-                        style={{color: LIQUID_GLASS.textSecondary}}
-                        className="tabular-nums text-[11px] font-medium"
-                      >
-                        {isRtlUi
-                          ? `(${toArabicIndic(Math.round((reciteTrackProgress.loadedBytes ?? 0) / 1048576))} / ${toArabicIndic(Math.round(reciteTrackProgress.totalBytes / 1048576))} م.ب)`
-                          : `(${Math.round((reciteTrackProgress.loadedBytes ?? 0) / 1048576)}/${Math.round(reciteTrackProgress.totalBytes / 1048576)} MB)`}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div
-                    aria-hidden="true"
-                    className="relative z-10 h-[2px] bg-white/10 w-full"
-                  >
-                    <div
-                      className="h-full bg-amber-300/80 transition-[width] duration-150"
-                      style={{width: `${Math.max(2, reciteTrackProgress?.progress ?? 0)}%`}}
-                    />
-                  </div>
-                </>
-              ) : (
-                <div className="relative z-10 px-4 py-1.5 flex items-center gap-2 text-xs font-semibold max-w-[88vw]">
-                  <span
-                    className="inline-block w-2 h-2 rounded-full bg-emerald-400 shrink-0 transition-transform duration-100"
-                    style={{
-                      transform: `scale(${(1 + reciteTrackAudioLevel * 0.55).toFixed(2)})`,
-                      boxShadow: '0 0 8px rgba(52, 211, 153, 0.75)',
-                    }}
-                  />
-                  <span className="truncate">
-                    {trackedWord
-                      ? isRtlUi
-                        ? `يتابع: ${trackedWord.text}`
-                        : `Tracking: ${trackedWord.text}`
-                      : reciteTrackLastText
-                        ? `«${reciteTrackLastText.length > 34 ? reciteTrackLastText.slice(-34) : reciteTrackLastText}»`
-                        : isRtlUi
-                          ? 'نموذج التلاوة نشط · يستمع الآن...'
-                          : 'Quran model active · Listening...'}
-                  </span>
-                </div>
-              )}
-            </GenieMotionBox>
-          </div>
-        ) : bookmarkToast ? (
-          <div
-            key="dynamic-island-toast-backdrop"
-            dir={strings.dir}
-            className="fixed inset-x-0 top-9 z-50 px-4 flex justify-center pointer-events-none"
-          >
-            <GenieMotionBox
-              role="status"
-              anchorEdge="top"
-              anchorX={0.5}
-              travelPx={28}
-              performanceProfile={performanceProfile}
-              style={{color: LIQUID_GLASS.textPrimary}}
-              className="liquid-glass-lens lg-rim-edge relative rounded-full border overflow-hidden max-w-full"
-            >
-              <LiquidGlassSurface performanceProfile={performanceProfile} tier="lens" cornerRadius="pill" />
-              <div className="relative z-10 px-4 py-2 flex items-center gap-2 text-xs font-semibold">
-                <CheckCircle2
-                  className="w-4 h-4 shrink-0"
-                  style={{color: LIQUID_GLASS.textPrimary}}
-                  strokeWidth={1.9}
-                />
-                <span className="truncate">{bookmarkToast}</span>
-              </div>
-            </GenieMotionBox>
-          </div>
-        ) : null}
-      </AnimatePresence>
+      <ReciteTrackingBanner
+        reciteTrackActive={reciteTrackActive}
+        reciteTrackStatus={reciteTrackStatus}
+        bookmarkToast={bookmarkToast}
+        performanceProfile={performanceProfile}
+        strings={strings}
+      />
 
       {/* Main Reading Viewport: always authentic RTL Mushaf navigation & typography */}
       <main dir="rtl" className="w-full h-full">
@@ -1725,8 +2084,11 @@ export default function App() {
             performanceProfile={performanceProfile}
             highlightedAyah={continuousHighlight}
             contextMenuTarget={continuousContextMenu}
+            tasmeeMode={Boolean(tasmeeSession?.active)}
+            tasmeeTargetRange={tasmeeTargetRange}
+            wordLayoutsByPage={tasmeeWordLayoutsForEdition}
+            revealedWordMaxByAyah={tasmeeRevealedWordMaxByAyah}
             trackedWord={reciteTrackActive ? trackedWord : null}
-            trackedAudioLevel={reciteTrackAudioLevel}
             trackedGlideDurationMs={trackedGlideDurationMs}
             stepHandlerRef={continuousStepRef}
             fetchPage={fetchWithLru}
@@ -1799,8 +2161,11 @@ export default function App() {
                 contextMenuAyah={contextMenuAyah}
                 contextMenuPage={contextMenuPage}
                 interactionMode={interactionMode}
+                tasmeeMode={Boolean(tasmeeSession?.active)}
+                tasmeeTargetRange={tasmeeTargetRange}
+                wordLayoutsByPage={tasmeeWordLayoutsForEdition}
+                revealedWordMaxByAyah={tasmeeRevealedWordMaxByAyah}
                 trackedWord={reciteTrackActive ? trackedWord : null}
-                trackedAudioLevel={reciteTrackAudioLevel}
                 trackedGlideDurationMs={trackedGlideDurationMs}
                 onViewportLayoutChange={handleViewportLayoutChange}
                 onZoomPanChange={handleZoomPanChange}
@@ -1833,7 +2198,7 @@ export default function App() {
               style={{color: LIQUID_GLASS.textPrimary}}
               className="liquid-glass-lens lg-rim-edge lg-rim-error relative rounded-full border overflow-hidden text-[11px] font-medium max-w-full"
             >
-              <LiquidGlassSurface performanceProfile={performanceProfile} tier="lens" cornerRadius="pill" />
+              <LiquidGlassSurface performanceProfile={performanceProfile} tier="overlay" cornerRadius="pill" />
               <span className="relative z-10 block px-4 py-1.5 truncate">
                 {strings.margins.offlineNotice}
               </span>
@@ -1843,6 +2208,97 @@ export default function App() {
       </AnimatePresence>
 
 
+
+      {/* Active Tasmee Memorization Control Pill */}
+      <AnimatePresence>
+        {tasmeeSession?.active && (
+          <div
+            key="tasmee-hud-pill-backdrop"
+            dir={strings.dir}
+            className={`fixed inset-x-0 ${tasmeeHudBottomOffset} z-[54] px-3 flex justify-center pointer-events-none`}
+          >
+            <GenieMotionBox
+              anchorEdge="bottom"
+              travelPx={32}
+              performanceProfile={performanceProfile}
+              onPointerDown={(e) => e.stopPropagation()}
+              style={{color: LIQUID_GLASS.textPrimary}}
+              className="liquid-glass-pill lg-rim-edge pointer-events-auto relative max-w-full rounded-full border overflow-hidden"
+            >
+              <LiquidGlassSurface
+                performanceProfile={performanceProfile}
+                tier="pill"
+                cornerRadius="pill"
+              />
+              <div className="relative z-10 px-2.5 py-1.5 flex items-center gap-2 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (reciteTrackActive) {
+                      stopRecitationTracking();
+                    } else {
+                      void startRecitationTracking();
+                    }
+                  }}
+                  aria-label={strings.dock.reciteTrack}
+                  style={{color: LIQUID_GLASS.textPrimary}}
+                  className={`liquid-glass-interactive w-8 h-8 rounded-full border flex items-center justify-center shrink-0 ${
+                    reciteTrackActive ? 'liquid-glass-pill-active' : 'liquid-glass-nested'
+                  }`}
+                >
+                  {reciteTrackActive ? (
+                    <Mic className="w-3.5 h-3.5 text-emerald-400" strokeWidth={2} />
+                  ) : (
+                    <MicOff className="w-3.5 h-3.5" strokeWidth={1.85} />
+                  )}
+                </button>
+
+                <span className="truncate tabular-nums">
+                  {isRtlUi
+                    ? `سورة ${tasmeeSurahMeta?.nameArabic ?? tasmeeSession.surahNumber} · ${toArabicIndic(tasmeeRevealedCount)} / ${toArabicIndic(tasmeeTotalCount)}`
+                    : `${tasmeeSurahMeta?.nameEnglish ?? tasmeeSession.surahNumber} · ${tasmeeRevealedCount}/${tasmeeTotalCount}`}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={handleRevealNextTasmeeAyah}
+                  disabled={tasmeeRevealedCount >= tasmeeTotalCount}
+                  style={{color: LIQUID_GLASS.textPrimary}}
+                  className="liquid-glass-nested liquid-glass-interactive px-2.5 py-1 rounded-full border text-[11px] font-semibold flex items-center gap-1 shrink-0 disabled:opacity-45"
+                >
+                  <Eye className="w-3 h-3" strokeWidth={1.9} />
+                  <span>{strings.bookmarks.tasmeeRevealNextBtn}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleStopTasmeeSession}
+                  aria-label={strings.bookmarks.tasmeeEndBtn}
+                  style={{color: LIQUID_GLASS.textMuted}}
+                  className="liquid-glass-interactive w-8 h-8 rounded-full flex items-center justify-center shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" strokeWidth={1.9} />
+                </button>
+              </div>
+            </GenieMotionBox>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Floating Auto-Scroll speed & pause/resume pill */}
+      <AutoScrollPill
+        active={autoScrollActive}
+        running={autoScrollRunning}
+        speedLevel={autoScrollSpeed}
+        canScrollVertically={currentPage < 604}
+        bottomOffsetClass={autoScrollBottomOffset}
+        performanceProfile={performanceProfile}
+        strings={strings}
+        onStepVerticalScroll={handleStepContinuousScroll}
+        onToggleRunning={() => setAutoScrollRunning((r) => !r)}
+        onChangeSpeed={(level) => setAutoScrollSpeed(level)}
+        onClose={exitContinuousAutoScroll}
+      />
 
       {/* Liquid Glass Bottom Control Dock */}
       <BottomControlDock
@@ -1855,12 +2311,6 @@ export default function App() {
           reciteTrackStatus === 'connecting' || reciteTrackStatus === 'loading_model'
         }
         reciteTrackStatus={reciteTrackStatus}
-        reciteTrackProgress={
-          reciteTrackActive && reciteTrackStatus === 'loading_model'
-            ? (reciteTrackProgress?.progress ?? 0)
-            : null
-        }
-        reciteTrackAudioLevel={reciteTrackAudioLevel}
         autoScrollActive={autoScrollActive}
         searchOpen={searchOpen}
         settingsOpen={settingsSheetOpen}
@@ -1869,7 +2319,28 @@ export default function App() {
         onSelectAction={handleSelectDockAction}
       />
 
-      {/* Saved Progress Bookmarks & Khatmah Manager anchored above dock */}
+      {/* Quick Floating Optical Glass Lens Trigger (Strong Mode only, hidden during Tasmee to prevent HUD overlap) */}
+      {performanceProfile === 'performance' &&
+        uiVisible &&
+        !settings.draggableLensActive &&
+        !tasmeeSession?.active && (
+        <button
+          type="button"
+          onClick={() => updateSettings({draggableLensActive: true})}
+          title="تشغيل عدسة الزجاج البصري"
+          style={{
+            borderColor: LIQUID_GLASS.borderHairline,
+            background: 'rgba(20, 20, 20, 0.55)',
+            color: LIQUID_GLASS.textPrimary,
+          }}
+          className="fixed bottom-[74px] sm:bottom-[82px] left-3 sm:left-6 z-[50] p-2 sm:px-3 sm:py-2 rounded-full border backdrop-blur-md shadow-lg liquid-glass-interactive transition-all active:scale-95 flex items-center gap-1.5"
+        >
+          <Sparkles className="w-4 h-4 text-amber-400 animate-pulse" />
+          <span className="text-[10.5px] font-bold hidden sm:inline">عدسة الزجاج</span>
+        </button>
+      )}
+
+      {/* Saved Progress Bookmarks, Khatmah & Tasmee Manager anchored above dock */}
       {(mountedModals.bookmarks || bookmarksOpen) && (
         <BookmarksFloatingPanel
           open={bookmarksOpen}
@@ -1877,26 +2348,18 @@ export default function App() {
           currentPosition={readingPosition}
           performanceProfile={performanceProfile}
           khatmahPlan={khatmahPlan}
+          tasmeeActive={Boolean(tasmeeSession?.active)}
           strings={strings}
-          onSaveCurrentPosition={() => {
-            const pos = readingPositionRef.current;
-            void handleSaveBookmarkFromAyah(pos.page, {
-              surahNumber: pos.surahNumber,
-              ayahNumber: pos.ayahNumber,
-              x: 0,
-              y: 0,
-              polygon: '',
-            });
-          }}
+          onSaveCurrentPosition={handleSaveCurrentReadingBookmark}
           onJumpToBookmark={handleJumpToBookmark}
-          onDeleteBookmark={(id) => {
-            void handleDeleteBookmark(id);
-          }}
-          onJumpToPage={(page) => handleJumpToTarget({page})}
+          onDeleteBookmark={handleDeleteBookmarkProp}
+          onJumpToPage={handleJumpToPageProp}
           onStartKhatmahPlan={handleStartKhatmahPlan}
           onCompleteTodayKhatmah={handleCompleteTodayKhatmah}
           onResetKhatmahPlan={handleResetKhatmahPlan}
-          onClose={() => setBookmarksOpen(false)}
+          onStartTasmee={handleStartTasmeeSession}
+          onStopTasmee={handleStopTasmeeSession}
+          onClose={handleCloseBookmarks}
         />
       )}
 
@@ -1908,7 +2371,7 @@ export default function App() {
           performanceProfile={performanceProfile}
           strings={strings}
           onJumpToTarget={handleJumpToTarget}
-          onClose={() => setSearchOpen(false)}
+          onClose={handleCloseSearch}
         />
       )}
 
@@ -1923,26 +2386,28 @@ export default function App() {
           strings={strings}
           onChangeAppLanguage={handleChangeAppLanguage}
           onUpdateSettings={updateSettings}
-          onUpdatePerformanceProfile={(nextProfile) => {
-            savePerformanceProfile(nextProfile);
-            setPerformanceProfile(nextProfile);
-          }}
+          onUpdatePerformanceProfile={handleUpdatePerformanceProfile}
           onSetZoomLevel={handleSetZoomFromSlider}
-          onSelectPage={(p) => handleJumpToTarget({page: p})}
-          onRestartIntro={() => {
-            clearOnboardingStep1();
-            clearFullIntroPlayed();
-            setSettingsSheetOpen(false);
-            setIntroOpen(false);
-            setShowIntroVideo(true);
-          }}
-          onClose={() => setSettingsSheetOpen(false)}
+          onSelectPage={handleJumpToPageProp}
+          onRestartIntro={handleRestartIntro}
+          onClose={handleCloseSettings}
+        />
+      )}
+
+      {/* Interactive Draggable Floating Refraction Lens over Mushaf */}
+      {performanceProfile === 'performance' && settings.draggableLensActive && (
+        <DraggableRefractionLens
+          active={settings.draggableLensActive}
+          performanceProfile={performanceProfile}
+          onClose={handleCloseDraggableLens}
+          settings={settings}
+          onUpdateSettings={updateSettings}
         />
       )}
 
       {/* Tafsir Al-Muyassar or Trusted Foreign Translation floating card (Highest z-index 60) */}
       {(mountedModals.tafsir || tafsirState !== null) && (
-        <div className="fixed inset-0 z-60 pointer-events-auto">
+        <div className="fixed inset-0 z-60 pointer-events-none">
           <TafsirFloatingCard
             page={tafsirState?.page ?? currentPage}
             ayah={tafsirState?.ayah ?? null}
@@ -1950,7 +2415,7 @@ export default function App() {
             tafsirLanguageMode={settings.tafsirLanguageMode}
             foreignTranslationEdition={settings.foreignTranslationEdition}
             strings={strings}
-            onClose={() => setTafsirState(null)}
+            onClose={handleCloseTafsir}
           />
         </div>
       )}

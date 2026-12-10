@@ -68,16 +68,27 @@ export interface AppStrings {
     ayahUnit: string;
     fullTextTitle: string;
     fullTextDesc: string;
+    ayahTextTab: string;
+    surahDirTab: string;
+    ayahTextPlaceholder: string;
+    ayahTextHint: string;
+    ayahTextNoResults: string;
+    ayahTextSearching: string;
+    ayahTextError: string;
+    ayahTextCountSuffix: string;
   };
   bookmarks: {
     titleBookmarks: string;
     titleKhatmah: string;
+    titleTasmee: string;
     subtitleBookmarksCount: string;
     subtitleBookmarksEmpty: string;
     subtitleKhatmah: string;
+    subtitleTasmee: string;
     closeAria: string;
     tabBookmarks: string;
     tabKhatmah: string;
+    tabTasmee: string;
     currentPositionLabel: string;
     savePositionBtn: string;
     emptyTitle: string;
@@ -99,6 +110,15 @@ export interface AppStrings {
     todayDoneTitle: string;
     planDeletedToast: string;
     savedToastPrefix: string;
+    tasmeeSurahLabel: string;
+    tasmeeFromAyahPlaceholder: string;
+    tasmeeToAyahPlaceholder: string;
+    tasmeeOptionalNote: string;
+    tasmeeStartBtn: string;
+    tasmeeStopBtn: string;
+    tasmeeRevealNextBtn: string;
+    tasmeeEndBtn: string;
+    tasmeeAllSurahLabel: string;
   };
   autoscroll: {
     pauseAria: string;
@@ -120,8 +140,6 @@ export interface AppStrings {
     sectionMushaf: string;
     cleanMushafTitle: string;
     cleanMushafDesc: string;
-    maknoonMushafTitle: string;
-    maknoonMushafDesc: string;
     tajweedMushafTitle: string;
     tajweedMushafDesc: string;
     tajweedLegendTitle: string;
@@ -259,18 +277,29 @@ const EN_STRINGS: AppStrings = {
     surahSearchPlaceholder: 'Search Surah by name or number...',
     noSurahMatch: 'No matching Surah found.',
     ayahUnit: 'ayahs',
-    fullTextTitle: 'Full-text Ayah word search — Coming soon',
-    fullTextDesc: 'Exact word search across the full Mushaf is scheduled for a future update.',
+    fullTextTitle: 'Search inside Quran Ayahs',
+    fullTextDesc: 'Search words or phrases across all 6,236 Ayahs and jump directly to the verse.',
+    ayahTextTab: 'Search Ayahs',
+    surahDirTab: 'Surahs',
+    ayahTextPlaceholder: 'Search Quran text (e.g. الرحمن، قل هو الله أحد)...',
+    ayahTextHint: 'Type at least 2 characters to search across the entire Quran.',
+    ayahTextNoResults: 'No matching Ayahs found.',
+    ayahTextSearching: 'Searching the Quran...',
+    ayahTextError: 'Could not complete search right now.',
+    ayahTextCountSuffix: 'matches',
   },
   bookmarks: {
     titleBookmarks: 'Saved Reading Positions',
     titleKhatmah: 'Quran Khatmah Plan',
+    titleTasmee: 'Interactive Tasmee',
     subtitleBookmarksCount: 'saved · Star marks your furthest position in the Quran',
     subtitleBookmarksEmpty: 'Long-press any Ayah to save your reading progress',
     subtitleKhatmah: 'Set your target days to calculate your daily wird and stop page',
+    subtitleTasmee: 'Pick a Surah and optional Ayah numbers, then tap Start to recite by mic',
     closeAria: 'Close progress panel',
     tabBookmarks: 'Bookmarks',
     tabKhatmah: 'Khatmah',
+    tabTasmee: 'Tasmee',
     currentPositionLabel: 'Current Reading Position',
     savePositionBtn: 'Save Position',
     emptyTitle: 'No saved positions yet',
@@ -292,6 +321,15 @@ const EN_STRINGS: AppStrings = {
     todayDoneTitle: "Today's wird completed!",
     planDeletedToast: 'Khatmah plan removed',
     savedToastPrefix: 'Position saved:',
+    tasmeeSurahLabel: 'Choose Surah',
+    tasmeeFromAyahPlaceholder: 'From Ayah (optional)',
+    tasmeeToAyahPlaceholder: 'To Ayah (optional)',
+    tasmeeOptionalNote: 'Leave Ayah numbers empty to test the full Surah, or set Start / End.',
+    tasmeeStartBtn: 'Start',
+    tasmeeStopBtn: 'Stop current Tasmee',
+    tasmeeRevealNextBtn: 'Reveal next',
+    tasmeeEndBtn: 'Finish',
+    tasmeeAllSurahLabel: 'Full Surah',
   },
   autoscroll: {
     pauseAria: 'Pause auto-scroll',
@@ -313,8 +351,6 @@ const EN_STRINGS: AppStrings = {
     sectionMushaf: '2. Mushaf Edition',
     cleanMushafTitle: 'Clean Vector Mushaf (SVG)',
     cleanMushafDesc: 'Pure Madinah script rendered cleanly without decorative borders.',
-    maknoonMushafTitle: 'Maknoon Hafs Mushaf (SVG)',
-    maknoonMushafDesc: 'Vector Hafs Mushaf with classic Surah headers and ornamental frames.',
     tajweedMushafTitle: 'Madinah Tajweed Mushaf (SVG)',
     tajweedMushafDesc: 'Authentic Madinah script with color-coded Tajweed rules on each letter.',
     tajweedLegendTitle: 'Tajweed Rules Color Legend',
@@ -452,18 +488,29 @@ const AR_STRINGS: AppStrings = {
     surahSearchPlaceholder: 'ابحث باسم السورة أو رقمها (مثال: الكهف، ١٨)...',
     noSurahMatch: 'لا توجد سورة مطابقة لعبارة البحث.',
     ayahUnit: 'آية',
-    fullTextTitle: 'البحث النصي بالكلمات داخل الآيات — قيد التطوير',
-    fullTextDesc: 'سيتم تفعيل البحث اللفظي الشامل عبر نص المصحف الكامل في التحديث القادم دون إظهار نتائج تقريبية.',
+    fullTextTitle: 'البحث النصي داخل آيات القرآن',
+    fullTextDesc: 'ابحث بأي كلمة أو جزء من آية عبر القرآن الكريم كله وانتقل إليها فوراً.',
+    ayahTextTab: 'بحث في الآيات',
+    surahDirTab: 'السور',
+    ayahTextPlaceholder: 'اكتب كلمة أو جملة من الآية (مثال: الرحمن، قل هو الله أحد)...',
+    ayahTextHint: 'أدخل حرفين على الأقل للبحث في آيات القرآن الكريم.',
+    ayahTextNoResults: 'لا توجد آيات مطابقة لعبارة البحث.',
+    ayahTextSearching: 'جاري البحث في القرآن الكريم...',
+    ayahTextError: 'تعذر إتمام البحث حالياً.',
+    ayahTextCountSuffix: 'نتيجة',
   },
   bookmarks: {
     titleBookmarks: 'مواضع التقدم المحفوظة',
     titleKhatmah: 'خطة تختيم القرآن الكريم',
+    titleTasmee: 'التسميع والحفظ التفاعلي',
     subtitleBookmarksCount: 'مواضع · النجمة المميزة لأبعد موضع في الترتيب القرآني',
     subtitleBookmarksEmpty: 'اضغط مطولاً على أي آية لحفظ موضع التقدم',
     subtitleKhatmah: 'حدد مدة الختم ليحسب لك التطبيق وردك اليومي ورقم صفحة التوقف',
+    subtitleTasmee: 'حدد السورة ورقم الآيات (اختياري) واضغط بدء لإخفاء الآيات وإظهارها بالمايك',
     closeAria: 'إغلاق المواضع والتختيم',
     tabBookmarks: 'المواضع',
-    tabKhatmah: 'تختيم',
+    tabKhatmah: 'التختيم',
+    tabTasmee: 'تسميع',
     currentPositionLabel: 'موضع القراءة الحالي',
     savePositionBtn: 'حفظ الموضع',
     emptyTitle: 'لا توجد مواضع محفوظة بعد',
@@ -485,6 +532,15 @@ const AR_STRINGS: AppStrings = {
     todayDoneTitle: 'تم إتمام ورد اليوم بحمد الله',
     planDeletedToast: 'تم حذف خطة التختيم',
     savedToastPrefix: 'تم حفظ موضع التقدم:',
+    tasmeeSurahLabel: 'اختر السورة',
+    tasmeeFromAyahPlaceholder: 'من الآية (اختياري)',
+    tasmeeToAyahPlaceholder: 'إلى الآية (اختياري)',
+    tasmeeOptionalNote: 'يمكنك ترك الآيات فارغة لتسميع السورة كاملة أو تحديد البداية فقط أو البداية والنهاية.',
+    tasmeeStartBtn: 'بدء',
+    tasmeeStopBtn: 'إيقاف التسميع الحالي',
+    tasmeeRevealNextBtn: 'كشف التالي',
+    tasmeeEndBtn: 'إنهاء',
+    tasmeeAllSurahLabel: 'كامل السورة',
   },
   autoscroll: {
     pauseAria: 'إيقاف التمرير التلقائي',
@@ -506,8 +562,6 @@ const AR_STRINGS: AppStrings = {
     sectionMushaf: '٢. المصحف المعتمد',
     cleanMushafTitle: 'المصحف الخالي (نظيف · SVG)',
     cleanMushafDesc: 'رسم المصحف الأصلي بصيغة SVG صافية دون إطارات هندسية أو زخارف مضافة.',
-    maknoonMushafTitle: 'مصحف مكنون (حفص · SVG)',
-    maknoonMushafDesc: 'رسم مصحف مكنون المتجهي برواية حفص مع إطارات الصفحات وزخارف السور.',
     tajweedMushafTitle: 'مصحف المدينة بالتجويد (خالي · SVG)',
     tajweedMushafDesc: 'نفس رسم مصحف المدينة الأصلي خالياً من الإطارات مع تلوين أحكام التجويد للحروف والحركات.',
     tajweedLegendTitle: 'دليل ألوان أحكام التجويد',

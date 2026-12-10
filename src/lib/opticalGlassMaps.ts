@@ -10,7 +10,12 @@
  *    is unavailable.
  */
 
-export type OpticalGlassTier = 'pill' | 'lens' | 'frosted';
+import {
+  getLiquidGlassTierPreset,
+  type LiquidGlassTier,
+} from './liquidGlass/liquidGlassConfig';
+
+export type OpticalGlassTier = LiquidGlassTier;
 
 export interface OpticalTierConfig {
   bevelRatio: number;
@@ -58,59 +63,24 @@ export function getOpticalTierConfig(
   height = 56
 ): OpticalTierConfig {
   const minSide = Math.max(24, Math.min(width, height));
+  const preset = getLiquidGlassTierPreset(tier);
+  const scaleFactor = tier === 'lens' || tier === 'button'
+    ? Math.max(0.85, Math.min(1.22, minSide / 44))
+    : 1.0;
 
-  switch (tier) {
-    case 'lens': {
-      // Compact convex crystal droplet (tiny floating controls & status pills)
-      const scaleFactor = Math.max(0.85, Math.min(1.25, minSide / 44));
-      return {
-        bevelRatio: 0.5,
-        maxBevelPx: 28,
-        minBevelPx: 16,
-        refractPx: 21 * scaleFactor,
-        magnify: 0.48,
-        blurCenterPx: 0.0,
-        blurEdgePx: 1.05,
-        chromaticPx: 2.8,
-        frostedMix: 0.0,
-        animateSweep: true,
-        sweepSpeedRadPerSec: 0.52,
-      };
-    }
-    case 'pill': {
-      // Primary floating navigation capsule (Bottom Dock, Auto-Scroll, Mic Player)
-      return {
-        bevelRatio: 0.48,
-        maxBevelPx: 30,
-        minBevelPx: 16,
-        refractPx: 22.5,
-        magnify: 0.38,
-        blurCenterPx: 0.0,
-        blurEdgePx: 1.15,
-        chromaticPx: 3.1,
-        frostedMix: 0.02,
-        animateSweep: true,
-        sweepSpeedRadPerSec: 0.44,
-      };
-    }
-    case 'frosted': {
-      // Large floating sheets (Settings, Bookmarks/Khatmah, Search, Tafsir)
-      // Silky frosted readable center + noticeable non-streaking curved edge refraction & subtle dispersion
-      return {
-        bevelRatio: 0.18,
-        maxBevelPx: 42,
-        minBevelPx: 22,
-        refractPx: 17.5,
-        magnify: 0.11,
-        blurCenterPx: 6.4,
-        blurEdgePx: 2.1,
-        chromaticPx: 1.65,
-        frostedMix: 1.0,
-        animateSweep: false,
-        sweepSpeedRadPerSec: 0,
-      };
-    }
-  }
+  return {
+    bevelRatio: preset.bezelRatio,
+    maxBevelPx: preset.maxBezelPx,
+    minBevelPx: preset.minBezelPx,
+    refractPx: preset.refractionStrength * scaleFactor,
+    magnify: preset.magnify,
+    blurCenterPx: preset.blurRadius,
+    blurEdgePx: tier === 'frosted' ? 1.8 : 0.9,
+    chromaticPx: 0.0,
+    frostedMix: preset.frostedMix,
+    animateSweep: tier === 'pill' || tier === 'lens',
+    sweepSpeedRadPerSec: tier === 'lens' ? 0.45 : 0.36,
+  };
 }
 
 /**

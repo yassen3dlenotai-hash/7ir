@@ -277,7 +277,7 @@ export function getTrustedTranslationById(identifier: string): TrustedTranslatio
   );
 }
 
-export type MushafEditionId = 'madinah-clean' | 'maknoon-hafs' | 'madinah-tajweed';
+export type MushafEditionId = 'madinah-clean' | 'madinah-tajweed';
 
 export interface MushafEditionMeta {
   id: MushafEditionId;
@@ -285,7 +285,7 @@ export interface MushafEditionMeta {
   sublabel: string;
   riwayahLabel: string;
   description: string;
-  svgSource: 'hafs' | 'maknoon' | 'hafs-tajweed';
+  svgSource: 'hafs' | 'hafs-tajweed';
 }
 
 export const MUSHAF_EDITIONS: MushafEditionMeta[] = [
@@ -296,14 +296,6 @@ export const MUSHAF_EDITIONS: MushafEditionMeta[] = [
     riwayahLabel: 'حفص عن عاصم',
     description: 'رسم المصحف الأصلي بصيغة SVG مجرداً من الإطارات الهندسية والزخارف لتركيز تام أثناء القراءة.',
     svgSource: 'hafs',
-  },
-  {
-    id: 'maknoon-hafs',
-    label: 'مصحف مكنون (برواية حفص)',
-    sublabel: 'نسخة مكنون بالخط العثماني والإطارات المزخرفة',
-    riwayahLabel: 'حفص عن عاصم',
-    description: 'صفحات المصحف الشريف من مشروع مكنون بصيغة SVG متجهة عالية الدقة مع الزخارف وفواصل السور.',
-    svgSource: 'maknoon',
   },
   {
     id: 'madinah-tajweed',
@@ -358,6 +350,12 @@ export interface ReadingSettings {
   nightDimLevel: number;
   tafsirLanguageMode: TafsirLanguageMode;
   foreignTranslationEdition: string;
+  glassThickness: number;
+  bezelWidth: number;
+  specularOpacity: number;
+  specularSaturation: number;
+  surfaceType: 'squircle' | 'lip' | 'pill' | 'lens' | 'chamfer';
+  draggableLensActive: boolean;
 }
 
 export const mushafIndex: MushafIndexData = mushafIndexRaw as MushafIndexData;

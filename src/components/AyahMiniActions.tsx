@@ -57,7 +57,7 @@ export function AyahMiniActions({
       >
         <LiquidGlassSurface
           performanceProfile={performanceProfile}
-          tier="lens"
+          tier="button"
           cornerRadius="pill"
         />
 

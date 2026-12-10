@@ -54,12 +54,6 @@
   opacity: 0.72;
 }
 
-.mushaf-svg-stage svg[data-edition='maknoon-hafs'] [fill='#c0e2ca'],
-.mushaf-svg-stage svg[data-edition='maknoon-hafs'] g[fill='#c0e2ca'] path {
-  fill: var(--mushaf-ornament, #a98b45) !important;
-  fill-opacity: 0.34 !important;
-}
-
 /* Tajweed Mushaf SVG Glyph Color Rules (Hafs 'an 'Asim standard) */
 .mushaf-svg-stage svg[data-edition='madinah-tajweed'] path[data-tj='madd_long']:not(.ayahPolygon) {
   fill: #dc2626 !important;
@@ -365,12 +359,22 @@ html.dark,
 }
 
 /* ==========================================================================
-   Refined Rim Light on Existing Liquid Glass Edges
-   Lightweight static 1px neutral white/silver specular edge highlight
-   (zero per-frame conic-gradient mask repaints for lag-free 60fps UI).
+   Directional Specular Crest & Soft Physical Depth (Strong Device Mode)
+   Non-uniform top-left glint + counter crescent; zero thick uniform white outline.
    ========================================================================== */
 .lg-rim-edge {
   position: relative;
+  box-shadow:
+    inset 0 0.75px 0.5px 0 rgba(255, 255, 255, 0.32),
+    inset 0 -1px 1px 0 rgba(0, 0, 0, 0.14),
+    var(--lg-lens-shadow);
+}
+
+.dark .lg-rim-edge {
+  box-shadow:
+    inset 0 0.75px 0.75px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 1.2px 0 rgba(0, 0, 0, 0.36),
+    var(--lg-lens-shadow);
 }
 
 .lg-rim-edge::after {
@@ -383,58 +387,62 @@ html.dark,
   z-index: 30;
   background: linear-gradient(
     138deg,
-    rgba(255, 255, 255, 0.54) 0%,
-    rgba(255, 255, 255, 0.14) 36%,
-    rgba(255, 255, 255, 0.03) 64%,
-    rgba(255, 255, 255, 0.28) 100%
+    rgba(255, 255, 255, 0.46) 0%,
+    rgba(255, 255, 255, 0.10) 24%,
+    rgba(255, 255, 255, 0.0) 52%,
+    rgba(255, 255, 255, 0.0) 78%,
+    rgba(255, 255, 255, 0.22) 100%
   );
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   mask-composite: exclude;
-  opacity: 0.62;
+  opacity: 0.44;
 }
 
 .dark .lg-rim-edge::after {
   background: linear-gradient(
     138deg,
-    rgba(255, 255, 255, 0.40) 0%,
-    rgba(255, 255, 255, 0.11) 36%,
-    rgba(255, 255, 255, 0.025) 64%,
-    rgba(255, 255, 255, 0.22) 100%
+    rgba(255, 255, 255, 0.34) 0%,
+    rgba(255, 255, 255, 0.07) 24%,
+    rgba(255, 255, 255, 0.0) 52%,
+    rgba(255, 255, 255, 0.0) 78%,
+    rgba(255, 255, 255, 0.16) 100%
   );
+  opacity: 0.40;
 }
 
 .lg-rim-edge-active::after {
   padding: 1.1px;
   background: linear-gradient(
     138deg,
-    rgba(255, 255, 255, 0.68) 0%,
-    rgba(255, 255, 255, 0.20) 36%,
-    rgba(255, 255, 255, 0.06) 64%,
-    rgba(255, 255, 255, 0.36) 100%
+    rgba(255, 255, 255, 0.62) 0%,
+    rgba(255, 255, 255, 0.16) 28%,
+    rgba(255, 255, 255, 0.0) 56%,
+    rgba(255, 255, 255, 0.28) 100%
   );
-  opacity: 0.88;
+  opacity: 0.64;
 }
 
 .dark .lg-rim-edge-active::after {
   background: linear-gradient(
     138deg,
-    rgba(255, 255, 255, 0.54) 0%,
-    rgba(255, 255, 255, 0.16) 36%,
-    rgba(255, 255, 255, 0.05) 64%,
-    rgba(255, 255, 255, 0.28) 100%
+    rgba(255, 255, 255, 0.46) 0%,
+    rgba(255, 255, 255, 0.12) 28%,
+    rgba(255, 255, 255, 0.0) 56%,
+    rgba(255, 255, 255, 0.22) 100%
   );
+  opacity: 0.56;
 }
 
 .lg-rim-error::after {
   background: linear-gradient(
     135deg,
-    rgba(248, 113, 113, 0.48) 0%,
-    rgba(239, 68, 68, 0.26) 48%,
-    rgba(239, 68, 68, 0.08) 100%
+    rgba(248, 113, 113, 0.58) 0%,
+    rgba(239, 68, 68, 0.32) 48%,
+    rgba(239, 68, 68, 0.10) 100%
   ) !important;
-  opacity: 0.85 !important;
+  opacity: 0.90 !important;
 }
 
 .device-light-mode .lg-rim-edge::after,

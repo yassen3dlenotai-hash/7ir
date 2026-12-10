@@ -9,8 +9,6 @@ import {
 } from 'react';
 import type {DockAction} from '../components/BottomControlDock';
 import {
-  computeGenieClipPath,
-  computeGenieFilter,
   computeGenieOpacity,
   computeGenieOrigin,
   computeGenieTransform,
@@ -37,7 +35,7 @@ interface Props extends Omit<HTMLAttributes<HTMLElement>, 'style'> {
 }
 
 const GENIE_ENTER_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
-const GENIE_EXIT_EASE: [number, number, number, number] = [0.36, 0, 0.2, 1];
+const GENIE_EXIT_EASE: [number, number, number, number] = [0.32, 0, 0.2, 1];
 
 export function GenieMotionBox({
   children,
@@ -47,7 +45,7 @@ export function GenieMotionBox({
   anchorX = 0.5,
   dockAction,
   travelPx = 46,
-  spoutHalfWidth = 0.095,
+  spoutHalfWidth: _spoutHalfWidth,
   as = 'div',
   className,
   style,
@@ -64,22 +62,9 @@ export function GenieMotionBox({
   const anchorXRef = useRef<number>(initialAnchorX);
   anchorXRef.current = initialAnchorX;
 
-  const isDarkRef = useRef<boolean>(false);
-  isDarkRef.current =
-    typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
-
   const progress = useMotionValue(isLight ? (shouldBeOpen ? 1 : 0) : 0);
 
-  const clipPath = useTransform(progress, (p) =>
-    isLight
-      ? 'none'
-      : computeGenieClipPath({
-          progress: p,
-          anchorEdge,
-          anchorX: anchorXRef.current,
-          spoutHalfWidth,
-        })
-  );
+  // Pure GPU-compositor transform + opacity (avoids per-frame clip-path polygon re-rasterization over backdrop-filter)
   const transform = useTransform(progress, (p) =>
     isLight
       ? 'none'
@@ -90,13 +75,11 @@ export function GenieMotionBox({
           travelPx,
         })
   );
-  const filter = useTransform(progress, (p) =>
-    isLight ? 'none' : computeGenieFilter(p, isDarkRef.current)
-  );
   const opacity = useTransform(progress, (p) => computeGenieOpacity(p));
   const transformOrigin = computeGenieOrigin(anchorEdge, initialAnchorX);
 
   useLayoutEffect(() => {
+    if (!shouldBeOpen) return;
     const el = hostRef.current;
     if (!el) return;
     const resolvedX = dockAction ? resolveDockAnchorX(el, dockAction) : anchorX;
@@ -105,11 +88,13 @@ export function GenieMotionBox({
   }, [dockAction, anchorX, anchorEdge, shouldBeOpen]);
 
   useEffect(() => {
-    const el = hostRef.current;
-    if (el) {
-      const resolvedX = dockAction ? resolveDockAnchorX(el, dockAction) : anchorX;
-      anchorXRef.current = resolvedX;
-      el.style.transformOrigin = computeGenieOrigin(anchorEdge, resolvedX);
+    if (shouldBeOpen) {
+      const el = hostRef.current;
+      if (el) {
+        const resolvedX = dockAction ? resolveDockAnchorX(el, dockAction) : anchorX;
+        anchorXRef.current = resolvedX;
+        el.style.transformOrigin = computeGenieOrigin(anchorEdge, resolvedX);
+      }
     }
 
     if (isLight) {
@@ -122,7 +107,7 @@ export function GenieMotionBox({
 
     const target = shouldBeOpen ? 1 : 0;
     const controls = animate(progress, target, {
-      duration: shouldBeOpen ? 0.36 : 0.27,
+      duration: shouldBeOpen ? 0.28 : 0.19,
       ease: shouldBeOpen ? GENIE_ENTER_EASE : GENIE_EXIT_EASE,
       onComplete: () => {
         if (!isPresent) {
@@ -138,13 +123,10 @@ export function GenieMotionBox({
 
   const sharedStyle = {
     ...style,
-    clipPath,
-    WebkitClipPath: clipPath,
     transform,
     transformOrigin,
-    filter,
     opacity,
-    willChange: isLight ? 'auto' : 'transform, clip-path, opacity',
+    willChange: isLight ? 'auto' : 'transform, opacity',
   };
 
   if (as === 'nav') {

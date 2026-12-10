@@ -124,10 +124,6 @@ export function parseViewBox(svgText: string, page: number, ayahs: RawAyahEntry[
       ? {minX: nums[0], minY: nums[1], width: nums[2], height: nums[3]}
       : {minX: 0, minY: 0, width: 345, height: 550};
 
-  if (svgText.includes('data-edition="maknoon-hafs"')) {
-    return declared;
-  }
-
   if (page > 2 || ayahs.length === 0) return declared;
 
   let minX = Infinity;
@@ -144,6 +140,17 @@ export function parseViewBox(svgText: string, page: number, ayahs: RawAyahEntry[
   }
 
   if (!Number.isFinite(minX)) return declared;
+  if (svgText.includes('data-edition="madinah-tajweed"')) {
+    const padX = 24;
+    const padYBottom = 26;
+    const topMinY = Math.min(minY - 26, 118);
+    return {
+      minX: minX - padX,
+      minY: topMinY,
+      width: maxX - minX + padX * 2,
+      height: maxY + padYBottom - topMinY,
+    };
+  }
   const padX = 22;
   const padY = 26;
   return {
@@ -156,7 +163,7 @@ export function parseViewBox(svgText: string, page: number, ayahs: RawAyahEntry[
 
 export function applyViewBoxToSvg(rawSvg: string, page: number, ayahs: RawAyahEntry[]): string {
   let out = rawSvg;
-  if (page <= 2 && !rawSvg.includes('data-edition="maknoon-hafs"')) {
+  if (page <= 2) {
     const vb = parseViewBox(rawSvg, page, ayahs);
     const str = `${vb.minX.toFixed(2)} ${vb.minY.toFixed(2)} ${vb.width.toFixed(2)} ${vb.height.toFixed(2)}`;
     out = out.replace(/viewBox="[^"]+"/, `viewBox="${str}"`);

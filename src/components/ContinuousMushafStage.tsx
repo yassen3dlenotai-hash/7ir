@@ -17,7 +17,7 @@ import {
   resolveVisiblePageFromScrollTop,
 } from '../lib/continuousScrollMath';
 import {LONG_PRESS_DURATION_MS, TAP_MOVE_TOLERANCE_PX} from '../lib/gestureEngine';
-import type {MushafWordBox} from '../lib/mushafWordLayout';
+import type {MushafWordBox, PageWordLayout} from '../lib/mushafWordLayout';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import {
   applyViewBoxToSvg,
@@ -60,13 +60,15 @@ interface Props {
   highlightedAyah: {page: number; surahNumber: number; ayahNumber: number} | null;
   contextMenuTarget: {page: number; ayah: RawAyahEntry} | null;
   tasmeeMode?: boolean;
+  tasmeeTargetRange?: {surahNumber: number; startAyah: number; endAyah: number} | null;
+  wordLayoutsByPage?: Record<number, PageWordLayout>;
+  revealedWordMaxByAyah?: Record<string, number>;
   revealedAyahKeys?: Set<string>;
   errorAyahKeys?: Set<string>;
   uncertainAyahKeys?: Set<string>;
   recitedAyahKeys?: Set<string>;
   activeAyahKey?: string;
   trackedWord?: MushafWordBox | null;
-  trackedAudioLevel?: number;
   trackedGlideDurationMs?: number;
   stepHandlerRef: React.MutableRefObject<((deltaPx: number) => boolean) | null>;
   fetchPage: (page: number) => Promise<MushafPagePayload>;
@@ -78,6 +80,8 @@ interface Props {
 }
 
 const EMPTY_STRING_SET = new Set<string>();
+const EMPTY_WORD_LAYOUTS: Record<number, PageWordLayout> = {};
+const EMPTY_WORD_REVEAL_MAP: Record<string, number> = {};
 
 export const ContinuousMushafStage = memo(function ContinuousMushafStage({
   initialPage,
@@ -91,13 +95,15 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
   highlightedAyah,
   contextMenuTarget,
   tasmeeMode = false,
+  tasmeeTargetRange = null,
+  wordLayoutsByPage = EMPTY_WORD_LAYOUTS,
+  revealedWordMaxByAyah = EMPTY_WORD_REVEAL_MAP,
   revealedAyahKeys = EMPTY_STRING_SET,
   errorAyahKeys = EMPTY_STRING_SET,
   uncertainAyahKeys = EMPTY_STRING_SET,
   recitedAyahKeys = EMPTY_STRING_SET,
   activeAyahKey,
   trackedWord = null,
-  trackedAudioLevel = 0,
   trackedGlideDurationMs = 145,
   stepHandlerRef,
   fetchPage,
@@ -291,9 +297,9 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
   useEffect(() => {
     stepHandlerRef.current = (deltaPx: number) => {
       const el = scrollRef.current;
-      if (!el) return false;
+      if (!el) return true;
       const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-      if (maxScroll <= 1) return false;
+      if (el.clientHeight <= 0 || maxScroll <= 10) return true;
 
       const nextTop = Math.min(maxScroll, preciseScrollRef.current + deltaPx);
       preciseScrollRef.current = nextTop;
@@ -615,13 +621,15 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
                   highlightedAyah && highlightedAyah.page === p ? highlightedAyah : null
                 }
                 tasmeeMode={tasmeeMode}
+                tasmeeTargetRange={tasmeeTargetRange}
+                wordLayout={wordLayoutsByPage[p] ?? null}
+                revealedWordMaxByAyah={revealedWordMaxByAyah}
                 revealedAyahKeys={revealedAyahKeys}
                 errorAyahKeys={errorAyahKeys}
                 uncertainAyahKeys={uncertainAyahKeys}
                 recitedAyahKeys={recitedAyahKeys}
                 activeAyahKey={activeAyahKey}
                 trackedWord={trackedWord && trackedWord.page === p ? trackedWord : null}
-                trackedAudioLevel={trackedAudioLevel}
                 trackedGlideDurationMs={trackedGlideDurationMs}
                 onPointerDown={handlePagePointerDown}
                 onPointerMove={handlePagePointerMove}
@@ -667,13 +675,15 @@ interface PageItemProps {
   performanceProfile: PerformanceProfile;
   highlightedAyah: {surahNumber: number; ayahNumber: number} | null;
   tasmeeMode: boolean;
+  tasmeeTargetRange: {surahNumber: number; startAyah: number; endAyah: number} | null;
+  wordLayout: PageWordLayout | null;
+  revealedWordMaxByAyah: Record<string, number>;
   revealedAyahKeys: Set<string>;
   errorAyahKeys: Set<string>;
   uncertainAyahKeys: Set<string>;
   recitedAyahKeys: Set<string>;
   activeAyahKey?: string;
   trackedWord: MushafWordBox | null;
-  trackedAudioLevel: number;
   trackedGlideDurationMs: number;
   onPointerDown: (
     e: React.PointerEvent<HTMLDivElement>,
@@ -694,13 +704,15 @@ const ContinuousPageItem = memo(function ContinuousPageItem({
   performanceProfile,
   highlightedAyah,
   tasmeeMode,
+  tasmeeTargetRange,
+  wordLayout,
+  revealedWordMaxByAyah,
   revealedAyahKeys,
   errorAyahKeys,
   uncertainAyahKeys,
   recitedAyahKeys,
   activeAyahKey,
   trackedWord,
-  trackedAudioLevel,
   trackedGlideDurationMs,
   onPointerDown,
   onPointerMove,
@@ -760,6 +772,9 @@ const ContinuousPageItem = memo(function ContinuousPageItem({
                 payload={payload}
                 theme={theme}
                 tasmeeMode={tasmeeMode}
+                tasmeeTargetRange={tasmeeTargetRange}
+                wordLayout={wordLayout}
+                revealedWordMaxByAyah={revealedWordMaxByAyah}
                 revealedAyahKeys={revealedAyahKeys}
                 errorAyahKeys={errorAyahKeys}
                 uncertainAyahKeys={uncertainAyahKeys}
@@ -782,9 +797,8 @@ const ContinuousPageItem = memo(function ContinuousPageItem({
                 viewBox={viewBox}
                 theme={theme}
                 performanceProfile={performanceProfile}
-                audioLevel={trackedAudioLevel}
                 glideDurationMs={trackedGlideDurationMs}
-                clipToPage={false}
+                clipToPage={true}
               />
             )}
           </div>

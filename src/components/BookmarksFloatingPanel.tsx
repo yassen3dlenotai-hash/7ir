@@ -4,14 +4,19 @@ import {
   BookmarkPlus,
   CalendarDays,
   CheckCircle2,
+  Mic,
   RotateCcw,
   Star,
   Trash2,
   X,
 } from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
-import {useMemo, useState} from 'react';
-import {findFurthestBookmarkId, sortBookmarksByNewestFirst} from '../lib/bookmarks';
+import {memo, useEffect, useMemo, useState} from 'react';
+import {
+  findFurthestBookmarkId,
+  normalizeTasmeeAyahRange,
+  sortBookmarksByNewestFirst,
+} from '../lib/bookmarks';
 import {getAppStrings, type AppStrings} from '../lib/i18n';
 import {IOS_TAB_PILL_SPRING} from '../lib/iosMotion';
 import {
@@ -24,7 +29,7 @@ import {
 import {LIQUID_GLASS} from '../lib/liquidGlass';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import type {ReadingPosition} from '../lib/readingPosition';
-import {getSurah, toArabicIndic, type ProgressBookmark} from '../types/mushaf';
+import {getSurah, mushafIndex, toArabicIndic, type ProgressBookmark} from '../types/mushaf';
 import {GenieMotionBox} from './GenieMotion';
 import {LiquidGlassSurface} from './LiquidGlassSurface';
 
@@ -34,6 +39,7 @@ interface Props {
   currentPosition: ReadingPosition;
   performanceProfile: PerformanceProfile;
   khatmahPlan: KhatmahPlan | null;
+  tasmeeActive?: boolean;
   strings?: AppStrings;
   onSaveCurrentPosition: () => void;
   onJumpToBookmark: (bookmark: ProgressBookmark) => void;
@@ -42,6 +48,13 @@ interface Props {
   onStartKhatmahPlan: (plan: KhatmahPlan) => void;
   onCompleteTodayKhatmah: (reachedPage?: number) => void;
   onResetKhatmahPlan: () => void;
+  onStartTasmee: (params: {
+    surahNumber: number;
+    startAyah: number;
+    endAyah: number;
+    startPage: number;
+  }) => void;
+  onStopTasmee?: () => void;
   onClose: () => void;
 }
 
@@ -60,12 +73,13 @@ function formatBookmarkTimestamp(ts: number): string {
 
 const PRESET_DAYS = [7, 15, 30, 60, 121];
 
-export function BookmarksFloatingPanel({
+export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
   open,
   bookmarks,
   currentPosition,
   performanceProfile,
   khatmahPlan,
+  tasmeeActive = false,
   strings = getAppStrings('ar'),
   onSaveCurrentPosition,
   onJumpToBookmark,
@@ -74,14 +88,37 @@ export function BookmarksFloatingPanel({
   onStartKhatmahPlan,
   onCompleteTodayKhatmah,
   onResetKhatmahPlan,
+  onStartTasmee,
+  onStopTasmee,
   onClose,
 }: Props) {
-  const [activeTab, setActiveTab] = useState<'bookmarks' | 'khatmah'>('bookmarks');
+  const [activeTab, setActiveTab] = useState<'bookmarks' | 'khatmah' | 'tasmee'>('bookmarks');
   const [daysInput, setDaysInput] = useState<string>(
     String(khatmahPlan?.targetDays ?? 30)
   );
   const [startFromCurrent, setStartFromCurrent] = useState<boolean>(false);
   const [editingPlan, setEditingPlan] = useState<boolean>(false);
+
+  const [tasmeeSurah, setTasmeeSurah] = useState<number>(currentPosition.surahNumber || 1);
+  const [tasmeeStartInput, setTasmeeStartInput] = useState<string>('');
+  const [tasmeeEndInput, setTasmeeEndInput] = useState<string>('');
+
+  useEffect(() => {
+    if (open && currentPosition.surahNumber >= 1) {
+      setTasmeeSurah(currentPosition.surahNumber);
+    }
+  }, [open, currentPosition.surahNumber]);
+
+  const tasmeeSurahInfo = getSurah(tasmeeSurah) ?? mushafIndex.surahs[0];
+  const tasmeeRange = useMemo(
+    () =>
+      normalizeTasmeeAyahRange({
+        surahNumber: tasmeeSurah,
+        startInput: tasmeeStartInput,
+        endInput: tasmeeEndInput,
+      }),
+    [tasmeeSurah, tasmeeStartInput, tasmeeEndInput]
+  );
 
   const khatmahStatus = useMemo(
     () => (khatmahPlan ? computeKhatmahStatus(khatmahPlan) : null),
@@ -96,8 +133,8 @@ export function BookmarksFloatingPanel({
     [effectiveDays, startPageChoice]
   );
 
-  const furthestId = findFurthestBookmarkId(bookmarks);
-  const ordered = sortBookmarksByNewestFirst(bookmarks);
+  const furthestId = useMemo(() => findFurthestBookmarkId(bookmarks), [bookmarks]);
+  const ordered = useMemo(() => sortBookmarksByNewestFirst(bookmarks), [bookmarks]);
   const currentSurah = getSurah(currentPosition.surahNumber);
   const showSetupForm = !khatmahPlan || editingPlan;
 
@@ -126,6 +163,7 @@ export function BookmarksFloatingPanel({
               performanceProfile={performanceProfile}
               tier="frosted"
               cornerRadius={28}
+              active={open}
             />
 
         <div className="relative z-10 p-5 flex flex-col gap-3.5 min-h-0 flex-1">
@@ -134,14 +172,18 @@ export function BookmarksFloatingPanel({
               <h2 className="text-sm font-bold" style={{color: LIQUID_GLASS.textPrimary}}>
                 {activeTab === 'bookmarks'
                   ? strings.bookmarks.titleBookmarks
-                  : strings.bookmarks.titleKhatmah}
+                  : activeTab === 'khatmah'
+                  ? strings.bookmarks.titleKhatmah
+                  : strings.bookmarks.titleTasmee}
               </h2>
               <p className="text-[11px] mt-0.5" style={{color: LIQUID_GLASS.textMuted}}>
                 {activeTab === 'bookmarks'
                   ? bookmarks.length > 0
                     ? `${fmtNum(bookmarks.length)} ${strings.bookmarks.subtitleBookmarksCount}`
                     : strings.bookmarks.subtitleBookmarksEmpty
-                  : strings.bookmarks.subtitleKhatmah}
+                  : activeTab === 'khatmah'
+                  ? strings.bookmarks.subtitleKhatmah
+                  : strings.bookmarks.subtitleTasmee}
               </p>
             </div>
 
@@ -156,8 +198,8 @@ export function BookmarksFloatingPanel({
             </button>
           </div>
 
-          {/* 2-Tab Switcher */}
-          <div className="liquid-glass-nested p-1 rounded-[20px] border grid grid-cols-2 gap-1">
+          {/* 3-Tab Switcher: Bookmarks | Khatmah | Tasmee */}
+          <div className="liquid-glass-nested p-1 rounded-[20px] border grid grid-cols-3 gap-1">
             <button
               type="button"
               onClick={() => setActiveTab('bookmarks')}
@@ -167,7 +209,7 @@ export function BookmarksFloatingPanel({
                     ? LIQUID_GLASS.textPrimary
                     : LIQUID_GLASS.textMuted,
               }}
-              className="liquid-glass-interactive relative py-2 px-3 rounded-2xl text-xs font-semibold flex items-center justify-center gap-1.5"
+              className="liquid-glass-interactive relative py-2 px-2 rounded-2xl text-xs font-semibold flex items-center justify-center gap-1.5"
             >
               {activeTab === 'bookmarks' && (
                 <motion.span
@@ -178,8 +220,8 @@ export function BookmarksFloatingPanel({
                   className="liquid-glass-pill-active absolute inset-0 rounded-2xl border"
                 />
               )}
-              <Bookmark className="w-3.5 h-3.5 relative z-10" strokeWidth={1.8} />
-              <span className="relative z-10">{strings.bookmarks.tabBookmarks}</span>
+              <Bookmark className="w-3.5 h-3.5 relative z-10 shrink-0" strokeWidth={1.8} />
+              <span className="relative z-10 truncate">{strings.bookmarks.tabBookmarks}</span>
             </button>
             <button
               type="button"
@@ -190,7 +232,7 @@ export function BookmarksFloatingPanel({
                     ? LIQUID_GLASS.textPrimary
                     : LIQUID_GLASS.textMuted,
               }}
-              className="liquid-glass-interactive relative py-2 px-3 rounded-2xl text-xs font-semibold flex items-center justify-center gap-1.5"
+              className="liquid-glass-interactive relative py-2 px-2 rounded-2xl text-xs font-semibold flex items-center justify-center gap-1.5"
             >
               {activeTab === 'khatmah' && (
                 <motion.span
@@ -201,12 +243,41 @@ export function BookmarksFloatingPanel({
                   className="liquid-glass-pill-active absolute inset-0 rounded-2xl border"
                 />
               )}
-              <BookCheck className="w-3.5 h-3.5 relative z-10" strokeWidth={1.8} />
-              <span className="relative z-10">{strings.bookmarks.tabKhatmah}</span>
+              <BookCheck className="w-3.5 h-3.5 relative z-10 shrink-0" strokeWidth={1.8} />
+              <span className="relative z-10 truncate">{strings.bookmarks.tabKhatmah}</span>
               {khatmahStatus && !khatmahStatus.todayDone && !khatmahStatus.isFinished && (
                 <span
                   aria-hidden="true"
-                  className="relative z-10 w-2 h-2 rounded-full bg-emerald-500"
+                  className="relative z-10 w-2 h-2 rounded-full bg-emerald-500 shrink-0"
+                />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('tasmee')}
+              style={{
+                color:
+                  activeTab === 'tasmee'
+                    ? LIQUID_GLASS.textPrimary
+                    : LIQUID_GLASS.textMuted,
+              }}
+              className="liquid-glass-interactive relative py-2 px-2 rounded-2xl text-xs font-semibold flex items-center justify-center gap-1.5"
+            >
+              {activeTab === 'tasmee' && (
+                <motion.span
+                  layoutId={
+                    performanceProfile === 'performance' ? 'bookmarks-main-tab' : undefined
+                  }
+                  transition={IOS_TAB_PILL_SPRING}
+                  className="liquid-glass-pill-active absolute inset-0 rounded-2xl border"
+                />
+              )}
+              <Mic className="w-3.5 h-3.5 relative z-10 shrink-0" strokeWidth={1.8} />
+              <span className="relative z-10 truncate">{strings.bookmarks.tabTasmee}</span>
+              {tasmeeActive && (
+                <span
+                  aria-hidden="true"
+                  className="relative z-10 w-2 h-2 rounded-full bg-amber-400 shrink-0"
                 />
               )}
             </button>
@@ -335,7 +406,7 @@ export function BookmarksFloatingPanel({
                 )}
               </div>
             </>
-          ) : (
+          ) : activeTab === 'khatmah' ? (
             <div className="flex-1 overflow-y-auto liquid-glass-scroll space-y-3 pr-0.5 min-h-0">
               {showSetupForm ? (
                 <div className="space-y-3">
@@ -625,6 +696,138 @@ export function BookmarksFloatingPanel({
                 )
               )}
             </div>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                onStartTasmee({
+                  surahNumber: tasmeeRange.surahNumber,
+                  startAyah: tasmeeRange.startAyah,
+                  endAyah: tasmeeRange.endAyah,
+                  startPage: tasmeeRange.startPage,
+                });
+                onClose();
+              }}
+              className="flex-1 overflow-y-auto liquid-glass-scroll space-y-3.5 pr-0.5 min-h-0"
+            >
+              <div className="liquid-glass-nested p-3.5 rounded-[20px] border space-y-3">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="tasmee-surah-select"
+                    className="block text-[11px] font-semibold"
+                    style={{color: LIQUID_GLASS.textMuted}}
+                  >
+                    {strings.bookmarks.tasmeeSurahLabel}
+                  </label>
+                  <select
+                    id="tasmee-surah-select"
+                    value={tasmeeSurah}
+                    onChange={(e) => {
+                      const num = Number(e.target.value);
+                      setTasmeeSurah(num);
+                      setTasmeeStartInput('');
+                      setTasmeeEndInput('');
+                    }}
+                    className="lg-input w-full px-3 py-2.5 rounded-2xl border text-xs"
+                  >
+                    {mushafIndex.surahs.map((s) => (
+                      <option key={s.number} value={s.number}>
+                        {isRtl
+                          ? `${toArabicIndic(s.number)}. سورة ${s.nameArabic} (${toArabicIndic(s.ayahCount)} آية)`
+                          : `${s.number}. ${s.nameEnglish} (${s.ayahCount})`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="tasmee-start-ayah"
+                      className="block text-[11px] font-medium"
+                      style={{color: LIQUID_GLASS.textMuted}}
+                    >
+                      {strings.bookmarks.tasmeeFromAyahPlaceholder}
+                    </label>
+                    <input
+                      id="tasmee-start-ayah"
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={tasmeeSurahInfo.ayahCount}
+                      value={tasmeeStartInput}
+                      onChange={(e) => setTasmeeStartInput(e.target.value)}
+                      placeholder={fmtNum(1)}
+                      className="lg-input w-full px-3 py-2.5 rounded-2xl border text-xs font-mono tabular-nums text-center"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="tasmee-end-ayah"
+                      className="block text-[11px] font-medium"
+                      style={{color: LIQUID_GLASS.textMuted}}
+                    >
+                      {strings.bookmarks.tasmeeToAyahPlaceholder}
+                    </label>
+                    <input
+                      id="tasmee-end-ayah"
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={tasmeeSurahInfo.ayahCount}
+                      value={tasmeeEndInput}
+                      onChange={(e) => setTasmeeEndInput(e.target.value)}
+                      placeholder={fmtNum(tasmeeSurahInfo.ayahCount)}
+                      className="lg-input w-full px-3 py-2.5 rounded-2xl border text-xs font-mono tabular-nums text-center"
+                    />
+                  </div>
+                </div>
+
+                <p className="text-[11px] leading-relaxed" style={{color: LIQUID_GLASS.textMuted}}>
+                  {strings.bookmarks.tasmeeOptionalNote}
+                </p>
+              </div>
+
+              <div className="liquid-glass-pill-active p-3.5 rounded-[20px] border space-y-1">
+                <div className="text-xs font-bold tabular-nums" style={{color: LIQUID_GLASS.textPrimary}}>
+                  {isRtl
+                    ? `سورة ${tasmeeSurahInfo.nameArabic}`
+                    : tasmeeSurahInfo.nameEnglish}
+                  {' · '}
+                  {tasmeeRange.isWholeSurah
+                    ? strings.bookmarks.tasmeeAllSurahLabel
+                    : `${strings.bookmarks.ayahLabel} ${fmtNum(tasmeeRange.startAyah)} – ${fmtNum(tasmeeRange.endAyah)}`}
+                </div>
+                <div className="text-[11px] tabular-nums" style={{color: LIQUID_GLASS.textSecondary}}>
+                  {isRtl
+                    ? `عدد الآيات: ${toArabicIndic(tasmeeRange.totalAyahs)} · يبدأ من ص ${toArabicIndic(tasmeeRange.startPage)}`
+                    : `${tasmeeRange.totalAyahs} ${strings.search.ayahUnit} · ${strings.bookmarks.pageShort} ${tasmeeRange.startPage}`}
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                style={{color: LIQUID_GLASS.textPrimary}}
+                className="liquid-glass-pill-active liquid-glass-interactive w-full py-3 px-4 rounded-full border text-xs font-bold flex items-center justify-center gap-2"
+              >
+                <Mic className="w-4 h-4" strokeWidth={1.9} />
+                <span>{strings.bookmarks.tasmeeStartBtn}</span>
+              </button>
+
+              {tasmeeActive && onStopTasmee && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onStopTasmee();
+                    onClose();
+                  }}
+                  style={{color: LIQUID_GLASS.textMuted}}
+                  className="liquid-glass-nested liquid-glass-interactive w-full py-2.5 px-4 rounded-full border text-xs font-semibold"
+                >
+                  {strings.bookmarks.tasmeeStopBtn}
+                </button>
+              )}
+            </form>
           )}
         </div>
       </GenieMotionBox>
@@ -632,4 +835,4 @@ export function BookmarksFloatingPanel({
       )}
     </AnimatePresence>
   );
-}
+});
