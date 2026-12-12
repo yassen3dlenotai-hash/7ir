@@ -78,10 +78,23 @@ export interface TafsirPagePayload {
   sha256: string;
 }
 
+export interface WordMeaningEntry {
+  word: string;
+  meaning: string;
+}
+
 export type MushafThemeId = 'classic-dark' | 'classic-light';
+
+export interface CustomMushafColors {
+  enabled: boolean;
+  paperBg: string;
+  inkColor: string;
+  highlightColor: string;
+}
 
 export interface MushafThemeConfig {
   id: MushafThemeId;
+  renderKey?: string;
   label: string;
   sublabel: string;
   previewGradient: string;
@@ -137,6 +150,10 @@ export const MUSHAF_THEMES: Record<MushafThemeId, MushafThemeConfig> = {
 };
 
 // Backward-compatibility aliases for existing saved settings
+(MUSHAF_THEMES as unknown as Record<string, MushafThemeConfig>)['soft-mint'] =
+  MUSHAF_THEMES['classic-light'];
+(MUSHAF_THEMES as unknown as Record<string, MushafThemeConfig>)['soft-sky'] =
+  MUSHAF_THEMES['classic-light'];
 (MUSHAF_THEMES as unknown as Record<string, MushafThemeConfig>)['aged-parchment'] =
   MUSHAF_THEMES['classic-light'];
 (MUSHAF_THEMES as unknown as Record<string, MushafThemeConfig>)['amoled-emerald'] =
@@ -339,6 +356,7 @@ export interface PageTranslationPayload {
 
 export interface ReadingSettings {
   themeId: MushafThemeId;
+  customTheme?: CustomMushafColors | null;
   mushafEdition: MushafEditionId;
   zoom: number;
   showMarginalIndicators: boolean;
@@ -356,6 +374,7 @@ export interface ReadingSettings {
   specularSaturation: number;
   surfaceType: 'squircle' | 'lip' | 'pill' | 'lens' | 'chamfer';
   draggableLensActive: boolean;
+  adaptiveZoomMode: boolean;
 }
 
 export const mushafIndex: MushafIndexData = mushafIndexRaw as MushafIndexData;
@@ -371,4 +390,130 @@ export function getPageMeta(page: number): PageMeta {
 
 export function getSurah(surahNumber: number): SurahInfo | undefined {
   return mushafIndex.surahs[surahNumber - 1];
+}
+
+export function normalizeHexColor(input: unknown, fallback: string): string {
+  if (typeof input !== 'string') return fallback.toUpperCase();
+  const trimmed = input.trim();
+  const shortMatch = /^#?([0-9a-fA-F]{3})$/.exec(trimmed);
+  if (shortMatch) {
+    const [r, g, b] = shortMatch[1].split('');
+    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase();
+  }
+  const fullMatch = /^#?([0-9a-fA-F]{6})$/.exec(trimmed);
+  if (fullMatch) {
+    return `#${fullMatch[1].toUpperCase()}`;
+  }
+  return fallback.toUpperCase();
+}
+
+export function hexToRgb(hex: string): {r: number; g: number; b: number} {
+  const clean = normalizeHexColor(hex, '#141412').slice(1);
+  return {
+    r: Number.parseInt(clean.slice(0, 2), 16),
+    g: Number.parseInt(clean.slice(2, 4), 16),
+    b: Number.parseInt(clean.slice(4, 6), 16),
+  };
+}
+
+export function mixHexColors(hexA: string, hexB: string, ratioB: number): string {
+  const t = Math.max(0, Math.min(1, ratioB));
+  const a = hexToRgb(hexA);
+  const b = hexToRgb(hexB);
+  const r = Math.round(a.r + (b.r - a.r) * t);
+  const g = Math.round(a.g + (b.g - a.g) * t);
+  const bl = Math.round(a.b + (b.b - a.b) * t);
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${bl.toString(16).padStart(2, '0')}`.toUpperCase();
+}
+
+export function computeRelativeLuminance(hex: string): number {
+  const {r, g, b} = hexToRgb(hex);
+  const channel = (v: number) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+}
+
+export function computeContrastRatio(hexA: string, hexB: string): number {
+  const lumA = computeRelativeLuminance(hexA);
+  const lumB = computeRelativeLuminance(hexB);
+  const lighter = Math.max(lumA, lumB);
+  const darker = Math.min(lumA, lumB);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+export function getThemeRenderKey(
+  theme: Pick<MushafThemeConfig, 'id' | 'renderKey'>
+): string {
+  return theme.renderKey ?? theme.id;
+}
+
+export function resolveEffectiveMushafTheme(
+  baseTheme: MushafThemeConfig,
+  options: {
+    focusedNightMode?: boolean;
+    customTheme?: CustomMushafColors | null;
+  }
+): MushafThemeConfig {
+  if (options.focusedNightMode) {
+    return {
+      ...baseTheme,
+      id: 'classic-dark',
+      renderKey: 'focused-night',
+      bg: '#000000',
+      bgGradient: 'none',
+      surface: '#050505',
+      surfaceElevated: '#0a0a09',
+      border: '#171612',
+      ink: '#D4CCB8',
+      muted: '#6F695B',
+      ornament: '#87703A',
+      highlight: '#967C40',
+      isDark: true,
+    };
+  }
+
+  const custom = options.customTheme;
+  if (!custom || !custom.enabled) {
+    return {
+      ...baseTheme,
+      renderKey: baseTheme.id,
+    };
+  }
+
+  const paper = normalizeHexColor(custom.paperBg, baseTheme.bg);
+  const ink = normalizeHexColor(custom.inkColor, baseTheme.ink);
+  const highlight = normalizeHexColor(custom.highlightColor, baseTheme.highlight);
+  const isDark = computeRelativeLuminance(paper) < 0.35;
+
+  const bgGradient = isDark
+    ? `radial-gradient(ellipse 92% 82% at 50% 42%, ${mixHexColors(paper, '#FFFFFF', 0.055)} 0%, ${paper} 58%, ${mixHexColors(paper, '#000000', 0.26)} 100%)`
+    : `linear-gradient(180deg, ${mixHexColors(paper, '#FFFFFF', 0.24)} 0%, ${paper} 55%, ${mixHexColors(paper, '#000000', 0.05)} 100%)`;
+
+  const surface = isDark
+    ? mixHexColors(paper, '#FFFFFF', 0.05)
+    : mixHexColors(paper, '#000000', 0.06);
+  const surfaceElevated = isDark
+    ? mixHexColors(paper, '#FFFFFF', 0.09)
+    : mixHexColors(paper, '#FFFFFF', 0.42);
+  const border = mixHexColors(paper, ink, isDark ? 0.16 : 0.18);
+  const muted = mixHexColors(ink, paper, 0.44);
+  const ornament = mixHexColors(highlight, ink, 0.2);
+
+  return {
+    ...baseTheme,
+    renderKey: `custom-${paper.slice(1)}-${ink.slice(1)}-${highlight.slice(1)}`,
+    previewGradient: bgGradient,
+    bg: paper,
+    bgGradient,
+    surface,
+    surfaceElevated,
+    border,
+    ink,
+    muted,
+    ornament,
+    highlight,
+    isDark,
+  };
 }

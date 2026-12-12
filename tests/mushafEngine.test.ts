@@ -70,7 +70,9 @@ import {
   clampPan,
   clampZoom,
   computeBasePageLayout,
+  computeDoubleTapZoomTarget,
   computePanBounds,
+  DOUBLE_TAP_ZOOM_LEVEL,
   reclampPanOnResize,
   stepVerticalAutoScroll,
   zoomAroundFocalPoint,
@@ -91,9 +93,14 @@ import {
 } from '../src/lib/mushafWordLayout.ts';
 import {
   alignAyahsForTajweedPage,
+  parseArabicWordMeanings,
   TAJWEED_FATIHAT_OFFSET_X,
   TAJWEED_FATIHAT_OFFSET_Y,
 } from '../src/lib/mushafStore.ts';
+import {
+  clampWordOverlayRect,
+  stepCriticalSpring,
+} from '../src/components/WordLiquidGlassOverlay.tsx';
 import {
   buildQuranSearchIndex,
   searchQuranAyahs,
@@ -101,10 +108,43 @@ import {
 import {parseTajweedTaggedText, stripTajweedTags} from '../src/lib/tajweedParser.ts';
 import {computeReadingMotivation} from '../src/lib/readingMotivation.ts';
 import {
+  computeContrastRatio,
   getMushafEditionMeta,
+  getThemeRenderKey,
   MUSHAF_EDITIONS,
   MUSHAF_THEMES,
+  normalizeHexColor,
+  resolveEffectiveMushafTheme,
 } from '../src/types/mushaf.ts';
+import {
+  MOTION_SPRINGS,
+  MOTION_TIMING,
+  PointerVelocityTracker,
+  applyRubberBand,
+  computeFlipMorphFrame,
+  evaluateDragDismiss,
+  evaluateSheetDetentSnap,
+  clampFloatingSheetOffset,
+  isFloatingSheetWidth,
+  getSurfaceSnapshot,
+  isSpringSettled,
+  publishScrollProgress,
+  stepDampedSpring,
+  subscribeReactiveGlassMotion,
+  transitionSurfacePhase,
+} from '../src/lib/motionEngine/index.ts';
+import {
+  computeAdaptivePopoverPosition,
+  evaluateHorizontalSwipeAction,
+  formatCopiedAyahText,
+} from '../src/lib/adaptiveOverlay.ts';
+import {
+  computePathBoundsTransformed,
+  computeVectorRtlReflowRows,
+  multiplySvgMatrix,
+  parseSvgTransform,
+  segmentLettersSvgPage,
+} from '../src/lib/vectorMushafSegmentation.ts';
 
 test('PolygonParser handles page 1 point-list polygon and exact hit-testing', () => {
   const ayahs = [
@@ -259,9 +299,9 @@ test('ZoomMath centers Mushaf identically on widescreen, small desktop, portrait
   assert.equal(landscapePan.y, 0);
 });
 
-test('ZoomMath clamps 100%-300%, restores exact center at 100%, and reclamps on resize', () => {
+test('ZoomMath clamps 100%-600%, restores exact center at 100%, and reclamps on resize', () => {
   assert.equal(clampZoom(0.5), 1.0);
-  assert.equal(clampZoom(4.2), 3.0);
+  assert.equal(clampZoom(7.2), 6.0);
 
   const vp = {width: 1440, height: 900};
   const base = computeBasePageLayout(vp, 345 / 550, 'contain');
@@ -1284,4 +1324,661 @@ test('Tasmee rectangular background masks cover full Ayahs + medallions cleanly 
   // Maknoon scale proportionally reduces medallion clearance
   assert.ok(resolveMedallionRadius(25) < resolveMedallionRadius(34));
 });
+
+test('WordLiquidGlassOverlay critically damped spring remains strictly bounded under dropped-frame dt', () => {
+  let w = 44;
+  let vw = 0;
+  let h = 28;
+  let vh = 0;
+  const targetW = 92;
+  const targetH = 32;
+  const omega = 24 * 1.65; // max fast cadence
+
+  // Simulate 60 dropped frames at dt = 0.04s where Forward Euler previously exploded
+  for (let i = 0; i < 60; i++) {
+    [w, vw] = stepCriticalSpring(w, vw, targetW, omega, 0.04);
+    [h, vh] = stepCriticalSpring(h, vh, targetH, omega, 0.04);
+    assert.ok(Number.isFinite(w) && w >= 43.9 && w <= targetW + 0.01, `Unexpected width: ${w}`);
+    assert.ok(Number.isFinite(h) && h >= 27.9 && h <= targetH + 0.01, `Unexpected height: ${h}`);
+  }
+  assert.ok(Math.abs(w - targetW) < 0.01);
+  assert.ok(Math.abs(h - targetH) < 0.01);
+
+  // clampWordOverlayRect strictly prevents full-page/giant square glass dimensions
+  const clamped = clampWordOverlayRect(
+    {x: 350, y: 700, w: 9999, h: 9999, radius: 12},
+    390,
+    700
+  );
+  assert.ok(clamped.w <= 390 * 0.65 + 0.01);
+  assert.ok(clamped.h <= 700 * 0.15 + 0.01);
+  assert.ok(clamped.x + clamped.w <= 388.01);
+  assert.ok(clamped.y + clamped.h <= 698.01);
+});
+
+test('parseArabicWordMeanings parses structured Quran word meanings cleanly', () => {
+  const sample = `﴿ٱلۡقَيُّومُ﴾: القائمُ على كلِّ شيءٍ.
+
+﴿سِنَةࣱ﴾: نُعاسٌ.
+
+﴿وَلَا يَـُٔودُهُۥ﴾: ولا يُثْقِلُه.`;
+  const parsed = parseArabicWordMeanings(sample);
+  assert.equal(parsed.length, 3);
+  assert.equal(parsed[0].word, 'ٱلۡقَيُّومُ');
+  assert.equal(parsed[0].meaning, 'القائمُ على كلِّ شيءٍ.');
+  assert.equal(parsed[1].word, 'سِنَةࣱ');
+  assert.equal(parsed[1].meaning, 'نُعاسٌ.');
+  assert.deepEqual(parseArabicWordMeanings('   '), []);
+});
+
+test('MotionEngine stepDampedSpring settles smoothly, resists NaN on large dt, and reverses mid-flight with velocity continuity', () => {
+  const cfg = MOTION_SPRINGS.panelSpring;
+  let state = {value: 0, velocity: 0};
+
+  // Advance partway toward 1
+  for (let i = 0; i < 12; i++) {
+    state = stepDampedSpring(state, 1, cfg, 0.016);
+    assert.ok(Number.isFinite(state.value) && Number.isFinite(state.velocity));
+  }
+  const midValue = state.value;
+  const midVelocity = state.velocity;
+  assert.ok(midValue > 0.15 && midValue < 1.15);
+  assert.ok(midVelocity > 0);
+
+  // Mid-flight interruption: reverse target back to 0 preserving exact position & velocity
+  const firstReverseStep = stepDampedSpring(state, 0, cfg, 0.016);
+  assert.ok(Number.isFinite(firstReverseStep.value) && Number.isFinite(firstReverseStep.velocity));
+  // Because positive velocity carries slight momentum before spring pulls back, no discontinuous jump
+  assert.ok(Math.abs(firstReverseStep.value - midValue) < 0.25);
+
+  // Settle fully at 0
+  let reversed = firstReverseStep;
+  for (let i = 0; i < 180; i++) {
+    reversed = stepDampedSpring(reversed, 0, cfg, 0.016);
+  }
+  assert.ok(isSpringSettled(reversed, 0, cfg));
+  assert.ok(Math.abs(reversed.value) < 0.005);
+
+  // Large / NaN dt clamping stability check
+  const bigDt = stepDampedSpring({value: 0.2, velocity: 1.5}, 1, cfg, 99);
+  assert.ok(Number.isFinite(bigDt.value) && Number.isFinite(bigDt.velocity));
+  const nanDt = stepDampedSpring({value: 0.2, velocity: 1.5}, 1, cfg, Number.NaN);
+  assert.ok(Number.isFinite(nanDt.value) && Number.isFinite(nanDt.velocity));
+});
+
+test('MotionEngine applyRubberBand applies logarithmic saturation bounded by maxExtent', () => {
+  const dim = 120;
+  const coeff = 0.55;
+  const maxExtent = dim; // asymptote of (abs * c * dim) / (dim + c * abs) as abs -> inf is dim
+  const small = applyRubberBand(20, dim, coeff);
+  const medium = applyRubberBand(120, dim, coeff);
+  const extreme = applyRubberBand(50000, dim, coeff);
+  const negative = applyRubberBand(-50000, dim, coeff);
+
+  assert.equal(applyRubberBand(0, dim, coeff), 0);
+  assert.ok(small > 0 && small < 20);
+  assert.ok(medium > small && medium < maxExtent);
+  assert.ok(extreme > medium && extreme < maxExtent);
+  assert.ok(negative < 0 && Math.abs(negative) < maxExtent);
+});
+
+test('MotionEngine surface lifecycle state machine and reactive glass energy bus work deterministically', () => {
+  const energies: Array<{energy: number; activeId: string | null}> = [];
+  const unsub = subscribeReactiveGlassMotion((snap) => {
+    energies.push({energy: snap.motionEnergy, activeId: snap.activeSurfaceId});
+  });
+
+  transitionSurfacePhase('test-sheet', 'opening', {progress: 0.2, velocity: 1.2});
+  assert.equal(getSurfaceSnapshot('test-sheet')?.phase, 'opening');
+  assert.ok(energies[energies.length - 1].energy > 0);
+  assert.equal(energies[energies.length - 1].activeId, 'test-sheet');
+
+  transitionSurfacePhase('test-sheet', 'open', {progress: 1, velocity: 0, dragOffsetY: 0});
+  assert.equal(getSurfaceSnapshot('test-sheet')?.phase, 'open');
+  assert.equal(energies[energies.length - 1].energy, 0);
+
+  transitionSurfacePhase('test-sheet', 'dragging', {progress: 0.7, dragOffsetY: 48, velocity: 0.4});
+  assert.equal(getSurfaceSnapshot('test-sheet')?.phase, 'dragging');
+  assert.ok(energies[energies.length - 1].energy > 0);
+
+  transitionSurfacePhase('test-sheet', 'closing', {progress: 0.35, velocity: -0.9});
+  assert.equal(getSurfaceSnapshot('test-sheet')?.phase, 'closing');
+  assert.ok(energies[energies.length - 1].energy > 0);
+
+  transitionSurfacePhase('test-sheet', 'closed');
+  assert.equal(getSurfaceSnapshot('test-sheet'), undefined);
+  assert.equal(energies[energies.length - 1].energy, 0);
+  assert.equal(energies[energies.length - 1].activeId, null);
+
+  unsub();
+});
+
+test('MotionEngine computeFlipMorphFrame bounds FLIP scale, formats transformOrigin, compensates corner radius, and delays inner content reveal', () => {
+  const targetRect = {left: 40, top: 120, width: 320, height: 480};
+  const tinySource = {left: 300, top: 760, width: 10, height: 10, radius: 5};
+
+  const collapsed = computeFlipMorphFrame({
+    progress: 0,
+    targetRect,
+    sourceRect: tinySource,
+    dir: 'rtl',
+  });
+  const scaleMatch = collapsed.transform.match(/scale3d\(([^,]+),\s*([^,]+),/);
+  assert.ok(scaleMatch, `Expected scale3d in ${collapsed.transform}`);
+  const sx = Number.parseFloat(scaleMatch[1]);
+  const sy = Number.parseFloat(scaleMatch[2]);
+  assert.ok(sx >= 0.12 && sx <= 0.92);
+  assert.ok(sy >= 0.07 && sy <= 0.88);
+  assert.equal(collapsed.transformOrigin, '50% 50%');
+  assert.ok(collapsed.borderRadiusCss.includes('px'));
+
+  const preRevealMorph = computeFlipMorphFrame({
+    progress: 0.08,
+    targetRect,
+    sourceRect: {left: 260, top: 740, width: 56, height: 44, radius: 22},
+    dir: 'rtl',
+  });
+  // Crystal shell emerges immediately out of the origin while inner content begins revealing after 0.10
+  assert.ok(preRevealMorph.opacity > 0.75 && preRevealMorph.opacity <= 1);
+  assert.equal(preRevealMorph.contentOpacity, 0);
+  assert.ok(preRevealMorph.contentOffsetY > 0);
+  assert.ok(preRevealMorph.bezelBoost >= 0.2);
+
+  const partialMorph = computeFlipMorphFrame({
+    progress: 0.25,
+    targetRect,
+    sourceRect: {left: 260, top: 740, width: 56, height: 44, radius: 22},
+    dir: 'rtl',
+  });
+  assert.equal(partialMorph.opacity, 1);
+  assert.ok(partialMorph.contentOpacity > 0 && partialMorph.contentOpacity < 1);
+
+  const rest = computeFlipMorphFrame({
+    progress: 1,
+    targetRect,
+    sourceRect: tinySource,
+    targetRadiusPx: 28,
+    dir: 'ltr',
+  });
+  assert.equal(rest.transform, 'none');
+  assert.equal(rest.opacity, 1);
+  assert.equal(rest.contentOpacity, 1);
+  assert.equal(rest.contentOffsetY, 0);
+  assert.equal(rest.borderRadiusCss, '28px');
+  assert.equal(rest.bezelBoost, 0);
+});
+
+test('MotionEngine PointerVelocityTracker, evaluateDragDismiss, and publishScrollProgress behave accurately', () => {
+  const tracker = new PointerVelocityTracker(100);
+  tracker.reset(100, 200, 1000);
+  tracker.push(100, 240, 1050);
+  const vel = tracker.getVelocity();
+  assert.ok(Math.abs(vel.vy - 0.8) < 0.001);
+
+  // Fast fling downward past 16px dismisses
+  const fling = evaluateDragDismiss({
+    offsetPx: 30,
+    velocityPxPerMs: vel.vy,
+    dismissDirection: 1,
+  });
+  assert.equal(fling.dismiss, true);
+
+  // Pull-back cancel gesture overrides even large offset
+  const cancelPullBack = evaluateDragDismiss({
+    offsetPx: 140,
+    velocityPxPerMs: -0.6,
+    dismissDirection: 1,
+  });
+  assert.equal(cancelPullBack.dismiss, false);
+
+  // Scroll normalization [0..1]
+  assert.equal(publishScrollProgress('mushaf-continuous', -50, 1000), 0);
+  assert.equal(publishScrollProgress('mushaf-continuous', 500, 1000), 0.5);
+  assert.equal(publishScrollProgress('mushaf-continuous', 1800, 1000), 1);
+  assert.equal(publishScrollProgress('mushaf-continuous', 100, 0), 0);
+});
+
+test('Double-tap zoom toggles smoothly between 1x and 1.85x anchored around focal point', () => {
+  const viewport = {width: 390, height: 844};
+  const base = computeBasePageLayout(viewport, 345 / 550, 'contain');
+
+  const zoomedIn = computeDoubleTapZoomTarget({
+    currentZoom: 1,
+    oldPan: {x: 0, y: 0},
+    focalX: 280,
+    focalY: 220,
+    viewport,
+    base,
+    displayMode: 'single',
+  });
+  assert.equal(zoomedIn.zoom, DOUBLE_TAP_ZOOM_LEVEL);
+  assert.ok(zoomedIn.pan.x !== 0 || zoomedIn.pan.y !== 0);
+
+  const zoomedOut = computeDoubleTapZoomTarget({
+    currentZoom: zoomedIn.zoom,
+    oldPan: zoomedIn.pan,
+    focalX: 280,
+    focalY: 220,
+    viewport,
+    base,
+    displayMode: 'single',
+  });
+  const expectedCenterPan = clampPan({x: 0, y: 0}, viewport, base, 1, 'single');
+  assert.equal(zoomedOut.zoom, 1);
+  assert.equal(zoomedOut.pan.x, expectedCenterPan.x);
+  assert.equal(zoomedOut.pan.y, expectedCenterPan.y);
+
+  // Near-1x slight pinch resets to 1.0x cleanly or zooms in when <= 1.08
+  const slightPinchIn = computeDoubleTapZoomTarget({
+    currentZoom: 1.05,
+    oldPan: {x: 4, y: -6},
+    focalX: 195,
+    focalY: 422,
+    viewport,
+    base,
+    displayMode: 'single',
+  });
+  assert.equal(slightPinchIn.zoom, DOUBLE_TAP_ZOOM_LEVEL);
+});
+
+test('Custom Mushaf colors resolve contrast, gradients, highlight ink, and distinct renderKey', () => {
+  const baseDark = MUSHAF_THEMES['classic-dark'];
+  const defaultResolved = resolveEffectiveMushafTheme(baseDark, {
+    focusedNightMode: false,
+    customTheme: null,
+  });
+  assert.equal(getThemeRenderKey(defaultResolved), 'classic-dark');
+
+  const customWarm = resolveEffectiveMushafTheme(baseDark, {
+    focusedNightMode: false,
+    customTheme: {
+      enabled: true,
+      paperBg: '#f2e5c7',
+      inkColor: '#362115',
+      highlightColor: '#0ea5e9',
+    },
+  });
+  assert.equal(customWarm.bg, '#F2E5C7');
+  assert.equal(customWarm.ink, '#362115');
+  assert.equal(customWarm.highlight, '#0EA5E9');
+  assert.equal(customWarm.isDark, false);
+  assert.equal(getThemeRenderKey(customWarm), 'custom-F2E5C7-362115-0EA5E9');
+  assert.ok(computeContrastRatio(customWarm.bg, customWarm.ink) > 7);
+
+  // Focused night mode overrides custom theme
+  const nightOverride = resolveEffectiveMushafTheme(baseDark, {
+    focusedNightMode: true,
+    customTheme: {
+      enabled: true,
+      paperBg: '#FAF4E6',
+      inkColor: '#1A1611',
+      highlightColor: '#0EA5E9',
+    },
+  });
+  assert.equal(getThemeRenderKey(nightOverride), 'focused-night');
+  assert.equal(nightOverride.bg, '#000000');
+  assert.equal(normalizeHexColor('abc', '#000000'), '#AABBCC');
+});
+
+test('Interactive Liquid Glass: calibrated fast springs & zero bounce overshoot on menus/sheets', () => {
+  assert.ok(MOTION_TIMING.microMs <= 140);
+  assert.ok(MOTION_TIMING.smallPanelMs <= 200);
+  assert.ok(MOTION_TIMING.menuMs <= 240);
+  assert.ok(MOTION_TIMING.modalMs <= 260);
+  assert.equal(MOTION_SPRINGS.panelSpring.clampOvershoot, true);
+  assert.equal(MOTION_SPRINGS.morphSpring.clampOvershoot, true);
+  assert.equal(MOTION_SPRINGS.interactiveSpring.clampOvershoot, true);
+});
+
+test('Interactive Liquid Glass: computeAdaptivePopoverPosition clamps edges and flips automatically', () => {
+  // Bottom dock settings button with preferredSide: 'top' opens cleanly above dock
+  const aboveDock = computeAdaptivePopoverPosition({
+    anchorRect: {left: 16, top: 778, width: 44, height: 44},
+    popoverWidth: 316,
+    popoverHeight: 260,
+    viewportWidth: 390,
+    viewportHeight: 844,
+    preferredSide: 'top',
+  });
+  assert.equal(aboveDock.originEdge, 'bottom');
+  assert.ok(aboveDock.leftPx >= 12);
+  assert.ok(aboveDock.topPx + 260 <= 778);
+  assert.ok(aboveDock.originXRatio >= 0.14 && aboveDock.originXRatio <= 0.86);
+
+  // Top bar pill opens below header cleanly inside safe frame
+  const belowHeader = computeAdaptivePopoverPosition({
+    anchorRect: {left: 140, top: 8, width: 110, height: 22},
+    popoverWidth: 318,
+    popoverHeight: 250,
+    viewportWidth: 390,
+    viewportHeight: 844,
+    preferredSide: 'bottom',
+  });
+  assert.equal(belowHeader.originEdge, 'top');
+  assert.ok(belowHeader.topPx >= 36);
+});
+
+test('Interactive Liquid Glass: evaluateSheetDetentSnap handles expand, collapse, and dismiss gestures', () => {
+  assert.equal(
+    evaluateSheetDetentSnap({currentDetent: 'compact', offsetPx: -46, velocityPxPerMs: -0.2}),
+    'expanded'
+  );
+  assert.equal(
+    evaluateSheetDetentSnap({currentDetent: 'expanded', offsetPx: 50, velocityPxPerMs: 0.15}),
+    'compact'
+  );
+  assert.equal(
+    evaluateSheetDetentSnap({currentDetent: 'expanded', offsetPx: 155, velocityPxPerMs: 0.25}),
+    'dismiss'
+  );
+  assert.equal(
+    evaluateSheetDetentSnap({currentDetent: 'expanded', offsetPx: 75, velocityPxPerMs: 0.9}),
+    'dismiss'
+  );
+  assert.equal(
+    evaluateSheetDetentSnap({currentDetent: 'compact', offsetPx: 96, velocityPxPerMs: 0.65}),
+    'dismiss'
+  );
+  assert.equal(
+    evaluateSheetDetentSnap({currentDetent: 'compact', offsetPx: 90, velocityPxPerMs: -0.5}),
+    'compact'
+  );
+});
+
+test('Interactive Liquid Glass: evaluateHorizontalSwipeAction & formatCopiedAyahText support RTL and LTR', () => {
+  const swipeReveal = evaluateHorizontalSwipeAction({rawDx: -72, velocityPxPerMs: -0.4});
+  assert.equal(swipeReveal.revealedSide, 'right');
+  assert.equal(swipeReveal.snapTargetX, -108);
+  assert.ok(swipeReveal.revealRatio > 0.6);
+
+  const swipeCancel = evaluateHorizontalSwipeAction({rawDx: 18, velocityPxPerMs: 0});
+  assert.equal(swipeCancel.snapTargetX, 0);
+
+  const rtlCopy = formatCopiedAyahText({
+    text: 'قُلْ هُوَ اللَّهُ أَحَدٌ',
+    surahNameArabic: 'الإخلاص',
+    surahNameEnglish: 'Al-Ikhlas',
+    ayahNumber: 1,
+    dir: 'rtl',
+  });
+  assert.equal(rtlCopy, '﴿قُلْ هُوَ اللَّهُ أَحَدٌ﴾\n[سورة الإخلاص: ١]');
+
+  const ltrCopy = formatCopiedAyahText({
+    text: 'قُلْ هُوَ اللَّهُ أَحَدٌ',
+    surahNameArabic: 'الإخلاص',
+    surahNameEnglish: 'Al-Ikhlas',
+    ayahNumber: 1,
+    dir: 'ltr',
+  });
+  assert.equal(ltrCopy, '"قُلْ هُوَ اللَّهُ أَحَدٌ"\n[Surah Al-Ikhlas: 1]');
+});
+
+test('Adaptive Mushaf Zoom strictly blocks page_turn even on edge drags or tiny zoom increments', () => {
+  // At 1.0x near screen edge, horizontal swipe triggers page_turn
+  assert.equal(
+    resolveSinglePointerIntent({
+      startX: 385,
+      dx: -50,
+      dy: 2,
+      viewportWidth: 400,
+      hasHorizontalPanRoom: false,
+      hasVerticalScrollRoom: false,
+      isZoomed: false,
+    }),
+    'page_turn'
+  );
+
+  // When zoomed in (e.g. 1.15x or 2.5x), even edge swipes with small horizontal room NEVER trigger page_turn
+  assert.equal(
+    resolveSinglePointerIntent({
+      startX: 385,
+      dx: -50,
+      dy: 2,
+      viewportWidth: 400,
+      hasHorizontalPanRoom: false,
+      hasVerticalScrollRoom: false,
+      isZoomed: true,
+    }),
+    'pan'
+  );
+  assert.equal(
+    resolveSinglePointerIntent({
+      startX: 12,
+      dx: 60,
+      dy: -10,
+      viewportWidth: 400,
+      hasHorizontalPanRoom: true,
+      hasVerticalScrollRoom: true,
+      isZoomed: true,
+    }),
+    'pan'
+  );
+});
+
+test('Sheet multi-detent collapseSpanPx cleanly distinguishes mild collapse from deep dismissal', () => {
+  // Expanded sheet (e.g. 180px taller than compact): mild downward pull shrinks back to compact
+  assert.equal(
+    evaluateSheetDetentSnap({
+      currentDetent: 'expanded',
+      offsetPx: 110,
+      velocityPxPerMs: 0.12,
+      collapseSpanPx: 180,
+    }),
+    'compact'
+  );
+
+  // Deeper downward pull well past compact height dismisses cleanly
+  assert.equal(
+    evaluateSheetDetentSnap({
+      currentDetent: 'expanded',
+      offsetPx: 270,
+      velocityPxPerMs: 0.25,
+      collapseSpanPx: 180,
+    }),
+    'dismiss'
+  );
+});
+
+test('Free-Drag Sheet Physics: classifies floating vs full-width sheets and clamps 2D coordinates safely inside viewport', () => {
+  // Desktop floating sheet (360px inside 1440px viewport) -> true; Mobile edge sheet (370px inside 390px) -> false
+  assert.equal(isFloatingSheetWidth(360, 1440), true);
+  assert.equal(isFloatingSheetWidth(512, 1440), true);
+  assert.equal(isFloatingSheetWidth(370, 390), false);
+
+  const baseRect = {left: 540, top: 300, width: 360, height: 420};
+  const vpW = 1440;
+  const vpH = 900;
+
+  // Extreme off-screen settled drag clamps cleanly inside safe margins & above dock (78px bottom reserved)
+  const clampedTopLeft = clampFloatingSheetOffset({
+    baseRect,
+    rawOffsetX: -900,
+    rawOffsetY: -600,
+    viewportWidth: vpW,
+    viewportHeight: vpH,
+    elasticEdges: false,
+  });
+  assert.equal(baseRect.left + clampedTopLeft.x, 12);
+  assert.equal(baseRect.top + clampedTopLeft.y, 12);
+  assert.equal(clampedTopLeft.pastDismissBoundary, false);
+
+  const clampedBottomRight = clampFloatingSheetOffset({
+    baseRect,
+    rawOffsetX: 900,
+    rawOffsetY: 300,
+    viewportWidth: vpW,
+    viewportHeight: vpH,
+    elasticEdges: false,
+  });
+  assert.equal(baseRect.left + clampedBottomRight.x + baseRect.width, vpW - 12);
+  assert.equal(baseRect.top + clampedBottomRight.y + baseRect.height, vpH - 78);
+  assert.equal(clampedBottomRight.pastDismissBoundary, true);
+
+  // Elastic live drag softens overflow smoothly instead of jumping past dock
+  const elasticPull = clampFloatingSheetOffset({
+    baseRect,
+    rawOffsetX: 60,
+    rawOffsetY: 220,
+    viewportWidth: vpW,
+    viewportHeight: vpH,
+    elasticEdges: true,
+  });
+  assert.ok(elasticPull.y > clampedBottomRight.maxY && elasticPull.y < 220);
+
+  // Mild downward drag from compact does NOT accidentally dismiss
+  assert.equal(
+    evaluateSheetDetentSnap({
+      currentDetent: 'compact',
+      offsetPx: 52,
+      velocityPxPerMs: 0.15,
+    }),
+    'compact'
+  );
+});
+
+test('Vector Mushaf Segmentation computes transformed SVG glyph bounds, pairs Ayah marks, and preserves Tajweed attributes', () => {
+  const flippedMatrix = multiplySvgMatrix(
+    parseSvgTransform('translate(0 120)'),
+    parseSvgTransform('scale(1 -1)')
+  );
+  const bounds = computePathBoundsTransformed('M 10 20 l 30 0 c 0 10 -10 20 -30 20 Z', flippedMatrix);
+  assert.ok(bounds);
+  assert.ok(Math.abs(bounds.minX - 10) < 0.01);
+  assert.ok(Math.abs(bounds.maxX - 40) < 0.01);
+  // scale(1, -1) + translate(0, 120): y in [20, 40] maps to [80, 100]
+  assert.ok(Math.abs(bounds.minY - 80) < 0.01);
+  assert.ok(Math.abs(bounds.maxY - 100) < 0.01);
+
+  const samplePageSvg = `<svg viewBox="0 0 345 550">
+    <g class="page" transform="translate(0 500) scale(1 -1)">
+      <g class="line" data-line="1"><g class="surah-name"><path d="M 100 450 L 240 450 L 240 480 L 100 480 Z"/></g></g>
+      <g class="line" data-line="2"><g class="basmalah"><path d="M 90 410 L 250 410 L 250 435 L 90 435 Z"/></g></g>
+      <g class="line" data-line="3">
+        <g class="word" data-word-key="2:1:1"><path data-tj="madd_long" d="M 260 360 L 310 360 L 310 385 L 260 385 Z"/><path data-kind="mark" d="M 270 387 L 300 387 L 300 392 L 270 392 Z"/></g>
+        <g class="ayah-mark" data-ayah-key="2:1"><path d="M 235 362 L 255 362 L 255 384 L 235 384 Z"/></g>
+        <g class="word" data-word-key="2:1:2"><path d="M 180 360 L 228 360 L 228 385 L 180 385 Z"/></g>
+        <g class="word" data-word-key="2:2:1"><path d="M 100 360 L 160 360 L 160 385 L 100 385 Z"/></g>
+      </g>
+    </g>
+  </svg>`;
+
+  const segmented = segmentLettersSvgPage(2, samplePageSvg, 'madinah-tajweed');
+  assert.equal(segmented.wordCount, 3);
+  assert.deepEqual(segmented.ayahKeys, ['2:1', '2:2']);
+  assert.equal(segmented.segments[0].kind, 'surah-name');
+  assert.equal(segmented.segments[1].kind, 'basmalah');
+
+  // Notice Ayah mark for 2:1 must be re-ordered AFTER word 2:1:2 (last word of 2:1), not left after 2:1:1!
+  const kindsOrder = segmented.segments.map((s) => `${s.kind}:${s.wordKey ?? s.ayahKey ?? ''}`);
+  assert.deepEqual(kindsOrder, [
+    'surah-name:',
+    'basmalah:',
+    'word:2:1:1',
+    'word:2:1:2',
+    'ayah-mark:2:1',
+    'word:2:2:1',
+  ]);
+  assert.ok(segmented.segments[2].rawMarkup.includes('data-tj="madd_long"'));
+  assert.ok(segmented.segments[2].rawMarkup.includes('data-kind="mark"'));
+});
+
+test('Adaptive Vector RTL Reflow wraps lines strictly within containerWidthPx across 1x..3.5x zoom without horizontal overflow', () => {
+  const sampleSvg = `<svg viewBox="0 0 345 550">
+    <g class="page" transform="translate(0 500) scale(1 -1)">
+      <g class="line" data-line="1">
+        ${Array.from({length: 12})
+          .map((_, idx) => {
+            const x = 320 - idx * 25;
+            return `<g class="word" data-word-key="2:1:${idx + 1}"><path d="M ${x - 20} 360 L ${x} 360 L ${x} 388 L ${x - 20} 388 Z"/></g>`;
+          })
+          .join('')}
+        <g class="ayah-mark" data-ayah-key="2:1"><path d="M 5 362 L 22 362 L 22 384 L 5 384 Z"/></g>
+      </g>
+    </g>
+  </svg>`;
+
+  const segmented = segmentLettersSvgPage(3, sampleSvg, 'madinah-clean');
+  const containerWidthPx = 360;
+
+  const rows1x = computeVectorRtlReflowRows({
+    segments: segmented.segments,
+    referenceLineHeightUnits: segmented.referenceLineHeightUnits,
+    containerWidthPx,
+    zoom: 1.0,
+  });
+  const rows25x = computeVectorRtlReflowRows({
+    segments: segmented.segments,
+    referenceLineHeightUnits: segmented.referenceLineHeightUnits,
+    containerWidthPx,
+    zoom: 2.5,
+  });
+  const rows35x = computeVectorRtlReflowRows({
+    segments: segmented.segments,
+    referenceLineHeightUnits: segmented.referenceLineHeightUnits,
+    containerWidthPx,
+    zoom: 3.5,
+  });
+
+  // Higher zoom produces cleanly wrapped rows, every row strictly <= containerWidthPx
+  assert.ok(rows25x.length > rows1x.length);
+  assert.ok(rows35x.length >= rows25x.length);
+  for (const row of [...rows1x, ...rows25x, ...rows35x]) {
+    assert.ok(row.totalWidthPx <= containerWidthPx + 0.01);
+  }
+
+  // Last row never starts orphan-only with just an ayah-mark (medallion stays paired with its last word)
+  const markRow = rows25x.find((r) => r.items.some((it) => it.segment.kind === 'ayah-mark'));
+  assert.ok(markRow);
+  assert.ok(markRow.items.length >= 2);
+  assert.equal(markRow.items[markRow.items.length - 1].segment.kind, 'ayah-mark');
+  assert.equal(markRow.items[markRow.items.length - 2].segment.kind, 'word');
+});
+
+test('Liquid Glass dynamic safe-area bounds and free-drag clamping guarantee reading safety and zero off-screen drift', () => {
+  // Test floating sheet clamping within safe margins
+  const viewportWidth = 400;
+  const viewportHeight = 840;
+  const baseRect = {left: 40, top: 400, width: 320, height: 350};
+
+  // Clamping with safe margins (safeMarginX: 12, safeTopPx: 16, safeBottomReservedPx: 84)
+  const clampedInside = clampFloatingSheetOffset({
+    baseRect,
+    rawOffsetX: 0,
+    rawOffsetY: 0,
+    viewportWidth,
+    viewportHeight,
+    safeMarginX: 12,
+    safeTopPx: 16,
+    safeBottomReservedPx: 84,
+    elasticEdges: false,
+  });
+
+  // Settled sheet boundaries
+  const settledLeft = baseRect.left + clampedInside.x;
+  const settledRight = settledLeft + baseRect.width;
+  const settledTop = baseRect.top + clampedInside.y;
+  const settledBottom = settledTop + baseRect.height;
+
+  assert.ok(settledLeft >= 12, 'Left edge must respect 12px safe margin');
+  assert.ok(settledRight <= viewportWidth - 12, 'Right edge must respect 12px safe margin');
+  assert.ok(settledTop >= 16, 'Top edge must respect 16px safe margin');
+  assert.ok(settledBottom <= viewportHeight - 84, 'Bottom edge must never overlap the 84px bottom dock/blur zone');
+
+  // Pulling past boundaries with elasticEdges provides soft resistance without instant dismiss
+  const elasticPull = clampFloatingSheetOffset({
+    baseRect,
+    rawOffsetX: -100, // pull left past screen edge
+    rawOffsetY: 100, // pull down toward bottom
+    viewportWidth,
+    viewportHeight,
+    safeMarginX: 12,
+    safeTopPx: 16,
+    safeBottomReservedPx: 84,
+    elasticEdges: true,
+  });
+
+  assert.ok(elasticPull.x < clampedInside.minX, 'Elastic drag extends slightly into resistance zone');
+  assert.ok(elasticPull.x > -100, 'Resistance curve softens overflow delta');
+});
+
 

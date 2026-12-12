@@ -9,6 +9,7 @@ import {
   TAP_MOVE_TOLERANCE_PX,
   type ReadingInteractionMode,
 } from '../lib/gestureEngine';
+import {getAppStrings, type AppStrings} from '../lib/i18n';
 import type {MushafWordBox, PageWordLayout} from '../lib/mushafWordLayout';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import {AyahGlassHighlightOverlay} from './AyahGlassHighlightOverlay';
@@ -27,6 +28,7 @@ import {
   clampPan,
   clampZoom,
   computeBasePageLayout,
+  computeDoubleTapZoomTarget,
   computePanBounds,
   DEFAULT_READING_INSETS,
   reclampPanOnResize,
@@ -84,6 +86,7 @@ interface Props {
   activeAyahKey?: string;
   trackedWord?: MushafWordBox | null;
   trackedGlideDurationMs?: number;
+  strings?: AppStrings;
   onViewportLayoutChange: (viewport: ViewportSize, base: PageBaseLayout) => void;
   onZoomPanChange: (zoom: number, pan: PanOffset) => void;
   onInteractionModeChange: (mode: ReadingInteractionMode) => void;
@@ -91,6 +94,9 @@ interface Props {
   onLongPressAyah: (ayah: RawAyahEntry, page: number) => void;
   onSaveBookmark: (ayah: RawAyahEntry, page: number) => void;
   onOpenTafsir: (ayah: RawAyahEntry, page: number) => void;
+  onCopyAyah?: (ayah: RawAyahEntry, page: number) => void;
+  onReciteFromAyah?: (ayah: RawAyahEntry, page: number) => void;
+  onShareAyah?: (ayah: RawAyahEntry, page: number) => void;
   onCommitPageTurn: (dir: 'next' | 'prev') => void;
   onPrefetchPage: (page: number) => void;
 }
@@ -126,6 +132,7 @@ export const MushafSvgStage = memo(function MushafSvgStage({
   activeAyahKey,
   trackedWord = null,
   trackedGlideDurationMs = 145,
+  strings = getAppStrings('ar'),
   onViewportLayoutChange,
   onZoomPanChange,
   onInteractionModeChange,
@@ -133,6 +140,9 @@ export const MushafSvgStage = memo(function MushafSvgStage({
   onLongPressAyah,
   onSaveBookmark,
   onOpenTafsir,
+  onCopyAyah,
+  onReciteFromAyah,
+  onShareAyah,
   onCommitPageTurn,
   onPrefetchPage,
 }: Props) {
@@ -149,10 +159,14 @@ export const MushafSvgStage = memo(function MushafSvgStage({
 
   const [curlState, setCurlState] = useState<CurlState | null>(null);
   const [wheelZooming, setWheelZooming] = useState<boolean>(false);
+  const [doubleTapZooming, setDoubleTapZooming] = useState<boolean>(false);
   const [settledZoom, setSettledZoom] = useState<number>(zoom);
   const wheelSettleTimerRef = useRef<number | null>(null);
+  const doubleTapSettleTimerRef = useRef<number | null>(null);
+  const pendingSingleTapTimerRef = useRef<number | null>(null);
+  const lastQuickTapRef = useRef<{time: number; x: number; y: number} | null>(null);
 
-  const isZoomActive = interactionMode === 'zoom_pan' || wheelZooming;
+  const isZoomActive = interactionMode === 'zoom_pan' || wheelZooming || doubleTapZooming;
   const isLightMode = performanceProfile === 'light';
   const isZoomSimplified = isZoomActive;
 
@@ -166,6 +180,12 @@ export const MushafSvgStage = memo(function MushafSvgStage({
     return () => {
       if (wheelSettleTimerRef.current !== null) {
         window.clearTimeout(wheelSettleTimerRef.current);
+      }
+      if (doubleTapSettleTimerRef.current !== null) {
+        window.clearTimeout(doubleTapSettleTimerRef.current);
+      }
+      if (pendingSingleTapTimerRef.current !== null) {
+        window.clearTimeout(pendingSingleTapTimerRef.current);
       }
     };
   }, []);
@@ -351,6 +371,13 @@ export const MushafSvgStage = memo(function MushafSvgStage({
   useEffect(() => {
     return () => cancelCurlRaf();
   }, [cancelCurlRaf]);
+
+  useEffect(() => {
+    if (zoom > 1.02 && curlState?.active) {
+      cancelCurlRaf();
+      setCurlState(null);
+    }
+  }, [zoom, curlState?.active, cancelCurlRaf]);
 
   const animateCurlTo = useCallback(
     (
@@ -607,6 +634,11 @@ export const MushafSvgStage = memo(function MushafSvgStage({
 
     if (pointersRef.current.size >= 2) {
       clearLongPressTimer();
+      if (pendingSingleTapTimerRef.current !== null) {
+        window.clearTimeout(pendingSingleTapTimerRef.current);
+        pendingSingleTapTimerRef.current = null;
+      }
+      lastQuickTapRef.current = null;
       singleRef.current.pointerId = null;
       if (curlState?.active && !curlState.animating) {
         setCurlState(null);
@@ -705,7 +737,7 @@ export const MushafSvgStage = memo(function MushafSvgStage({
     const st = singleRef.current;
     if (st.pointerId !== e.pointerId || pinchStateRef.current.active) return;
 
-    if (performance.now() - pinchStateRef.current.lastEndedAt < 160) return;
+    if (st.intent !== 'pan' && performance.now() - pinchStateRef.current.lastEndedAt < 180) return;
 
     const dx = e.clientX - st.startX;
     const dy = e.clientY - st.startY;
@@ -724,6 +756,16 @@ export const MushafSvgStage = memo(function MushafSvgStage({
     st.lastY = e.clientY;
     st.lastTime = now;
 
+    const isZoomedNow = zoomRef.current > 1.02;
+
+    if (isZoomedNow && st.intent === 'page_turn') {
+      st.intent = 'pan';
+      st.curlDirection = null;
+      st.curlTargetPage = null;
+      setCurlState(null);
+      onInteractionModeChange('zoom_pan');
+    }
+
     if (st.intent === 'pending') {
       const bounds = computePanBounds(
         viewportRef.current,
@@ -741,11 +783,14 @@ export const MushafSvgStage = memo(function MushafSvgStage({
         viewportWidth: viewportRef.current.width,
         hasHorizontalPanRoom,
         hasVerticalScrollRoom,
+        isZoomed: isZoomedNow,
       });
 
       if (nextIntent === 'pending') {
-        if (Math.abs(dx) >= TAP_MOVE_TOLERANCE_PX && Math.abs(dx) > Math.abs(dy) * 1.25) {
+        if (!isZoomedNow && Math.abs(dx) >= TAP_MOVE_TOLERANCE_PX && Math.abs(dx) > Math.abs(dy) * 1.25) {
           st.intent = 'page_turn';
+        } else if (isZoomedNow && dist >= TAP_MOVE_TOLERANCE_PX) {
+          st.intent = 'pan';
         } else {
           return;
         }
@@ -753,7 +798,7 @@ export const MushafSvgStage = memo(function MushafSvgStage({
         st.intent = nextIntent;
       }
 
-      if (st.intent === 'page_turn') {
+      if (st.intent === 'page_turn' && !isZoomedNow) {
         onInteractionModeChange('page_turn');
         const dir: 'next' | 'prev' = dx > 0 ? 'next' : 'prev';
         const step = displayMode === 'spread' ? 2 : 1;
@@ -827,7 +872,29 @@ export const MushafSvgStage = memo(function MushafSvgStage({
     if (pinchStateRef.current.active && pointersRef.current.size < 2) {
       pinchStateRef.current.active = false;
       pinchStateRef.current.lastEndedAt = performance.now();
-      if (pointersRef.current.size === 0) {
+      if (pointersRef.current.size === 1 && zoomRef.current > 1.02) {
+        const [remId, remPos] = Array.from(pointersRef.current.entries())[0];
+        const rect = stageRef.current?.getBoundingClientRect();
+        const remClientX = (rect?.left ?? 0) + remPos.x;
+        const remClientY = (rect?.top ?? 0) + remPos.y;
+        singleRef.current = {
+          ...singleRef.current,
+          pointerId: remId,
+          startX: remClientX,
+          startY: remClientY,
+          lastX: remClientX,
+          lastY: remClientY,
+          lastTime: performance.now(),
+          velocityX: 0,
+          intent: 'pan',
+          longPressFired: false,
+          timerId: null,
+          targetAyah: null,
+          curlTargetPage: null,
+          curlDirection: null,
+        };
+        onInteractionModeChange('zoom_pan');
+      } else if (pointersRef.current.size === 0) {
         onInteractionModeChange('normal');
       }
     }
@@ -896,9 +963,67 @@ export const MushafSvgStage = memo(function MushafSvgStage({
     const releaseType = classifyPressRelease(elapsed, moveDist);
 
     if (releaseType === 'quick-tap') {
-      onQuickTapAyah(st.targetAyah);
-    } else if (releaseType === 'long-press' && st.targetAyah) {
-      onLongPressAyah(st.targetAyah, st.targetPage);
+      const nowMs = performance.now();
+      const prevTap = lastQuickTapRef.current;
+      const isDoubleTap =
+        prevTap !== null &&
+        nowMs - prevTap.time <= 280 &&
+        Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) <= 28;
+
+      if (isDoubleTap) {
+        if (pendingSingleTapTimerRef.current !== null) {
+          window.clearTimeout(pendingSingleTapTimerRef.current);
+          pendingSingleTapTimerRef.current = null;
+        }
+        lastQuickTapRef.current = null;
+
+        const rect = stageRef.current?.getBoundingClientRect();
+        const focalX = rect ? e.clientX - rect.left : viewportRef.current.width * 0.5;
+        const focalY = rect ? e.clientY - rect.top : viewportRef.current.height * 0.5;
+
+        const target = computeDoubleTapZoomTarget({
+          currentZoom: zoomRef.current,
+          oldPan: panRef.current,
+          focalX,
+          focalY,
+          viewport: viewportRef.current,
+          base: baseLayoutRef.current,
+          displayMode,
+        });
+
+        if (!isLightMode) {
+          setDoubleTapZooming(true);
+          if (doubleTapSettleTimerRef.current !== null) {
+            window.clearTimeout(doubleTapSettleTimerRef.current);
+          }
+          doubleTapSettleTimerRef.current = window.setTimeout(() => {
+            doubleTapSettleTimerRef.current = null;
+            setDoubleTapZooming(false);
+          }, 230);
+        }
+
+        onZoomPanChange(target.zoom, target.pan);
+        return;
+      }
+
+      lastQuickTapRef.current = {time: nowMs, x: e.clientX, y: e.clientY};
+      const tappedAyah = st.targetAyah;
+      if (pendingSingleTapTimerRef.current !== null) {
+        window.clearTimeout(pendingSingleTapTimerRef.current);
+      }
+      pendingSingleTapTimerRef.current = window.setTimeout(() => {
+        pendingSingleTapTimerRef.current = null;
+        onQuickTapAyah(tappedAyah);
+      }, 250);
+    } else {
+      if (pendingSingleTapTimerRef.current !== null) {
+        window.clearTimeout(pendingSingleTapTimerRef.current);
+        pendingSingleTapTimerRef.current = null;
+      }
+      lastQuickTapRef.current = null;
+      if (releaseType === 'long-press' && st.targetAyah) {
+        onLongPressAyah(st.targetAyah, st.targetPage);
+      }
     }
   };
 
@@ -970,6 +1095,8 @@ export const MushafSvgStage = memo(function MushafSvgStage({
         bottomYPx: box.bottomYPx,
         viewportWidth: viewport.width,
         viewportHeight: viewport.height,
+        menuWidth: 136,
+        menuHeight: 46,
       }),
     };
   }, [
@@ -1091,7 +1218,7 @@ export const MushafSvgStage = memo(function MushafSvgStage({
     () => Math.ceil(Math.hypot(viewport.width, viewport.height) * 1.4),
     [viewport.width, viewport.height]
   );
-  const isDarkPaper = theme.id === 'classic-dark';
+  const isDarkPaper = theme.isDark;
 
   // Publish live Mushaf scene geometry for synchronized optical glass refraction
   useLayoutEffect(() => {
@@ -1169,11 +1296,10 @@ export const MushafSvgStage = memo(function MushafSvgStage({
     backdrop.setLiveOffset(effectivePan);
   }, [backdrop, effectivePan]);
 
-  // Hardware-accelerated GPU transform with zero layout jump or shrink:
-  // - Light Mode keeps SVG at base 1x resolution and scales smoothly via GPU scale3d
-  // - Performance Mode locks renderScale to settledZoom during active gestures (zero DOM resize/shrink)
-  //   while simplifying SVG geometry, then commits crisp 1:1 vector detail when settled.
-  const renderScale = isLightMode ? 1 : isZoomActive ? settledZoom : zoom;
+  // Hardware-accelerated GPU transform during active pinch/wheel gestures + 1:1 crisp SVG vector commit on settle:
+  // Locks renderScale to settledZoom while zooming for 60fps zero-DOM-thrash scaling, then re-rasterizes cleanly
+  // at target resolution in BOTH Strong & Light modes without recreating SVG markup.
+  const renderScale = isZoomActive ? settledZoom : zoom;
   const gpuScale = zoom / Math.max(0.1, renderScale);
   const canvasWidth = Math.round(baseLayout.baseWidth * renderScale * 100) / 100;
   const canvasHeight = Math.round(baseLayout.baseHeight * renderScale * 100) / 100;
@@ -1364,11 +1490,17 @@ export const MushafSvgStage = memo(function MushafSvgStage({
                 yPx={contextMenuViewportPos.yPx}
                 placement={contextMenuViewportPos.placement}
                 performanceProfile={performanceProfile}
+                strings={strings}
                 onSaveBookmark={() =>
                   onSaveBookmark(contextMenuAyah, contextMenuViewportPos.page)
                 }
                 onOpenTafsir={() =>
                   onOpenTafsir(contextMenuAyah, contextMenuViewportPos.page)
+                }
+                onCopyAyah={
+                  onCopyAyah
+                    ? () => onCopyAyah(contextMenuAyah, contextMenuViewportPos.page)
+                    : undefined
                 }
               />
             </div>
@@ -1427,6 +1559,10 @@ export const MushafSvgStage = memo(function MushafSvgStage({
             height: `${canvasHeight}px`,
             transformOrigin: '0 0',
             transform: `translate3d(${effectivePan.x}px, ${effectivePan.y}px, 0) scale3d(${gpuScale}, ${gpuScale}, 1)`,
+            transition:
+              doubleTapZooming && !isLightMode
+                ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)'
+                : undefined,
             willChange: 'transform',
           }}
           className="mushaf-gpu-layer absolute top-0 left-0"
@@ -1590,8 +1726,14 @@ export const MushafSvgStage = memo(function MushafSvgStage({
               yPx={contextMenuViewportPos.yPx}
               placement={contextMenuViewportPos.placement}
               performanceProfile={performanceProfile}
+              strings={strings}
               onSaveBookmark={() => onSaveBookmark(contextMenuAyah, contextMenuViewportPos.page)}
               onOpenTafsir={() => onOpenTafsir(contextMenuAyah, contextMenuViewportPos.page)}
+              onCopyAyah={
+                onCopyAyah
+                  ? () => onCopyAyah(contextMenuAyah, contextMenuViewportPos.page)
+                  : undefined
+              }
             />
           </div>
         )}

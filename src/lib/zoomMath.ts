@@ -5,7 +5,9 @@
  */
 
 export const MIN_ZOOM = 1.0;
-export const MAX_ZOOM = 3.0;
+export const MAX_ZOOM = 6.0;
+export const DOUBLE_TAP_ZOOM_LEVEL = 1.85;
+export const DOUBLE_TAP_RESET_THRESHOLD = 1.08;
 export const DEFAULT_SPREAD_GAP = 16;
 
 export interface ViewportSize {
@@ -271,5 +273,48 @@ export function stepVerticalAutoScroll(params: {
     pan: {x: params.pan.x, y: nextY},
     moved,
     reachedEnd,
+  };
+}
+
+/**
+ * Computes the next zoom & clamped pan for a double-tap / double-click gesture:
+ * - If zoomed out (<= 1.08x), zooms cleanly to ~1.85x anchored around the tapped coordinate.
+ * - If zoomed in (> 1.08x), restores original 1.0x centered size.
+ */
+export function computeDoubleTapZoomTarget(params: {
+  currentZoom: number;
+  oldPan: PanOffset;
+  focalX: number;
+  focalY: number;
+  viewport: ViewportSize;
+  base: PageBaseLayout;
+  displayMode?: 'single' | 'spread' | 'vertical';
+  targetZoom?: number;
+}): {zoom: number; pan: PanOffset; zoomedIn: boolean} {
+  const mode = params.displayMode ?? 'single';
+  if (params.currentZoom > DOUBLE_TAP_RESET_THRESHOLD) {
+    return {
+      zoom: MIN_ZOOM,
+      pan: clampPan({x: 0, y: 0}, params.viewport, params.base, MIN_ZOOM, mode),
+      zoomedIn: false,
+    };
+  }
+
+  const nextZoom = clampZoom(params.targetZoom ?? DOUBLE_TAP_ZOOM_LEVEL);
+  const res = zoomAroundFocalPoint({
+    oldZoom: params.currentZoom,
+    newZoom: nextZoom,
+    oldPan: params.oldPan,
+    focalX: params.focalX,
+    focalY: params.focalY,
+    viewport: params.viewport,
+    base: params.base,
+    displayMode: mode,
+  });
+
+  return {
+    zoom: res.zoom,
+    pan: res.pan,
+    zoomedIn: true,
   };
 }

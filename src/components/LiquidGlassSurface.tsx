@@ -24,8 +24,10 @@ import {
   removeLiquidGlassSvgFilter,
 } from '../lib/liquidGlass/specularHighlight';
 import {loadReadingSettings} from '../lib/mushafStore';
+import {subscribeReactiveGlassMotion} from '../lib/motionEngine';
 import {sharedOpticalCompositor} from '../lib/opticalWebGLCompositor';
 import type {PerformanceProfile} from '../lib/performanceProfile';
+import {getThemeRenderKey, mixHexColors} from '../types/mushaf';
 
 interface Props {
   performanceProfile?: PerformanceProfile;
@@ -96,6 +98,12 @@ export function LiquidGlassSurface({
   const effectiveTier: LiquidGlassTier = frostedTint ? 'frosted' : tier;
   const tierPreset = getLiquidGlassTierPreset(effectiveTier);
   const isFrostedSheet = effectiveTier === 'frosted';
+  const isCoarsePointer = useMemo(
+    () =>
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches),
+    []
+  );
 
   const savedSettings = isEnabled ? loadReadingSettings() : null;
   const resolvedSurfaceType: LiquidGlassSurfaceType =
@@ -117,14 +125,18 @@ export function LiquidGlassSurface({
   const resolvedSpecularSaturation =
     specularSaturation ?? savedSettings?.specularSaturation ?? tierPreset.specularSaturation;
 
-  const useSvgBackdropFilter = Boolean(
-    capabilities?.svgBackdropFilter && backdropMode !== 'mushaf'
-  );
+  // Route Mushaf-backed surfaces through the cross-browser WebGL Snell + Squircle Compositor
+  // when available (immune to Chromium backdrop-filter: url(#...) compositor drops over transformed/fixed layers).
+  // Use native CSS SVG backdrop-filter for DOM-backed controls (`backdropMode === 'dom'`) or non-WebGL environments.
   const useWebglFallback = Boolean(
-    !useSvgBackdropFilter &&
-      backdropMode !== 'dom' &&
+    backdropMode !== 'dom' &&
       backdrop?.enabled &&
       capabilities?.webglCompositor
+  );
+  const useSvgBackdropFilter = Boolean(
+    !useWebglFallback &&
+      capabilities?.svgBackdropFilter &&
+      backdropMode !== 'mushaf'
   );
 
   const measureBoxNow = useCallback((): BoxRect | null => {
@@ -197,11 +209,10 @@ export function LiquidGlassSurface({
     parent?.addEventListener('animationend', onSettled);
     window.addEventListener('resize', measureBox);
 
-    const midTimer = window.setTimeout(measureBox, 180);
-    const settleTimer = window.setTimeout(measureBox, 400);
+    // One-shot post-spring settle check (avoids per-frame DOM reflow during animations)
+    const settleTimer = window.setTimeout(measureBox, 420);
 
     return () => {
-      window.clearTimeout(midTimer);
       window.clearTimeout(settleTimer);
       ro.disconnect();
       parent?.removeEventListener('transitionend', onSettled);
@@ -335,10 +346,16 @@ export function LiquidGlassSurface({
   const scrollPhaseRef = useRef<number>(0);
   const pointerPhaseRef = useRef<number>(0);
   const audioPhaseRef = useRef<number>(0);
+  const motionPhaseRef = useRef<number>(0);
+  const motionEnergyRef = useRef<number>(0);
   const sweepPhaseRef = useRef<number>(0.45);
   const updateSweepPhase = useCallback(() => {
     sweepPhaseRef.current =
-      0.45 + scrollPhaseRef.current + pointerPhaseRef.current + audioPhaseRef.current;
+      0.45 +
+      scrollPhaseRef.current +
+      pointerPhaseRef.current +
+      audioPhaseRef.current +
+      motionPhaseRef.current;
   }, []);
   const renderParamsRef = useRef({
     effectiveTier,
@@ -363,7 +380,7 @@ export function LiquidGlassSurface({
     resolvedSurfaceType,
   };
 
-  const REFRACTION_FRAME_MS = 1000 / 16;
+  const REFRACTION_FRAME_MS = isCoarsePointer ? 1000 / 10 : 1000 / 16;
   const compositeRafRef = useRef<number | null>(null);
   const compositeTrailingTimerRef = useRef<number | null>(null);
   const lastCompositeTsRef = useRef<number>(0);
@@ -385,7 +402,15 @@ export function LiquidGlassSurface({
       }
 
       const rp = renderParamsRef.current;
-      const targetDpr = rp.effectiveTier === 'frosted' ? 0.5 : 0.72;
+      const energy = motionEnergyRef.current;
+      const targetDpr =
+        rp.effectiveTier === 'frosted'
+          ? isCoarsePointer
+            ? 0.32
+            : 0.48
+          : isCoarsePointer
+          ? 0.56
+          : 0.72;
       sharedOpticalCompositor.renderSurfaceToCanvas({
         targetCanvas,
         dpr: targetDpr,
@@ -394,14 +419,14 @@ export function LiquidGlassSurface({
         tier: rp.effectiveTier,
         isDark: rp.isDark,
         sweepPhase: sweepPhaseRef.current,
-        thickness: rp.resolvedThickness,
-        bezelWidth: rp.resolvedBezelWidth,
-        specularOpacity: rp.resolvedSpecularOpacity,
+        thickness: rp.resolvedThickness * (1 + energy * 0.24),
+        bezelWidth: rp.resolvedBezelWidth * (1 + energy * 0.14),
+        specularOpacity: Math.min(1, rp.resolvedSpecularOpacity + energy * 0.26),
         specularSaturation: rp.resolvedSpecularSaturation,
         surfaceType: rp.resolvedSurfaceType,
       });
     },
-    [isEnabled, useWebglFallback, backdrop, measureBoxNow]
+    [isEnabled, useWebglFallback, backdrop, measureBoxNow, isCoarsePointer]
   );
 
   const scheduleComposite = useCallback(
@@ -474,12 +499,12 @@ export function LiquidGlassSurface({
     return backdrop.subscribeOffset((offset) => {
       scrollPhaseRef.current = (offset.x + offset.y) * 0.0045;
       updateSweepPhase();
-      scheduleComposite(false);
+      scheduleComposite(true);
     });
   }, [isEnabled, useWebglFallback, backdrop, active, scheduleComposite, updateSweepPhase]);
 
   useEffect(() => {
-    if (!isEnabled || !useWebglFallback || !active) return;
+    if (!isEnabled || !useWebglFallback || !active || isFrostedSheet || isCoarsePointer) return;
 
     const onPointerMove = (e: PointerEvent) => {
       const b = boxRef.current;
@@ -497,7 +522,7 @@ export function LiquidGlassSurface({
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
     };
-  }, [isEnabled, useWebglFallback, active, scheduleComposite, updateSweepPhase]);
+  }, [isEnabled, useWebglFallback, active, isFrostedSheet, isCoarsePointer, scheduleComposite, updateSweepPhase]);
 
   useEffect(() => {
     if (!isEnabled || !useWebglFallback || !active) return;
@@ -511,6 +536,28 @@ export function LiquidGlassSurface({
       scheduleComposite(false);
     }
   }, [audioActivity, isEnabled, useWebglFallback, active, scheduleComposite, updateSweepPhase]);
+
+  useEffect(() => {
+    if (!isEnabled || !useWebglFallback || !active) return;
+    return subscribeReactiveGlassMotion((snap) => {
+      const nextPhase = snap.motionEnergy * 0.68 + snap.scrollProgress * 0.28;
+      const isActivelyMoving = snap.isDragging || snap.motionEnergy > 0.03;
+      if (
+        !isActivelyMoving &&
+        Math.abs(nextPhase - motionPhaseRef.current) < 0.012 &&
+        Math.abs(snap.motionEnergy - motionEnergyRef.current) < 0.02
+      ) {
+        return;
+      }
+      if (isFrostedSheet && !snap.isDragging) {
+        return;
+      }
+      motionPhaseRef.current = nextPhase;
+      motionEnergyRef.current = snap.motionEnergy;
+      updateSweepPhase();
+      scheduleComposite(snap.isDragging);
+    });
+  }, [isEnabled, useWebglFallback, active, isFrostedSheet, scheduleComposite, updateSweepPhase]);
 
   // Legacy SVG Scene Fallback ONLY when neither SVG backdrop-filter nor WebGL is supported
   const useLegacySvgMushafFallback = Boolean(
@@ -583,6 +630,7 @@ export function LiquidGlassSurface({
       <div
         ref={hostRef}
         aria-hidden="true"
+        data-motion-shell="true"
         data-lg-engine={svgFilterReady ? 'svg-backdrop-filter' : 'css-blur-warmup'}
         style={{
           borderRadius: 'inherit',
@@ -601,7 +649,7 @@ export function LiquidGlassSurface({
           }}
           className="absolute inset-0"
         />
-        {!svgFilterReady && cachedMaps?.specular.specularUrl && (
+        {cachedMaps?.specular.specularUrl && (
           <img
             src={cachedMaps.specular.specularUrl}
             alt=""
@@ -609,7 +657,7 @@ export function LiquidGlassSurface({
             style={{
               borderRadius: 'inherit',
               mixBlendMode: 'screen',
-              opacity: isDark ? 0.72 : 0.85,
+              opacity: isDark ? (isFrostedSheet ? 0.56 : 0.78) : isFrostedSheet ? 0.68 : 0.88,
             }}
             className="absolute inset-0 w-full h-full object-fill select-none"
           />
@@ -626,6 +674,7 @@ export function LiquidGlassSurface({
       <div
         ref={hostRef}
         aria-hidden="true"
+        data-motion-shell="true"
         data-lg-engine="webgl-snell"
         style={{
           borderRadius: 'inherit',
@@ -637,7 +686,11 @@ export function LiquidGlassSurface({
       >
         <canvas
           ref={canvasRef}
-          style={{borderRadius: 'inherit'}}
+          style={{
+            borderRadius: 'inherit',
+            transform: 'translateZ(0)',
+            contain: 'strict',
+          }}
           className="absolute inset-0 w-full h-full block"
         />
       </div>
@@ -663,6 +716,7 @@ export function LiquidGlassSurface({
     <div
       ref={hostRef}
       aria-hidden="true"
+      data-motion-shell="true"
       data-lg-engine={useLegacySvgMushafFallback ? 'svg-scene-fallback' : 'css-blur-specular'}
       style={{
         borderRadius: 'inherit',
@@ -698,14 +752,26 @@ export function LiquidGlassSurface({
 
               {isDark ? (
                 <radialGradient id={bgGradId} cx="50%" cy="42%" r="65%">
-                  <stop offset="0%" stopColor="#1D1C19" />
-                  <stop offset="58%" stopColor="#141412" />
-                  <stop offset="100%" stopColor="#0E0E0C" />
+                  <stop
+                    offset="0%"
+                    stopColor={mixHexColors(backdrop.theme.bg, '#FFFFFF', 0.04)}
+                  />
+                  <stop offset="58%" stopColor={backdrop.theme.bg} />
+                  <stop
+                    offset="100%"
+                    stopColor={mixHexColors(backdrop.theme.bg, '#000000', 0.25)}
+                  />
                 </radialGradient>
               ) : (
                 <linearGradient id={bgGradId} x1="0%" y1="0%" x2="0%" y2="100%">
-                  <stop offset="0%" stopColor="#FDF9EE" />
-                  <stop offset="100%" stopColor="#F8F1DF" />
+                  <stop
+                    offset="0%"
+                    stopColor={mixHexColors(backdrop.theme.bg, '#FFFFFF', 0.24)}
+                  />
+                  <stop
+                    offset="100%"
+                    stopColor={mixHexColors(backdrop.theme.bg, '#000000', 0.04)}
+                  />
                 </linearGradient>
               )}
 
@@ -753,7 +819,9 @@ export function LiquidGlassSurface({
                   {backdrop.slots.map((slot) => {
                     const edition = slot.payload.edition ?? 'madinah-clean';
                     const snapUrl =
-                      backdrop.snapshots[`${edition}:${slot.page}:${backdrop.theme.id}`];
+                      backdrop.snapshots[
+                        `${edition}:${slot.page}:${getThemeRenderKey(backdrop.theme)}`
+                      ];
                     if (!snapUrl) return null;
                     return (
                       <image

@@ -6,7 +6,12 @@ import {
   parseViewBox,
 } from '../lib/polygonUtils';
 import type {PerformanceProfile} from '../lib/performanceProfile';
-import type {MushafPagePayload, MushafThemeConfig} from '../types/mushaf';
+import {
+  hexToRgb,
+  mixHexColors,
+  type MushafPagePayload,
+  type MushafThemeConfig,
+} from '../types/mushaf';
 
 interface Props {
   payload: MushafPagePayload;
@@ -60,19 +65,35 @@ export function AyahGlassHighlightOverlay({
     };
   }, [payload, surahNumber, ayahNumber]);
 
+  const isCustomHighlight = Boolean(theme.renderKey?.startsWith('custom-'));
+  const customRgb = useMemo(() => hexToRgb(theme.highlight), [theme.highlight]);
+  const customSecondaryRgb = useMemo(
+    () =>
+      hexToRgb(
+        mixHexColors(theme.highlight, theme.isDark ? '#FFFFFF' : '#000000', 0.24)
+      ),
+    [theme.highlight, theme.isDark]
+  );
+
   useEffect(() => {
     if (!geometry || isLightMode) return;
 
     const unsub = subscribeLivingGlass((snap) => {
       const c1 = snap.isError
         ? 'rgb(239, 68, 68)'
-        : `rgb(${snap.c1.r}, ${snap.c1.g}, ${snap.c1.b})`;
+        : isCustomHighlight
+          ? `rgb(${customRgb.r}, ${customRgb.g}, ${customRgb.b})`
+          : `rgb(${snap.c1.r}, ${snap.c1.g}, ${snap.c1.b})`;
       const c2 = snap.isError
         ? 'rgb(244, 63, 94)'
-        : `rgb(${snap.c2.r}, ${snap.c2.g}, ${snap.c2.b})`;
+        : isCustomHighlight
+          ? `rgb(${customSecondaryRgb.r}, ${customSecondaryRgb.g}, ${customSecondaryRgb.b})`
+          : `rgb(${snap.c2.r}, ${snap.c2.g}, ${snap.c2.b})`;
       const c3 = snap.isError
         ? 'rgb(251, 113, 133)'
-        : `rgb(${snap.c3.r}, ${snap.c3.g}, ${snap.c3.b})`;
+        : isCustomHighlight
+          ? `rgb(${customRgb.r}, ${customRgb.g}, ${customRgb.b})`
+          : `rgb(${snap.c3.r}, ${snap.c3.g}, ${snap.c3.b})`;
 
       fillStop1Ref.current?.setAttribute('stop-color', c1);
       fillStop2Ref.current?.setAttribute('stop-color', c2);
@@ -81,16 +102,20 @@ export function AyahGlassHighlightOverlay({
       rimEndRef.current?.setAttribute('stop-color', c2);
     });
     return unsub;
-  }, [geometry, isLightMode]);
+  }, [geometry, isLightMode, isCustomHighlight, customRgb, customSecondaryRgb]);
 
   if (!geometry) return null;
 
-  const staticFill = theme.isDark
-    ? 'rgba(255, 255, 255, 0.085)'
-    : 'rgba(28, 24, 18, 0.055)';
-  const staticStroke = theme.isDark
-    ? 'rgba(255, 255, 255, 0.24)'
-    : 'rgba(28, 24, 18, 0.20)';
+  const staticFill = isCustomHighlight
+    ? `rgba(${customRgb.r}, ${customRgb.g}, ${customRgb.b}, ${theme.isDark ? 0.16 : 0.14})`
+    : theme.isDark
+      ? 'rgba(255, 255, 255, 0.085)'
+      : 'rgba(28, 24, 18, 0.055)';
+  const staticStroke = isCustomHighlight
+    ? `rgba(${customRgb.r}, ${customRgb.g}, ${customRgb.b}, ${theme.isDark ? 0.56 : 0.48})`
+    : theme.isDark
+      ? 'rgba(255, 255, 255, 0.24)'
+      : 'rgba(28, 24, 18, 0.20)';
 
   return (
     <svg

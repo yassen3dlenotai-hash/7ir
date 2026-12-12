@@ -88,7 +88,9 @@ export function getOrGenerateDisplacementMap(
   // Prevent UV over-displacement outside bezel bounds
   maxDisp = Math.min(maxDisp, Math.max(6, qBezel * 0.95));
 
-  const maxDim = 144;
+  const area = qW * qH;
+  // Reduce Liquid Glass displacement resolution as surface size increases for silky-smooth performance (anti-lag)
+  const maxDim = area > 250000 ? 48 : area > 120000 ? 64 : area > 45000 ? 96 : 144;
   const aspect = qW / Math.max(1, qH);
   let cw = maxDim;
   let ch = maxDim;

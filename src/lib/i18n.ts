@@ -39,6 +39,47 @@ export interface AppStrings {
   ayahActions: {
     saveBookmark: string;
     tafsirLabel: string;
+    copyAyah: string;
+    copiedToast: string;
+    reciteFromHere: string;
+    reciteStartedToast: string;
+    shareAyah: string;
+    copyErrorToast: string;
+  };
+  quickSettings: {
+    title: string;
+    allSettingsBtn: string;
+    displayModeLabel: string;
+    themeLabel: string;
+    zoomLabel: string;
+    nightDimLabel: string;
+    openPopoverAria: string;
+    adaptiveZoomLabel: string;
+    adaptiveZoomDesc: string;
+    adaptiveZoomActiveBadge: string;
+  };
+  readingProgress: {
+    title: string;
+    juzLabel: string;
+    hizbLabel: string;
+    pageProgress: string;
+    quickJumpPlaceholder: string;
+    jumpBtn: string;
+    saveSpotBtn: string;
+    khatmahTodayLabel: string;
+    khatmahDoneLabel: string;
+    completeTodayBtn: string;
+    setupKhatmahBtn: string;
+  };
+  reciteCapsule: {
+    listening: string;
+    connecting: string;
+    loading: string;
+    error: string;
+    restartBtn: string;
+    stopBtn: string;
+    expandAria: string;
+    collapseAria: string;
   };
   tafsir: {
     surahPrefix: string;
@@ -51,6 +92,8 @@ export interface AppStrings {
     errorArabic: string;
     errorForeign: string;
     tafsirTitle: string;
+    wordMeaningsTab: string;
+    wordMeaningsSource: string;
     translationPrefix: string;
   };
   search: {
@@ -119,6 +162,8 @@ export interface AppStrings {
     tasmeeRevealNextBtn: string;
     tasmeeEndBtn: string;
     tasmeeAllSurahLabel: string;
+    swipeOpenBtn: string;
+    swipeDeleteBtn: string;
   };
   autoscroll: {
     pauseAria: string;
@@ -133,6 +178,10 @@ export interface AppStrings {
     themeDarkSub: string;
     themeLightLabel: string;
     themeLightSub: string;
+    themeMintLabel: string;
+    themeMintSub: string;
+    themeSkyLabel: string;
+    themeSkySub: string;
     focusedNight: string;
     enabled: string;
     disabled: string;
@@ -192,6 +241,28 @@ export interface AppStrings {
     advTafsirLangRow: string;
     clearOfflineAria: string;
     downloadingPageHint: string;
+    customizeColorsBtn: string;
+    customizeColorsSub: string;
+    expandSheetAria: string;
+    collapseSheetAria: string;
+  };
+  colorModal: {
+    title: string;
+    subtitle: string;
+    closeAria: string;
+    previewLabel: string;
+    previewSampleVerse: string;
+    previewSurahMeta: string;
+    paperSection: string;
+    inkSection: string;
+    highlightSection: string;
+    customColorLabel: string;
+    contrastGood: string;
+    contrastLow: string;
+    autoFixContrastBtn: string;
+    resetDefaultBtn: string;
+    doneBtn: string;
+    enabledBadge: string;
   };
   onboarding: {
     stepTag: string;
@@ -250,6 +321,47 @@ const EN_STRINGS: AppStrings = {
   ayahActions: {
     saveBookmark: 'Save reading position',
     tafsirLabel: 'Tafsir & Translation',
+    copyAyah: 'Copy Ayah',
+    copiedToast: 'Ayah copied',
+    reciteFromHere: 'Recite from here',
+    reciteStartedToast: 'Recitation tracking anchored to Ayah',
+    shareAyah: 'Share Ayah',
+    copyErrorToast: 'Could not copy Ayah text right now',
+  },
+  quickSettings: {
+    title: 'Quick Settings',
+    allSettingsBtn: 'All Settings',
+    displayModeLabel: 'Reading Mode',
+    themeLabel: 'Theme',
+    zoomLabel: 'Zoom',
+    nightDimLabel: 'Focused Night',
+    openPopoverAria: 'Quick settings popover',
+    adaptiveZoomLabel: 'Adaptive Zoom',
+    adaptiveZoomDesc: 'Vector calligraphy reflow without page-turn animation',
+    adaptiveZoomActiveBadge: 'Reflow On',
+  },
+  readingProgress: {
+    title: 'Reading Progress',
+    juzLabel: 'Juz',
+    hizbLabel: 'Hizb',
+    pageProgress: 'Mushaf Completion',
+    quickJumpPlaceholder: 'Page 1–604',
+    jumpBtn: 'Go',
+    saveSpotBtn: 'Save Position',
+    khatmahTodayLabel: "Today's Khatmah Wird",
+    khatmahDoneLabel: "Today's wird completed",
+    completeTodayBtn: 'Mark Done',
+    setupKhatmahBtn: 'Khatmah Plan',
+  },
+  reciteCapsule: {
+    listening: 'Listening to recitation',
+    connecting: 'Connecting microphone...',
+    loading: 'Loading model',
+    error: 'Microphone error',
+    restartBtn: 'Retry',
+    stopBtn: 'Stop',
+    expandAria: 'Expand recite controls',
+    collapseAria: 'Minimize recite controls',
   },
   tafsir: {
     surahPrefix: 'Surah',
@@ -262,6 +374,8 @@ const EN_STRINGS: AppStrings = {
     errorArabic: 'Could not load Tafsir.',
     errorForeign: 'Could not load translation.',
     tafsirTitle: 'Al-Tafsir Al-Muyassar',
+    wordMeaningsTab: 'Word Meanings',
+    wordMeaningsSource: 'Al-Muyassar fi Gharib Al-Quran',
     translationPrefix: 'Translation',
   },
   search: {
@@ -330,6 +444,8 @@ const EN_STRINGS: AppStrings = {
     tasmeeRevealNextBtn: 'Reveal next',
     tasmeeEndBtn: 'Finish',
     tasmeeAllSurahLabel: 'Full Surah',
+    swipeOpenBtn: 'Open',
+    swipeDeleteBtn: 'Delete',
   },
   autoscroll: {
     pauseAria: 'Pause auto-scroll',
@@ -344,6 +460,10 @@ const EN_STRINGS: AppStrings = {
     themeDarkSub: 'Charcoal & warm ivory ink',
     themeLightLabel: 'Classic Daylight',
     themeLightSub: 'Madinah Mushaf paper',
+    themeMintLabel: 'Soft Mint',
+    themeMintSub: 'Restful pastel green paper',
+    themeSkyLabel: 'Soft Sky',
+    themeSkySub: 'Calm pastel sky paper',
     focusedNight: 'Focused Night Dimming',
     enabled: 'Active',
     disabled: 'Off',
@@ -403,6 +523,28 @@ const EN_STRINGS: AppStrings = {
     advTafsirLangRow: 'Tafsir & Translation Language',
     clearOfflineAria: 'Clear offline Mushaf data',
     downloadingPageHint: 'Downloading & saving page',
+    customizeColorsBtn: 'Personalize Paper, Ink & Highlights',
+    customizeColorsSub: 'Customize parchment, calligraphy ink & Ayah highlight colors',
+    expandSheetAria: 'Expand panel',
+    collapseSheetAria: 'Compact panel',
+  },
+  colorModal: {
+    title: 'Personalize Mushaf Colors',
+    subtitle: 'Craft your ideal parchment paper, calligraphy ink, and Ayah highlight palette',
+    closeAria: 'Close color customizer',
+    previewLabel: 'Live Mushaf Preview',
+    previewSampleVerse: '﴿ٱللَّهُ لَا إِلَـٰهَ إِلَّا هُوَ ٱلْحَيُّ ٱلْقَيُّومُ﴾',
+    previewSurahMeta: 'Al-Baqarah · Ayah 255',
+    paperSection: '1. Mushaf Paper Parchment',
+    inkSection: '2. Calligraphy Ink Theme',
+    highlightSection: '3. Ayah & Word Highlight Color',
+    customColorLabel: 'Custom',
+    contrastGood: 'Readable contrast',
+    contrastLow: 'Low contrast (< 4.5:1)',
+    autoFixContrastBtn: 'Auto-fix contrast',
+    resetDefaultBtn: 'Reset to Theme Default',
+    doneBtn: 'Apply & Done',
+    enabledBadge: 'Custom',
   },
   onboarding: {
     stepTag: 'Step 1',
@@ -461,6 +603,47 @@ const AR_STRINGS: AppStrings = {
   ayahActions: {
     saveBookmark: 'حفظ موضع التقدم',
     tafsirLabel: 'التفسير الميسر',
+    copyAyah: 'نسخ الآية',
+    copiedToast: 'تم نسخ الآية الكريمة',
+    reciteFromHere: 'بدء التتبع من هنا',
+    reciteStartedToast: 'بدأت متابعة التلاوة من الآية',
+    shareAyah: 'مشاركة الآية',
+    copyErrorToast: 'تعذر نسخ نص الآية حالياً',
+  },
+  quickSettings: {
+    title: 'ضبط سريع',
+    allSettingsBtn: 'كافة الإعدادات',
+    displayModeLabel: 'وضع العرض',
+    themeLabel: 'الخلفية',
+    zoomLabel: 'التكبير',
+    nightDimLabel: 'التعتيم الليلي',
+    openPopoverAria: 'قائمة الضبط السريع',
+    adaptiveZoomLabel: 'التكبير المتكيف',
+    adaptiveZoomDesc: 'تكبير الكلمات الأصلية وإعادة توزيع الأسطر دون تقليب الصفحات',
+    adaptiveZoomActiveBadge: 'إعادة توزيع تلقائية',
+  },
+  readingProgress: {
+    title: 'تقدم القراءة والانتقال',
+    juzLabel: 'الجزء',
+    hizbLabel: 'الحزب',
+    pageProgress: 'تقدم الختمة بالمصحف',
+    quickJumpPlaceholder: 'صفحة ١–٦٠٤',
+    jumpBtn: 'انتقال',
+    saveSpotBtn: 'حفظ الموضع',
+    khatmahTodayLabel: 'ورد التختيم اليومي',
+    khatmahDoneLabel: 'تم إتمام ورد اليوم',
+    completeTodayBtn: 'إتمام الورد',
+    setupKhatmahBtn: 'خطة التختيم',
+  },
+  reciteCapsule: {
+    listening: 'متابعة التلاوة نشطة',
+    connecting: 'جاري تهيئة الميكروفون...',
+    loading: 'تحميل النموذج الصوتي',
+    error: 'تعذر تشغيل الميكروفون',
+    restartBtn: 'إعادة',
+    stopBtn: 'إيقاف',
+    expandAria: 'توسيع شريط التلاوة',
+    collapseAria: 'تصغير شريط التلاوة',
   },
   tafsir: {
     surahPrefix: 'سورة',
@@ -473,6 +656,8 @@ const AR_STRINGS: AppStrings = {
     errorArabic: 'تعذر تحميل التفسير الميسر.',
     errorForeign: 'تعذر تحميل الترجمة المعتمدة للآية.',
     tafsirTitle: 'التفسير الميسر',
+    wordMeaningsTab: 'معاني الكلمات',
+    wordMeaningsSource: 'الميسر في غريب القرآن الكريم',
     translationPrefix: 'الترجمة المعتمدة',
   },
   search: {
@@ -541,6 +726,8 @@ const AR_STRINGS: AppStrings = {
     tasmeeRevealNextBtn: 'كشف التالي',
     tasmeeEndBtn: 'إنهاء',
     tasmeeAllSurahLabel: 'كامل السورة',
+    swipeOpenBtn: 'انتقال',
+    swipeDeleteBtn: 'حذف',
   },
   autoscroll: {
     pauseAria: 'إيقاف التمرير التلقائي',
@@ -555,6 +742,10 @@ const AR_STRINGS: AppStrings = {
     themeDarkSub: 'فحم عتيق وعاجي مرجعي',
     themeLightLabel: 'النهاري الكلاسيكي',
     themeLightSub: 'مصحف المدينة المنورة الأصلي',
+    themeMintLabel: 'أخضر نعناعي هادئ',
+    themeMintSub: 'خلفية خضراء لطيفة للعين',
+    themeSkyLabel: 'أزرق سماوي هادئ',
+    themeSkySub: 'خلفية سماوية صافية للقراءة',
     focusedNight: 'التعتيم الليلي المركّز',
     enabled: 'مُفعّل',
     disabled: 'متوقف',
@@ -614,6 +805,28 @@ const AR_STRINGS: AppStrings = {
     advTafsirLangRow: 'لغة التفسير والترجمة',
     clearOfflineAria: 'حذف البيانات المحفوظة',
     downloadingPageHint: 'جاري تنزيل وحفظ الصفحة',
+    customizeColorsBtn: 'تخصيص ألوان الورق والحبر والتظليل',
+    customizeColorsSub: 'اختر لون ورق المصحف، حبر الخط، ولون تحديد الآيات والكلمات',
+    expandSheetAria: 'توسيع القائمة',
+    collapseSheetAria: 'تصغير القائمة',
+  },
+  colorModal: {
+    title: 'تخصيص ألوان المصحف',
+    subtitle: 'اضبط لون ورق المصحف ولون الحبر ولون التظليل بذوقك',
+    closeAria: 'إغلاق نافذة الألوان',
+    previewLabel: 'معاينة حية للمصحف',
+    previewSampleVerse: '﴿ٱللَّهُ لَا إِلَـٰهَ إِلَّا هُوَ ٱلْحَيُّ ٱلْقَيُّومُ﴾',
+    previewSurahMeta: 'سورة البقرة · الآية ٢٥٥',
+    paperSection: '١. لون ورق المصحف',
+    inkSection: '٢. لون حبر الخط',
+    highlightSection: '٣. لون تحديد الآية والكلمة',
+    customColorLabel: 'مخصص',
+    contrastGood: 'تباين مريح للقراءة',
+    contrastLow: 'تباين ضعيف (< ٤.٥:١)',
+    autoFixContrastBtn: 'تصحيح التباين تلقائياً',
+    resetDefaultBtn: 'استعادة ألوان الثيم',
+    doneBtn: 'تطبيق وإغلاق',
+    enabledBadge: 'مخصص',
   },
   onboarding: {
     stepTag: 'الخطوة ١',
@@ -666,9 +879,14 @@ function mergeLocale(
     nativeName,
     englishName,
     dock: {...EN_STRINGS.dock, ...overrides.dock},
+    ayahActions: EN_STRINGS.ayahActions,
+    quickSettings: EN_STRINGS.quickSettings,
+    readingProgress: EN_STRINGS.readingProgress,
+    reciteCapsule: EN_STRINGS.reciteCapsule,
     settings: {...EN_STRINGS.settings, ...overrides.settings},
     search: {...EN_STRINGS.search, ...overrides.search},
     bookmarks: {...EN_STRINGS.bookmarks, ...overrides.bookmarks},
+    colorModal: EN_STRINGS.colorModal,
     onboarding: {
       ...EN_STRINGS.onboarding,
       ...overrides.onboarding,

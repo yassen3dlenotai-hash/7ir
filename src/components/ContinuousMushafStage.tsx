@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import {useMotionEngine} from '../contexts/MotionEngineContext';
 import {useMushafBackdrop} from '../contexts/MushafBackdropContext';
 import {
   computeContinuousSlotMetrics,
@@ -17,6 +18,8 @@ import {
   resolveVisiblePageFromScrollTop,
 } from '../lib/continuousScrollMath';
 import {LONG_PRESS_DURATION_MS, TAP_MOVE_TOLERANCE_PX} from '../lib/gestureEngine';
+import {publishScrollProgress, subscribeScrollProgress} from '../lib/motionEngine';
+import {getAppStrings, type AppStrings} from '../lib/i18n';
 import type {MushafWordBox, PageWordLayout} from '../lib/mushafWordLayout';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import {
@@ -31,8 +34,11 @@ import {
   type ReadingPosition,
 } from '../lib/readingPosition';
 import {
+  clampZoom,
   computeBasePageLayout,
   DEFAULT_READING_INSETS,
+  DOUBLE_TAP_RESET_THRESHOLD,
+  DOUBLE_TAP_ZOOM_LEVEL,
   type ViewportSize,
 } from '../lib/zoomMath';
 import {
@@ -70,13 +76,18 @@ interface Props {
   activeAyahKey?: string;
   trackedWord?: MushafWordBox | null;
   trackedGlideDurationMs?: number;
+  strings?: AppStrings;
   stepHandlerRef: React.MutableRefObject<((deltaPx: number) => boolean) | null>;
   fetchPage: (page: number) => Promise<MushafPagePayload>;
   onReadingPositionChange: (pos: ReadingPosition) => void;
   onQuickTap: (ayah?: RawAyahEntry | null) => void;
+  onZoomChange?: (zoom: number) => void;
   onLongPressAyah: (page: number, ayah: RawAyahEntry) => void;
   onSaveBookmark: (page: number, ayah: RawAyahEntry) => void;
   onOpenTafsir: (page: number, ayah: RawAyahEntry) => void;
+  onCopyAyah?: (page: number, ayah: RawAyahEntry) => void;
+  onReciteFromAyah?: (page: number, ayah: RawAyahEntry) => void;
+  onShareAyah?: (page: number, ayah: RawAyahEntry) => void;
 }
 
 const EMPTY_STRING_SET = new Set<string>();
@@ -105,16 +116,23 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
   activeAyahKey,
   trackedWord = null,
   trackedGlideDurationMs = 145,
+  strings = getAppStrings('ar'),
   stepHandlerRef,
   fetchPage,
   onReadingPositionChange,
   onQuickTap,
+  onZoomChange,
   onLongPressAyah,
   onSaveBookmark,
   onOpenTafsir,
+  onCopyAyah,
+  onReciteFromAyah,
+  onShareAyah,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollProgressBarRef = useRef<HTMLDivElement | null>(null);
   const backdrop = useMushafBackdrop();
+  const {isMotionEnabled} = useMotionEngine();
   const [viewport, setViewport] = useState<ViewportSize>(() => ({
     width: typeof window !== 'undefined' ? window.innerWidth : 390,
     height: typeof window !== 'undefined' ? window.innerHeight : 844,
@@ -139,7 +157,10 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
   const preciseScrollRef = useRef<number>(0);
   const initializedRef = useRef<boolean>(false);
   const prevStrideRef = useRef<number>(metrics.stride);
+  const pendingFocalScrollRef = useRef<{scrollLeft: number; scrollTop: number} | null>(null);
   const activePageRef = useRef<number>(activePage);
+  const viewportRef = useRef<ViewportSize>(viewport);
+  const baseLayoutRef = useRef(baseLayout);
   const viewportHeightRef = useRef<number>(viewport.height);
   const strideRef = useRef<number>(metrics.stride);
   const loadedPagesRef = useRef<Record<number, MushafPagePayload>>(loadedPages);
@@ -148,6 +169,8 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
   const lastEmitTsRef = useRef<number>(0);
 
   activePageRef.current = activePage;
+  viewportRef.current = viewport;
+  baseLayoutRef.current = baseLayout;
   viewportHeightRef.current = viewport.height;
   strideRef.current = metrics.stride;
   loadedPagesRef.current = loadedPages;
@@ -229,18 +252,26 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
     commitReadingPositionFromScrollTop(startY, true);
   }, [initialPage, initialIntraPageRatio, metrics.stride, commitReadingPositionFromScrollTop]);
 
-  // Preserve reading position when zoom or viewport stride changes
+  // Preserve reading position (or exact pinch/cursor focal point) when zoom or viewport stride changes
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || !initializedRef.current) return;
     if (Math.abs(prevStrideRef.current - metrics.stride) < 0.5) return;
 
-    const nextTop = reprojectScrollTopOnZoomChange({
-      oldScrollTop: preciseScrollRef.current,
-      oldStride: prevStrideRef.current,
-      newStride: metrics.stride,
-    });
+    const pendingFocal = pendingFocalScrollRef.current;
+    pendingFocalScrollRef.current = null;
+
+    const nextTop = pendingFocal
+      ? Math.max(0, pendingFocal.scrollTop)
+      : reprojectScrollTopOnZoomChange({
+          oldScrollTop: preciseScrollRef.current,
+          oldStride: prevStrideRef.current,
+          newStride: metrics.stride,
+        });
     el.scrollTop = nextTop;
+    if (pendingFocal) {
+      el.scrollLeft = Math.max(0, pendingFocal.scrollLeft);
+    }
     preciseScrollRef.current = nextTop;
     prevStrideRef.current = metrics.stride;
     commitReadingPositionFromScrollTop(nextTop, true);
@@ -307,6 +338,7 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
       if (backdrop?.enabled) {
         backdrop.setLiveOffset({x: -el.scrollLeft, y: -nextTop});
       }
+      publishScrollProgress('mushaf-continuous', nextTop, maxScroll);
       if (contextMenuOpenRef.current) {
         setMenuScrollOffset({top: nextTop, left: el.scrollLeft});
       }
@@ -329,11 +361,27 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
     if (backdrop?.enabled) {
       backdrop.setLiveOffset({x: -el.scrollLeft, y: -currentTop});
     }
+    publishScrollProgress(
+      'mushaf-continuous',
+      currentTop,
+      Math.max(1, el.scrollHeight - el.clientHeight)
+    );
     if (contextMenuOpenRef.current) {
       setMenuScrollOffset({top: currentTop, left: el.scrollLeft});
     }
     commitReadingPositionFromScrollTop(currentTop, false);
   }, [commitReadingPositionFromScrollTop, backdrop]);
+
+  // Drive calm GPU scroll-progress hairline in Strong Mode without React re-renders
+  useEffect(() => {
+    if (!isMotionEnabled || performanceProfile === 'light') return;
+    return subscribeScrollProgress('mushaf-continuous', (progress) => {
+      const bar = scrollProgressBarRef.current;
+      if (!bar) return;
+      const clamped = Math.max(0.005, Math.min(1, progress));
+      bar.style.transform = `scaleX(${clamped.toFixed(4)})`;
+    });
+  }, [isMotionEnabled, performanceProfile]);
 
   const visiblePages = useMemo(() => computeVisiblePageWindow(activePage, 3, 4), [activePage]);
 
@@ -449,8 +497,176 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
 
   const onLongPressAyahRef = useRef(onLongPressAyah);
   const onQuickTapRef = useRef(onQuickTap);
+  const onZoomChangeRef = useRef(onZoomChange);
+  const zoomValRef = useRef(zoom);
+  const pendingSingleTapTimerRef = useRef<number | null>(null);
+  const lastQuickTapRef = useRef<{time: number; x: number; y: number} | null>(null);
   onLongPressAyahRef.current = onLongPressAyah;
   onQuickTapRef.current = onQuickTap;
+  onZoomChangeRef.current = onZoomChange;
+  zoomValRef.current = zoom;
+
+  useEffect(() => {
+    return () => {
+      if (pendingSingleTapTimerRef.current !== null) {
+        window.clearTimeout(pendingSingleTapTimerRef.current);
+      }
+    };
+  }, []);
+
+  const pinchRef = useRef<{
+    active: boolean;
+    lastDist: number;
+    lastMidX: number;
+    lastMidY: number;
+    lastEndedAt: number;
+  }>({
+    active: false,
+    lastDist: 0,
+    lastMidX: 0,
+    lastMidY: 0,
+    lastEndedAt: 0,
+  });
+
+  const applyFocalZoom = useCallback(
+    (
+      targetZoom: number,
+      focalX: number,
+      focalY: number,
+      panDeltaX = 0,
+      panDeltaY = 0
+    ) => {
+      const el = scrollRef.current;
+      if (!el || !onZoomChangeRef.current) return;
+
+      const oldZoom = zoomValRef.current;
+      const clampedNewZoom = clampZoom(targetZoom);
+      const vp = viewportRef.current;
+      const base = baseLayoutRef.current;
+
+      if (Math.abs(clampedNewZoom - oldZoom) < 0.002) {
+        if (Math.abs(panDeltaX) > 0.2 || Math.abs(panDeltaY) > 0.2) {
+          el.scrollLeft = Math.max(0, el.scrollLeft - panDeltaX);
+          el.scrollTop = Math.max(0, el.scrollTop - panDeltaY);
+        }
+        return;
+      }
+
+      const oldMetrics = computeContinuousSlotMetrics(base, oldZoom);
+      const newMetrics = computeContinuousSlotMetrics(base, clampedNewZoom);
+      const oldContainerW = Math.max(vp.width, oldMetrics.slotWidth);
+      const newContainerW = Math.max(vp.width, newMetrics.slotWidth);
+
+      const worldX = el.scrollLeft - panDeltaX + focalX - oldContainerW / 2;
+      const ratio = clampedNewZoom / Math.max(0.1, oldZoom);
+      const maxScrollLeft = Math.max(0, newContainerW - vp.width);
+      const nextScrollLeft = Math.max(
+        0,
+        Math.min(maxScrollLeft, worldX * ratio + newContainerW / 2 - focalX)
+      );
+
+      const worldY = Math.max(0, el.scrollTop - panDeltaY + focalY);
+      const strideRatio = newMetrics.stride / Math.max(1, oldMetrics.stride);
+      const nextScrollTop = Math.max(0, worldY * strideRatio - focalY);
+
+      pendingFocalScrollRef.current = {
+        scrollLeft: nextScrollLeft,
+        scrollTop: nextScrollTop,
+      };
+      onZoomChangeRef.current(clampedNewZoom);
+    },
+    []
+  );
+
+  // Two-finger pinch-to-zoom & Ctrl/Trackpad wheel zoom in Vertical Continuous Mode
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+
+    const getTouchPair = (touches: TouchList) => {
+      const t1 = touches[0];
+      const t2 = touches[1];
+      const rect = el.getBoundingClientRect();
+      return {
+        dist: Math.max(1, Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY)),
+        midX: (t1.clientX + t2.clientX) / 2 - rect.left,
+        midY: (t1.clientY + t2.clientY) / 2 - rect.top,
+      };
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length < 2) return;
+      e.preventDefault();
+      clearTimer();
+      pressRef.current.pointerId = null;
+      if (pendingSingleTapTimerRef.current !== null) {
+        window.clearTimeout(pendingSingleTapTimerRef.current);
+        pendingSingleTapTimerRef.current = null;
+      }
+      lastQuickTapRef.current = null;
+      const pair = getTouchPair(e.touches);
+      pinchRef.current = {
+        active: true,
+        lastDist: pair.dist,
+        lastMidX: pair.midX,
+        lastMidY: pair.midY,
+        lastEndedAt: pinchRef.current.lastEndedAt,
+      };
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!pinchRef.current.active || e.touches.length < 2) return;
+      e.preventDefault();
+      const pair = getTouchPair(e.touches);
+      const scaleDelta = pair.dist / Math.max(1, pinchRef.current.lastDist);
+      const panDx = pair.midX - pinchRef.current.lastMidX;
+      const panDy = pair.midY - pinchRef.current.lastMidY;
+
+      pinchRef.current.lastDist = pair.dist;
+      pinchRef.current.lastMidX = pair.midX;
+      pinchRef.current.lastMidY = pair.midY;
+
+      applyFocalZoom(
+        zoomValRef.current * scaleDelta,
+        pair.midX,
+        pair.midY,
+        panDx,
+        panDy
+      );
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (pinchRef.current.active && e.touches.length < 2) {
+        pinchRef.current.active = false;
+        pinchRef.current.lastEndedAt = performance.now();
+        pressRef.current.pointerId = null;
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const cursorX = e.clientX - rect.left;
+      const cursorY = e.clientY - rect.top;
+      const deltaFactor = Math.exp(-e.deltaY * 0.0022);
+      applyFocalZoom(zoomValRef.current * deltaFactor, cursorX, cursorY);
+    };
+
+    el.addEventListener('touchstart', onTouchStart, {passive: false});
+    el.addEventListener('touchmove', onTouchMove, {passive: false});
+    el.addEventListener('touchend', onTouchEnd, {passive: true});
+    el.addEventListener('touchcancel', onTouchEnd, {passive: true});
+    el.addEventListener('wheel', onWheel, {passive: false});
+
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+      el.removeEventListener('wheel', onWheel);
+    };
+  }, [applyFocalZoom, clearTimer]);
 
   const handlePagePointerDown = useCallback(
     (
@@ -458,7 +674,11 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
       pageNumber: number,
       pagePayload: MushafPagePayload | undefined
     ) => {
-      if ((e.target as Element | null)?.closest('[data-ayah-menu="true"]')) {
+      if (
+        pinchRef.current.active ||
+        performance.now() - pinchRef.current.lastEndedAt < 220 ||
+        (e.target as Element | null)?.closest('[data-ayah-menu="true"]')
+      ) {
         return;
       }
       clearTimer();
@@ -512,17 +732,55 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (pressRef.current.pointerId !== e.pointerId) return;
       clearTimer();
-      const {longPressFired, startX, startY, startTime} = pressRef.current;
+      const {longPressFired, startX, startY, startTime, ayah} = pressRef.current;
       pressRef.current.pointerId = null;
-      if (longPressFired) return;
+      if (
+        longPressFired ||
+        pinchRef.current.active ||
+        performance.now() - pinchRef.current.lastEndedAt < 220
+      ) {
+        return;
+      }
 
       const dist = Math.hypot(e.clientX - startX, e.clientY - startY);
       const elapsed = performance.now() - startTime;
       if (dist <= TAP_MOVE_TOLERANCE_PX && elapsed < LONG_PRESS_DURATION_MS) {
-        onQuickTapRef.current(pressRef.current.ayah);
+        const nowMs = performance.now();
+        const prevTap = lastQuickTapRef.current;
+        const isDoubleTap =
+          prevTap !== null &&
+          nowMs - prevTap.time <= 280 &&
+          Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) <= 28;
+
+        if (isDoubleTap && onZoomChangeRef.current) {
+          if (pendingSingleTapTimerRef.current !== null) {
+            window.clearTimeout(pendingSingleTapTimerRef.current);
+            pendingSingleTapTimerRef.current = null;
+          }
+          lastQuickTapRef.current = null;
+          const el = scrollRef.current;
+          const rect = el?.getBoundingClientRect();
+          const focalX = rect ? e.clientX - rect.left : viewportRef.current.width * 0.5;
+          const focalY = rect ? e.clientY - rect.top : viewportRef.current.height * 0.5;
+          const nextZoom =
+            zoomValRef.current > DOUBLE_TAP_RESET_THRESHOLD ? 1.0 : DOUBLE_TAP_ZOOM_LEVEL;
+          applyFocalZoom(nextZoom, focalX, focalY);
+          return;
+        }
+
+        lastQuickTapRef.current = {time: nowMs, x: e.clientX, y: e.clientY};
+        if (pendingSingleTapTimerRef.current !== null) {
+          window.clearTimeout(pendingSingleTapTimerRef.current);
+        }
+        pendingSingleTapTimerRef.current = window.setTimeout(() => {
+          pendingSingleTapTimerRef.current = null;
+          onQuickTapRef.current(ayah);
+        }, 250);
+      } else {
+        lastQuickTapRef.current = null;
       }
     },
-    [clearTimer]
+    [clearTimer, applyFocalZoom]
   );
 
   const isCleanEdition = true;
@@ -565,6 +823,8 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
       bottomYPx: box.bottomYPx,
       viewportWidth: viewport.width,
       viewportHeight: viewport.height,
+      menuWidth: 136,
+      menuHeight: 46,
     });
   }, [
     contextMenuTarget,
@@ -580,6 +840,23 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
 
   return (
     <div className="relative w-full h-full overflow-hidden">
+      {isMotionEnabled && performanceProfile !== 'light' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed top-0 inset-x-0 z-20 h-[2px] overflow-hidden opacity-35"
+        >
+          <div
+            ref={scrollProgressBarRef}
+            style={{
+              backgroundColor: theme.ornament,
+              transformOrigin: '100% 50%',
+              transform: 'scaleX(0.005)',
+              willChange: 'transform',
+            }}
+            className="w-full h-full"
+          />
+        </div>
+      )}
       <div
         ref={scrollRef}
         dir="ltr"
@@ -651,11 +928,17 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
               yPx={continuousMenuPos.yPx}
               placement={continuousMenuPos.placement}
               performanceProfile={performanceProfile}
+              strings={strings}
               onSaveBookmark={() =>
                 onSaveBookmark(contextMenuTarget.page, contextMenuTarget.ayah)
               }
               onOpenTafsir={() =>
                 onOpenTafsir(contextMenuTarget.page, contextMenuTarget.ayah)
+              }
+              onCopyAyah={
+                onCopyAyah
+                  ? () => onCopyAyah(contextMenuTarget.page, contextMenuTarget.ayah)
+                  : undefined
               }
             />
           </div>

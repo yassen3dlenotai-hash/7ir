@@ -1,13 +1,14 @@
 import {Pause, Play, X} from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
 import {useEffect, useRef} from 'react';
+import {useMotionEngine} from '../contexts/MotionEngineContext';
 import {IOS_DETENT_SPRING, IOS_TAB_PILL_SPRING} from '../lib/iosMotion';
 import {getAppStrings, type AppStrings} from '../lib/i18n';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
 import {triggerLivingGlassActionBloom} from '../lib/livingGlassEngine';
 import type {PerformanceProfile} from '../lib/performanceProfile';
-import {GenieMotionBox} from './GenieMotion';
 import {LiquidGlassSurface} from './LiquidGlassSurface';
+import {MotionSurface} from './MotionSurface';
 
 export type AutoScrollSpeed = 0.5 | 1 | 2 | 3;
 
@@ -59,6 +60,7 @@ export function AutoScrollPill({
   const rafRef = useRef<number | null>(null);
   const lastTsRef = useRef<number | null>(null);
   const fracCarryRef = useRef<number>(0);
+  const {isMotionEnabled} = useMotionEngine();
 
   // Store mutable refs so changing speed never restarts rAF or resets position
   const speedRef = useRef<AutoScrollSpeed>(speedLevel);
@@ -104,15 +106,19 @@ export function AutoScrollPill({
           key="autoscroll-pill-backdrop"
           className={`fixed inset-x-0 ${bottomOffsetClass} z-40 px-2.5 flex justify-center pointer-events-none`}
         >
-          <GenieMotionBox
-            dockAction="autoscroll"
+          <MotionSurface
+            surfaceId="autoscroll-pill"
+            originId="autoscroll"
             anchorEdge="bottom"
             travelPx={36}
+            preset="interactiveSpring"
+            cornerRadiusPx={999}
+            enableDragDismiss={true}
+            onRequestDismiss={onClose}
+            dir={strings.dir}
             performanceProfile={performanceProfile}
             style={{color: LIQUID_GLASS.textPrimary}}
-            className={`liquid-glass-pill lg-rim-edge ${
-              running ? 'lg-rim-edge-active' : ''
-            } pointer-events-auto relative max-w-full rounded-full border overflow-hidden`}
+            className="liquid-glass-pill pointer-events-auto relative max-w-full rounded-full border overflow-hidden"
           >
             <LiquidGlassSurface
               performanceProfile={performanceProfile}
@@ -122,7 +128,7 @@ export function AutoScrollPill({
 
             <div className="relative z-10 px-1.5 sm:px-2 py-1 sm:py-1.5 flex items-center gap-1 sm:gap-2 min-w-0 max-w-full">
             <motion.button
-              whileTap={{scale: 0.9}}
+              whileTap={isMotionEnabled ? {scale: 0.9} : undefined}
               transition={IOS_DETENT_SPRING}
               type="button"
               onClick={() => {
@@ -168,9 +174,7 @@ export function AutoScrollPill({
                   >
                     {isSelected && (
                       <motion.span
-                        layoutId={
-                          performanceProfile === 'performance' ? 'autoscroll-speed-pill' : undefined
-                        }
+                        layoutId={isMotionEnabled ? 'autoscroll-speed-pill' : undefined}
                         transition={IOS_TAB_PILL_SPRING}
                         className="liquid-glass-pill-active absolute inset-0 rounded-full border"
                       />
@@ -182,7 +186,7 @@ export function AutoScrollPill({
             </div>
 
             <motion.button
-              whileTap={{scale: 0.9}}
+              whileTap={isMotionEnabled ? {scale: 0.9} : undefined}
               transition={IOS_DETENT_SPRING}
               type="button"
               onClick={() => {
@@ -196,7 +200,7 @@ export function AutoScrollPill({
               <X className="w-3.5 h-3.5" strokeWidth={1.85} />
             </motion.button>
             </div>
-          </GenieMotionBox>
+          </MotionSurface>
         </div>
       )}
     </AnimatePresence>

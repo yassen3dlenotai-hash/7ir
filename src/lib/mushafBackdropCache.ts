@@ -1,5 +1,9 @@
 import {applyViewBoxToSvg, parseViewBox} from './polygonUtils';
-import type {MushafPagePayload, MushafThemeConfig} from '../types/mushaf';
+import {
+  getThemeRenderKey,
+  type MushafPagePayload,
+  type MushafThemeConfig,
+} from '../types/mushaf';
 
 export interface MushafSnapshot {
   key: string;
@@ -39,8 +43,8 @@ function injectThemeStylesIntoSvg(
   const vb = parseViewBox(framed, page, payload.ayahs);
   const aspectRatio = vb.width > 0 && vb.height > 0 ? vb.width / vb.height : 345 / 550;
 
-  // 288px backdrop raster keeps refraction smooth while speeding CPU->PNG->GPU upload on mobile
-  const targetW = 288;
+  // 384px backdrop raster keeps refracted Arabic calligraphy crisp on desktop & HiDPI mobile
+  const targetW = 384;
   const targetH = Math.round(targetW / aspectRatio);
 
   const styleBlock = `<style><![CDATA[
@@ -110,8 +114,9 @@ export function renderMushafSnapshot(
   }
 
   const edition = payload.edition ?? 'madinah-clean';
-  const key = getSnapshotKey(payload.page, theme.id, edition);
-  const cached = getCachedMushafSnapshot(payload.page, theme.id, edition);
+  const themeKey = getThemeRenderKey(theme);
+  const key = getSnapshotKey(payload.page, themeKey, edition);
+  const cached = getCachedMushafSnapshot(payload.page, themeKey, edition);
   if (cached) return Promise.resolve(cached);
 
   const existingPromise = pendingRenders.get(key);

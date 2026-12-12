@@ -1,4 +1,4 @@
-import {Eye, Mic, MicOff, Sparkles, X} from 'lucide-react';
+import {Eye, Mic, MicOff, X} from 'lucide-react';
 import {AnimatePresence, motion, MotionConfig} from 'motion/react';
 import {
   useCallback,
@@ -9,22 +9,27 @@ import {
   useState,
 } from 'react';
 import {IOS_SCRIM_TRANSITION} from './lib/iosMotion';
+import {AdaptiveMushafZoomStage} from './components/AdaptiveMushafZoomStage';
 import {AutoScrollPill, type AutoScrollSpeed} from './components/AutoScrollPill';
 import {BookmarksFloatingPanel} from './components/BookmarksFloatingPanel';
 import {BottomControlDock, type DockAction} from './components/BottomControlDock';
 import {ContinuousMushafStage} from './components/ContinuousMushafStage';
-import {DraggableRefractionLens} from './components/DraggableRefractionLens';
 import {FloatingSettingsSheet} from './components/FloatingSettingsSheet';
-import {GenieMotionBox} from './components/GenieMotion';
 import {LiquidGlassSurface} from './components/LiquidGlassSurface';
+import {MotionSurface} from './components/MotionSurface';
 import {MotivationalBanner} from './components/MotivationalBanner';
 import {MushafSvgStage} from './components/MushafSvgStage';
 import {OnboardingStepOne} from './components/OnboardingStepOne';
 import {IntroSplashSequence} from './components/IntroSplashSequence';
 import {QuranSearchPanel} from './components/QuranSearchPanel';
+import {QuickSettingsPopover} from './components/QuickSettingsPopover';
+import {ReadingProgressPopover} from './components/ReadingProgressPopover';
 import {ReciteTrackingBanner} from './components/ReciteTrackingBanner';
 import {TafsirFloatingCard} from './components/TafsirFloatingCard';
+import {MotionEngineProvider} from './contexts/MotionEngineContext';
 import {MushafBackdropProvider} from './contexts/MushafBackdropContext';
+import {copyTextToClipboard, formatCopiedAyahText} from './lib/adaptiveOverlay';
+import {registerMotionAnchorElement, setTransientMotionOrigin} from './lib/motionEngine';
 import {useOnlineStatus} from './hooks/usePWAInstall';
 import {createProgressBookmark, resolveTargetPageForSurahAyah} from './lib/bookmarks';
 import {
@@ -87,6 +92,7 @@ import {
   MushafLruCache,
   saveBookmark,
   saveReadingSettings,
+  startAutoBackgroundQuranDownload,
 } from './lib/mushafStore';
 import {
   buildEstimatedPageWordLayout,
@@ -95,6 +101,7 @@ import {
   type PageWordLayout,
 } from './lib/mushafWordLayout';
 import {
+  preloadRecitationModel,
   RecitationAudioStreamer,
   type TrackerConnectionStatus,
 } from './lib/recitationAudioStreamer';
@@ -248,6 +255,8 @@ export default function App() {
   const [bookmarksOpen, setBookmarksOpen] = useState<boolean>(false);
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const [settingsSheetOpen, setSettingsSheetOpen] = useState<boolean>(false);
+  const [quickSettingsOpen, setQuickSettingsOpen] = useState<boolean>(false);
+  const [readingProgressPopoverOpen, setReadingProgressPopoverOpen] = useState<boolean>(false);
   const [showIntroVideo, setShowIntroVideo] = useState<boolean>(true);
   const [introOpen, setIntroOpen] = useState<boolean>(false);
   const [mountedModals, setMountedModals] = useState({
@@ -397,7 +406,7 @@ export default function App() {
     [baseTheme, settings.focusedNightMode]
   );
   const isVerticalMode = settings.displayMode === 'vertical';
-  const isContinuousStage = isVerticalMode || autoScrollActive;
+  const isContinuousStage = !settings.adaptiveZoomMode && (isVerticalMode || autoScrollActive);
   const isContinuousStageRef = useRef<boolean>(isContinuousStage);
   isContinuousStageRef.current = isContinuousStage;
   const khatmahStatus = khatmahPlan ? computeKhatmahStatus(khatmahPlan) : null;
@@ -407,6 +416,12 @@ export default function App() {
 
   const updateSettings = useCallback(
     (patch: Partial<ReadingSettings>) => {
+      if (patch.adaptiveZoomMode) {
+        setAutoScrollRunning(false);
+        setAutoScrollActive(false);
+        setContextMenuAyah(null);
+        setContinuousContextMenu(null);
+      }
       if (patch.displayMode && patch.displayMode !== settings.displayMode) {
         const pos = readingPositionRef.current;
         if (patch.displayMode === 'vertical') {
@@ -483,6 +498,15 @@ export default function App() {
     };
   }, [showToast]);
 
+  // Automatically pre-warm AI recitation model and download Quran pages in the background
+  useEffect(() => {
+    void preloadRecitationModel();
+    const stopAutoDownload = startAutoBackgroundQuranDownload(settings.mushafEdition);
+    return () => {
+      stopAutoDownload();
+    };
+  }, [settings.mushafEdition]);
+
   const readingMotivation = useMemo(
     () =>
       computeReadingMotivation({
@@ -504,6 +528,78 @@ export default function App() {
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => document.removeEventListener('visibilitychange', onVisibilityChange);
   }, [readingMotivation]);
+
+  // Prevent screen sleep/lock whenever Auto-Scroll, Tasmee, Live Recitation, or Keep Screen Awake is enabled
+  const shouldKeepScreenAwake =
+    settings.keepScreenAwake ||
+    autoScrollActive ||
+    Boolean(tasmeeSession?.active) ||
+    reciteTrackActive;
+
+  useEffect(() => {
+    if (!shouldKeepScreenAwake) return;
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) return;
+
+    const wakeLockApi = (
+      navigator as Navigator & {
+        wakeLock?: {request: (type: 'screen') => Promise<WakeLockSentinel>};
+      }
+    ).wakeLock;
+    if (!wakeLockApi) return;
+
+    let cancelled = false;
+    let sentinel: WakeLockSentinel | null = null;
+    let requesting = false;
+
+    const acquire = async () => {
+      if (cancelled || requesting || sentinel || document.visibilityState !== 'visible') {
+        return;
+      }
+      requesting = true;
+      try {
+        const nextSentinel = await wakeLockApi.request('screen');
+        if (cancelled) {
+          void nextSentinel.release().catch(() => {});
+          return;
+        }
+        sentinel = nextSentinel;
+        nextSentinel.addEventListener(
+          'release',
+          () => {
+            if (sentinel === nextSentinel) {
+              sentinel = null;
+            }
+          },
+          {once: true}
+        );
+      } catch {
+        // Browsers may reject until next visible/gesture tick; listener retries seamlessly
+      } finally {
+        requesting = false;
+      }
+    };
+
+    const handleVisibilityOrGesture = () => {
+      if (document.visibilityState === 'visible' && !sentinel) {
+        void acquire();
+      }
+    };
+
+    void acquire();
+    document.addEventListener('visibilitychange', handleVisibilityOrGesture);
+    window.addEventListener('pointerdown', handleVisibilityOrGesture, {passive: true});
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibilityOrGesture);
+      window.removeEventListener('pointerdown', handleVisibilityOrGesture);
+      if (sentinel) {
+        const toRelease = sentinel;
+        sentinel = null;
+        void toRelease.release().catch(() => {});
+      }
+    };
+  }, [shouldKeepScreenAwake]);
 
   // Record actual reading progression when user advances beyond page 1
   useEffect(() => {
@@ -737,15 +833,30 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setSettingsSheetOpen(false);
+        setQuickSettingsOpen(false);
+        setReadingProgressPopoverOpen(false);
         setBookmarksOpen(false);
         setSearchOpen(false);
         setContextMenuAyah(null);
         setContinuousContextMenu(null);
         setTafsirState(null);
+        pendingHighlightRef.current = null;
+        setHighlightedAyah(null);
+        setHighlightedAyahPage(undefined);
+        setContinuousHighlight(null);
         return;
       }
-      if (isContinuousStage) return;
-      if (settingsSheetOpen || bookmarksOpen || searchOpen || tafsirState) return;
+      if (isContinuousStage || settings.adaptiveZoomMode) return;
+      if (
+        settingsSheetOpen ||
+        quickSettingsOpen ||
+        readingProgressPopoverOpen ||
+        bookmarksOpen ||
+        searchOpen ||
+        tafsirState
+      ) {
+        return;
+      }
       if (e.key === 'ArrowLeft') {
         setCurrentPage((p) => {
           if (displayModeRef.current === 'spread') {
@@ -766,7 +877,16 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isContinuousStage, settingsSheetOpen, bookmarksOpen, searchOpen, tafsirState]);
+  }, [
+    isContinuousStage,
+    settings.adaptiveZoomMode,
+    settingsSheetOpen,
+    quickSettingsOpen,
+    readingProgressPopoverOpen,
+    bookmarksOpen,
+    searchOpen,
+    tafsirState,
+  ]);
 
   const handleViewportLayoutChange = useCallback(
     (nextVp: ViewportSize, nextBase: PageBaseLayout) => {
@@ -825,6 +945,8 @@ export default function App() {
     setBookmarksOpen(false);
     setSearchOpen(false);
     setSettingsSheetOpen(false);
+    setQuickSettingsOpen(false);
+    setReadingProgressPopoverOpen(false);
     setHighlightedAyah(null);
     setHighlightedAyahPage(undefined);
     if (continuousHighlight) setContinuousHighlight(null);
@@ -833,6 +955,8 @@ export default function App() {
 
   const handleLongPressAyah = useCallback((ayah: RawAyahEntry, page?: number) => {
     const targetPage = page ?? currentPageRef.current;
+    setQuickSettingsOpen(false);
+    setReadingProgressPopoverOpen(false);
     setHighlightedAyah(ayah);
     setHighlightedAyahPage(targetPage);
     setContextMenuAyah(ayah);
@@ -1048,10 +1172,39 @@ export default function App() {
     [handleSaveBookmarkFromAyah]
   );
 
-  const handleContinuousOpenTafsir = useCallback((page: number, ayah: RawAyahEntry) => {
-    setContinuousContextMenu(null);
-    setTafsirState({page, ayah});
+  const captureAyahMotionOrigin = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    const selectedPoly = document.querySelector<SVGElement>('path.ayahPolygon.is-selected');
+    const polyRect = selectedPoly?.getBoundingClientRect();
+    if (polyRect && polyRect.width > 4 && polyRect.height > 4) {
+      setTransientMotionOrigin('ayah-origin', {
+        left: polyRect.left,
+        top: polyRect.top,
+        width: polyRect.width,
+        height: polyRect.height,
+      });
+      return;
+    }
+    const menuEl = document.querySelector<HTMLElement>('[data-ayah-menu="true"]');
+    const menuRect = menuEl?.getBoundingClientRect();
+    if (menuRect && menuRect.width > 4 && menuRect.height > 4) {
+      setTransientMotionOrigin('ayah-origin', {
+        left: menuRect.left,
+        top: menuRect.top,
+        width: menuRect.width,
+        height: menuRect.height,
+      });
+    }
   }, []);
+
+  const handleContinuousOpenTafsir = useCallback(
+    (page: number, ayah: RawAyahEntry) => {
+      captureAyahMotionOrigin();
+      setContinuousContextMenu(null);
+      setTafsirState({page, ayah});
+    },
+    [captureAyahMotionOrigin]
+  );
 
   const handleSingleSaveBookmark = useCallback(
     (ayah: RawAyahEntry, page: number) => {
@@ -1060,11 +1213,15 @@ export default function App() {
     [handleSaveBookmarkFromAyah]
   );
 
-  const handleSingleOpenTafsir = useCallback((ayah: RawAyahEntry, page: number) => {
-    setContextMenuAyah(null);
-    setContextMenuPage(undefined);
-    setTafsirState({page, ayah});
-  }, []);
+  const handleSingleOpenTafsir = useCallback(
+    (ayah: RawAyahEntry, page: number) => {
+      captureAyahMotionOrigin();
+      setContextMenuAyah(null);
+      setContextMenuPage(undefined);
+      setTafsirState({page, ayah});
+    },
+    [captureAyahMotionOrigin]
+  );
 
   const handleSaveCurrentReadingBookmark = useCallback(() => {
     const pos = readingPositionRef.current;
@@ -1094,10 +1251,127 @@ export default function App() {
   const handleCloseBookmarks = useCallback(() => setBookmarksOpen(false), []);
   const handleCloseSearch = useCallback(() => setSearchOpen(false), []);
   const handleCloseSettings = useCallback(() => setSettingsSheetOpen(false), []);
-  const handleCloseTafsir = useCallback(() => setTafsirState(null), []);
-  const handleCloseDraggableLens = useCallback(
-    () => updateSettings({draggableLensActive: false}),
-    [updateSettings]
+  const handleCloseQuickSettings = useCallback(() => setQuickSettingsOpen(false), []);
+  const handleCloseReadingProgressPopover = useCallback(
+    () => setReadingProgressPopoverOpen(false),
+    []
+  );
+  const handleCloseTafsir = useCallback(() => {
+    setTafsirState(null);
+    pendingHighlightRef.current = null;
+    setHighlightedAyah(null);
+    setHighlightedAyahPage(undefined);
+    setContinuousHighlight(null);
+  }, []);
+
+  const resolveFormattedAyahText = useCallback(
+    async (page: number, ayah: RawAyahEntry): Promise<string | null> => {
+      try {
+        const payload = await loadPageWordsTextResilient(page);
+        const match = payload.ayahs.find(
+          (a) => a.surahNumber === ayah.surahNumber && a.ayahNumber === ayah.ayahNumber
+        );
+        const surah = getSurah(ayah.surahNumber);
+        const verseText =
+          match?.text?.trim() ||
+          `${surah?.nameArabic ?? ayah.surahNumber} (${ayah.ayahNumber})`;
+        return formatCopiedAyahText({
+          text: verseText,
+          surahNameArabic: surah?.nameArabic ?? String(ayah.surahNumber),
+          surahNameEnglish: surah?.nameEnglish,
+          ayahNumber: ayah.ayahNumber,
+          dir: strings.dir,
+        });
+      } catch {
+        return null;
+      }
+    },
+    [strings.dir]
+  );
+
+  const handleCopyAyah = useCallback(
+    async (page: number, ayah: RawAyahEntry) => {
+      triggerLivingGlassActionBloom(0.9);
+      setContextMenuAyah(null);
+      setContextMenuPage(undefined);
+      setContinuousContextMenu(null);
+      const formatted = await resolveFormattedAyahText(page, ayah);
+      if (formatted && (await copyTextToClipboard(formatted))) {
+        showToast(strings.ayahActions.copiedToast, 2200);
+      } else {
+        showToast(strings.ayahActions.copyErrorToast, 2200);
+      }
+    },
+    [resolveFormattedAyahText, showToast, strings.ayahActions.copiedToast, strings.ayahActions.copyErrorToast]
+  );
+
+  const handleShareAyah = useCallback(
+    async (page: number, ayah: RawAyahEntry) => {
+      triggerLivingGlassActionBloom(0.9);
+      setContextMenuAyah(null);
+      setContextMenuPage(undefined);
+      setContinuousContextMenu(null);
+      const formatted = await resolveFormattedAyahText(page, ayah);
+      if (!formatted) {
+        showToast(strings.ayahActions.copyErrorToast, 2200);
+        return;
+      }
+      const surah = getSurah(ayah.surahNumber);
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        try {
+          await navigator.share({
+            title:
+              strings.dir === 'rtl'
+                ? `سورة ${surah?.nameArabic ?? ayah.surahNumber}`
+                : `Surah ${surah?.nameEnglish ?? ayah.surahNumber}`,
+            text: formatted,
+          });
+          return;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+        }
+      }
+      if (await copyTextToClipboard(formatted)) {
+        showToast(strings.ayahActions.copiedToast, 2200);
+      } else {
+        showToast(strings.ayahActions.copyErrorToast, 2200);
+      }
+    },
+    [
+      resolveFormattedAyahText,
+      showToast,
+      strings.ayahActions.copiedToast,
+      strings.ayahActions.copyErrorToast,
+      strings.dir,
+    ]
+  );
+
+  const handleSingleCopyAyah = useCallback(
+    (ayah: RawAyahEntry, page: number) => {
+      void handleCopyAyah(page, ayah);
+    },
+    [handleCopyAyah]
+  );
+
+  const handleSingleShareAyah = useCallback(
+    (ayah: RawAyahEntry, page: number) => {
+      void handleShareAyah(page, ayah);
+    },
+    [handleShareAyah]
+  );
+
+  const handleContinuousCopyAyah = useCallback(
+    (page: number, ayah: RawAyahEntry) => {
+      void handleCopyAyah(page, ayah);
+    },
+    [handleCopyAyah]
+  );
+
+  const handleContinuousShareAyah = useCallback(
+    (page: number, ayah: RawAyahEntry) => {
+      void handleShareAyah(page, ayah);
+    },
+    [handleShareAyah]
   );
 
   const handleUpdatePerformanceProfile = useCallback((nextProfile: PerformanceProfile) => {
@@ -1265,7 +1539,10 @@ export default function App() {
   );
 
   const startRecitationTracking = useCallback(
-    async (tasmeeOverride?: {surahNumber: number; startAyah: number; endAyah: number} | null) => {
+    async (
+      tasmeeOverride?: {surahNumber: number; startAyah: number; endAyah: number} | null,
+      startAnchor?: {surah: number; ayah: number}
+    ) => {
       const effectiveTasmee =
         tasmeeOverride !== undefined
           ? tasmeeOverride
@@ -1280,13 +1557,15 @@ export default function App() {
           }
         : undefined;
 
-      // If mic & model are already live (e.g. starting Tasmee with active tracking), switch
-      // Tilawa's session to the passage cleanly with zero audio/model reload.
+      // If mic & model are already live (e.g. starting Tasmee or jumping to recite from an Ayah),
+      // switch Tilawa's session seamlessly with zero audio/model reload.
       if (reciteTrackActiveRef.current && streamerRef.current?.isActive) {
         const switched = streamerRef.current.updateSessionMode({tasmeePassage});
         if (switched) {
           clearWordGlideQueue();
-          pendingTilawaWordRef.current = null;
+          pendingTilawaWordRef.current = startAnchor
+            ? {surah: startAnchor.surah, ayah: startAnchor.ayah, word: 1}
+            : null;
           trackerStateRef.current = createInitialWordTrackerState();
           setReciteLastText('');
           if (effectiveTasmee && visibleWordsRef.current.length > 0) {
@@ -1297,6 +1576,13 @@ export default function App() {
                 w.wordIndexInAyah === 0
             );
             setTrackedWord(firstTasmeeWord ?? null);
+          } else if (startAnchor && visibleWordsRef.current.length > 0) {
+            const resolvedAnchor = resolveWordBoxFromTilawaRef(visibleWordsRef.current, {
+              surah: startAnchor.surah,
+              ayah: startAnchor.ayah,
+              word: 1,
+            });
+            setTrackedWord(resolvedAnchor?.wordBox ?? null);
           } else {
             setTrackedWord(null);
           }
@@ -1310,9 +1596,20 @@ export default function App() {
       }
       reciteTrackActiveRef.current = true;
       clearWordGlideQueue();
-      pendingTilawaWordRef.current = null;
+      pendingTilawaWordRef.current = startAnchor
+        ? {surah: startAnchor.surah, ayah: startAnchor.ayah, word: 1}
+        : null;
       trackerStateRef.current = createInitialWordTrackerState();
-      setTrackedWord(null);
+      if (startAnchor && visibleWordsRef.current.length > 0) {
+        const resolvedAnchor = resolveWordBoxFromTilawaRef(visibleWordsRef.current, {
+          surah: startAnchor.surah,
+          ayah: startAnchor.ayah,
+          word: 1,
+        });
+        setTrackedWord(resolvedAnchor?.wordBox ?? null);
+      } else {
+        setTrackedWord(null);
+      }
       resetReciteStatusStore();
       setReciteTrackStatus('connecting');
       setReciteTrackActive(true);
@@ -1926,21 +2223,68 @@ export default function App() {
     };
   }, [stopRecitationTracking]);
 
+  const handleReciteFromAyah = useCallback(
+    (page: number, ayah: RawAyahEntry) => {
+      triggerLivingGlassActionBloom(0.95);
+      setContextMenuAyah(null);
+      setContextMenuPage(undefined);
+      setContinuousContextMenu(null);
+      setQuickSettingsOpen(false);
+      setReadingProgressPopoverOpen(false);
+      if (page !== currentPageRef.current) {
+        handleJumpToTarget({page});
+      }
+      const surah = getSurah(ayah.surahNumber);
+      const surahLabel =
+        strings.dir === 'rtl'
+          ? surah?.nameArabic ?? String(ayah.surahNumber)
+          : surah?.nameEnglish ?? String(ayah.surahNumber);
+      showToast(
+        `${strings.ayahActions.reciteStartedToast}: ${surahLabel} (${
+          strings.dir === 'rtl' ? toArabicIndic(ayah.ayahNumber) : ayah.ayahNumber
+        })`,
+        2400
+      );
+      void startRecitationTracking(undefined, {
+        surah: ayah.surahNumber,
+        ayah: ayah.ayahNumber,
+      });
+    },
+    [handleJumpToTarget, showToast, startRecitationTracking, strings.ayahActions.reciteStartedToast, strings.dir]
+  );
+
+  const handleSingleReciteFromAyah = useCallback(
+    (ayah: RawAyahEntry, page: number) => {
+      handleReciteFromAyah(page, ayah);
+    },
+    [handleReciteFromAyah]
+  );
+
+  const handleContinuousReciteFromAyah = useCallback(
+    (page: number, ayah: RawAyahEntry) => {
+      handleReciteFromAyah(page, ayah);
+    },
+    [handleReciteFromAyah]
+  );
+
   const handleSelectDockAction = useCallback(
     (action: DockAction) => {
       triggerLivingGlassActionBloom(0.95);
       setUiVisible(true);
       setContextMenuAyah(null);
       setContinuousContextMenu(null);
+      setReadingProgressPopoverOpen(false);
 
       if (action === 'bookmarks') {
         setSearchOpen(false);
         setSettingsSheetOpen(false);
+        setQuickSettingsOpen(false);
         setBookmarksOpen((v) => !v);
       } else if (action === 'reciteTrack') {
         setBookmarksOpen(false);
         setSearchOpen(false);
         setSettingsSheetOpen(false);
+        setQuickSettingsOpen(false);
         if (reciteTrackActiveRef.current) {
           stopRecitationTracking();
         } else {
@@ -1950,18 +2294,30 @@ export default function App() {
         setBookmarksOpen(false);
         setSearchOpen(false);
         setSettingsSheetOpen(false);
+        setQuickSettingsOpen(false);
         toggleContinuousAutoScroll();
       } else if (action === 'search') {
         setBookmarksOpen(false);
         setSettingsSheetOpen(false);
+        setQuickSettingsOpen(false);
         setSearchOpen((v) => !v);
       } else if (action === 'settings') {
         setBookmarksOpen(false);
         setSearchOpen(false);
-        setSettingsSheetOpen((v) => !v);
+        if (settingsSheetOpen) {
+          setSettingsSheetOpen(false);
+          setQuickSettingsOpen(false);
+        } else {
+          setQuickSettingsOpen((v) => !v);
+        }
       }
     },
-    [toggleContinuousAutoScroll, startRecitationTracking, stopRecitationTracking]
+    [
+      settingsSheetOpen,
+      toggleContinuousAutoScroll,
+      startRecitationTracking,
+      stopRecitationTracking,
+    ]
   );
 
   const meta = getPageMeta(currentPage);
@@ -2028,6 +2384,7 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion={performanceProfile === 'light' ? 'always' : 'user'}>
+    <MotionEngineProvider performanceProfile={performanceProfile}>
     <MushafBackdropProvider theme={theme} performanceProfile={performanceProfile}>
     <div
       style={{
@@ -2037,11 +2394,11 @@ export default function App() {
       }}
       className="relative w-screen h-[100dvh] overflow-hidden select-none transition-colors duration-200"
     >
-      {/* Subtle marginal indicators at top edge (hide cleanly on quick tap, zero bars) */}
+      {/* Subtle marginal indicators at top edge; center indicator is interactive in Strong Mode */}
       <motion.div
         dir={strings.dir}
         initial={false}
-        animate={{opacity: showMargins ? 0.72 : 0, y: showMargins ? 0 : -6}}
+        animate={{opacity: showMargins ? 0.78 : 0, y: showMargins ? 0 : -6}}
         transition={IOS_SCRIM_TRANSITION}
         style={{
           color: theme.ornament,
@@ -2052,15 +2409,32 @@ export default function App() {
           {strings.margins.surahPrefix}{' '}
           {isRtlUi ? currentSurah?.nameArabic : currentSurah?.nameEnglish ?? currentSurah?.nameArabic}
         </span>
-        <span style={{color: theme.muted}} className="tabular-nums">
+        <button
+          ref={(el) => registerMotionAnchorElement('top-reading-pill', el)}
+          data-motion-anchor="top-reading-pill"
+          type="button"
+          onClick={() => {
+            setBookmarksOpen(false);
+            setSearchOpen(false);
+            setSettingsSheetOpen(false);
+            setQuickSettingsOpen(false);
+            setContextMenuAyah(null);
+            setContinuousContextMenu(null);
+            setReadingProgressPopoverOpen((v) => !v);
+          }}
+          aria-expanded={readingProgressPopoverOpen}
+          aria-label={strings.readingProgress.title}
+          style={{color: theme.muted}}
+          className="pointer-events-auto tabular-nums rounded-full px-2.5 py-0.5 transition-transform active:scale-95 hover:opacity-100"
+        >
           {fmtUiNum(currentPage)} · {strings.margins.hizbPrefix} {fmtUiNum(meta.hizb)}
-        </span>
+        </button>
         <span>
           {strings.margins.juzPrefix} {fmtUiNum(meta.juz)}
         </span>
       </motion.div>
 
-      {/* Brief non-blocking confirmation toast or live recitation tracking glass pill */}
+      {/* Brief non-blocking confirmation toast */}
       <ReciteTrackingBanner
         reciteTrackActive={reciteTrackActive}
         reciteTrackStatus={reciteTrackStatus}
@@ -2069,34 +2443,39 @@ export default function App() {
         strings={strings}
       />
 
-      {/* Main Reading Viewport: always authentic RTL Mushaf navigation & typography */}
+      {/* Main Reading Viewport: authentic RTL Mushaf navigation & typography */}
       <main dir="rtl" className="w-full h-full">
-        {isContinuousStage ? (
-          <ContinuousMushafStage
+        {settings.zoom > 1.04 || isVerticalMode || autoScrollActive ? (
+          <AdaptiveMushafZoomStage
             key={settings.mushafEdition}
-            initialPage={continuousEntryPage}
-            initialIntraPageRatio={continuousEntryRatio}
+            initialPage={currentPage}
             jumpRequest={continuousJump}
             theme={theme}
             mushafEdition={settings.mushafEdition}
             zoom={settings.zoom}
-            fitMode={settings.fitMode}
             performanceProfile={performanceProfile}
-            highlightedAyah={continuousHighlight}
-            contextMenuTarget={continuousContextMenu}
+            uiVisible={uiVisible}
+            highlightedAyah={
+              highlightedAyahPage && highlightedAyahPage !== currentPage ? null : highlightedAyah
+            }
+            highlightedAyahPage={highlightedAyahPage}
+            contextMenuAyah={
+              contextMenuPage && contextMenuPage !== currentPage ? null : contextMenuAyah
+            }
+            contextMenuPage={contextMenuPage}
             tasmeeMode={Boolean(tasmeeSession?.active)}
             tasmeeTargetRange={tasmeeTargetRange}
-            wordLayoutsByPage={tasmeeWordLayoutsForEdition}
             revealedWordMaxByAyah={tasmeeRevealedWordMaxByAyah}
+            activeAyahKey={trackedWord?.ayahKey}
             trackedWord={reciteTrackActive ? trackedWord : null}
-            trackedGlideDurationMs={trackedGlideDurationMs}
-            stepHandlerRef={continuousStepRef}
-            fetchPage={fetchWithLru}
-            onReadingPositionChange={handleContinuousReadingPositionChange}
-            onQuickTap={handleQuickTapAyah}
-            onLongPressAyah={handleContinuousLongPressAyah}
-            onSaveBookmark={handleContinuousSaveBookmark}
-            onOpenTafsir={handleContinuousOpenTafsir}
+            strings={strings}
+            onZoomChange={(nextZoom) => updateSettings({zoom: nextZoom})}
+            onActivePageChange={setCurrentPage}
+            onQuickTapAyah={handleQuickTapAyah}
+            onLongPressAyah={handleLongPressAyah}
+            onSaveBookmark={handleSingleSaveBookmark}
+            onOpenTafsir={handleSingleOpenTafsir}
+            onCopyAyah={handleSingleCopyAyah}
           />
         ) : (
           <>
@@ -2167,6 +2546,7 @@ export default function App() {
                 revealedWordMaxByAyah={tasmeeRevealedWordMaxByAyah}
                 trackedWord={reciteTrackActive ? trackedWord : null}
                 trackedGlideDurationMs={trackedGlideDurationMs}
+                strings={strings}
                 onViewportLayoutChange={handleViewportLayoutChange}
                 onZoomPanChange={handleZoomPanChange}
                 onInteractionModeChange={handleInteractionModeChange}
@@ -2174,6 +2554,9 @@ export default function App() {
                 onLongPressAyah={handleLongPressAyah}
                 onSaveBookmark={handleSingleSaveBookmark}
                 onOpenTafsir={handleSingleOpenTafsir}
+                onCopyAyah={handleSingleCopyAyah}
+                onReciteFromAyah={handleSingleReciteFromAyah}
+                onShareAyah={handleSingleShareAyah}
                 onCommitPageTurn={handleCommitPageTurn}
                 onPrefetchPage={ensureSingleNeighbor}
               />
@@ -2190,19 +2573,23 @@ export default function App() {
             dir={strings.dir}
             className="fixed inset-x-0 top-8 z-30 px-4 flex justify-center pointer-events-none"
           >
-            <GenieMotionBox
+            <MotionSurface
+              surfaceId="offline-pill"
               anchorEdge="top"
               anchorX={0.5}
               travelPx={24}
+              preset="gentleSettle"
+              cornerRadiusPx={999}
+              dir={strings.dir}
               performanceProfile={performanceProfile}
               style={{color: LIQUID_GLASS.textPrimary}}
-              className="liquid-glass-lens lg-rim-edge lg-rim-error relative rounded-full border overflow-hidden text-[11px] font-medium max-w-full"
+              className="liquid-glass-lens bg-red-500/12 border-red-400/35 relative rounded-full border overflow-hidden text-[11px] font-medium max-w-full"
             >
               <LiquidGlassSurface performanceProfile={performanceProfile} tier="overlay" cornerRadius="pill" />
               <span className="relative z-10 block px-4 py-1.5 truncate">
                 {strings.margins.offlineNotice}
               </span>
-            </GenieMotionBox>
+            </MotionSurface>
           </div>
         )}
       </AnimatePresence>
@@ -2217,13 +2604,17 @@ export default function App() {
             dir={strings.dir}
             className={`fixed inset-x-0 ${tasmeeHudBottomOffset} z-[54] px-3 flex justify-center pointer-events-none`}
           >
-            <GenieMotionBox
+            <MotionSurface
+              surfaceId="tasmee-hud-pill"
               anchorEdge="bottom"
               travelPx={32}
+              preset="interactiveSpring"
+              cornerRadiusPx={999}
+              dir={strings.dir}
               performanceProfile={performanceProfile}
               onPointerDown={(e) => e.stopPropagation()}
               style={{color: LIQUID_GLASS.textPrimary}}
-              className="liquid-glass-pill lg-rim-edge pointer-events-auto relative max-w-full rounded-full border overflow-hidden"
+              className="liquid-glass-pill pointer-events-auto relative max-w-full rounded-full border overflow-hidden"
             >
               <LiquidGlassSurface
                 performanceProfile={performanceProfile}
@@ -2280,10 +2671,11 @@ export default function App() {
                   <X className="w-3.5 h-3.5" strokeWidth={1.9} />
                 </button>
               </div>
-            </GenieMotionBox>
+            </MotionSurface>
           </div>
         )}
       </AnimatePresence>
+
 
       {/* Floating Auto-Scroll speed & pause/resume pill */}
       <AutoScrollPill
@@ -2313,32 +2705,43 @@ export default function App() {
         reciteTrackStatus={reciteTrackStatus}
         autoScrollActive={autoScrollActive}
         searchOpen={searchOpen}
-        settingsOpen={settingsSheetOpen}
+        settingsOpen={settingsSheetOpen || quickSettingsOpen}
         performanceProfile={performanceProfile}
         strings={strings}
         onSelectAction={handleSelectDockAction}
       />
 
-      {/* Quick Floating Optical Glass Lens Trigger (Strong Mode only, hidden during Tasmee to prevent HUD overlap) */}
-      {performanceProfile === 'performance' &&
-        uiVisible &&
-        !settings.draggableLensActive &&
-        !tasmeeSession?.active && (
-        <button
-          type="button"
-          onClick={() => updateSettings({draggableLensActive: true})}
-          title="تشغيل عدسة الزجاج البصري"
-          style={{
-            borderColor: LIQUID_GLASS.borderHairline,
-            background: 'rgba(20, 20, 20, 0.55)',
-            color: LIQUID_GLASS.textPrimary,
-          }}
-          className="fixed bottom-[74px] sm:bottom-[82px] left-3 sm:left-6 z-[50] p-2 sm:px-3 sm:py-2 rounded-full border backdrop-blur-md shadow-lg liquid-glass-interactive transition-all active:scale-95 flex items-center gap-1.5"
-        >
-          <Sparkles className="w-4 h-4 text-amber-400 animate-pulse" />
-          <span className="text-[10.5px] font-bold hidden sm:inline">عدسة الزجاج</span>
-        </button>
-      )}
+      {/* Origin-anchored Reading Progress & Quick Jump Popover (from top indicator) */}
+      <ReadingProgressPopover
+        open={readingProgressPopoverOpen}
+        currentPage={currentPage}
+        khatmahPlan={khatmahPlan}
+        performanceProfile={performanceProfile}
+        strings={strings}
+        onJumpToPage={handleJumpToPageProp}
+        onSaveCurrentPosition={handleSaveCurrentReadingBookmark}
+        onCompleteTodayKhatmah={() => handleCompleteTodayKhatmah(currentPage)}
+        onOpenBookmarksSheet={() => {
+          setReadingProgressPopoverOpen(false);
+          setBookmarksOpen(true);
+        }}
+        onClose={handleCloseReadingProgressPopover}
+      />
+
+      {/* Origin-anchored Quick Settings Popover (expands to full Settings sheet) */}
+      <QuickSettingsPopover
+        open={quickSettingsOpen}
+        settings={settings}
+        performanceProfile={performanceProfile}
+        strings={strings}
+        onUpdateSettings={updateSettings}
+        onSetZoomLevel={handleSetZoomFromSlider}
+        onOpenAllSettings={() => {
+          setQuickSettingsOpen(false);
+          setSettingsSheetOpen(true);
+        }}
+        onClose={handleCloseQuickSettings}
+      />
 
       {/* Saved Progress Bookmarks, Khatmah & Tasmee Manager anchored above dock */}
       {(mountedModals.bookmarks || bookmarksOpen) && (
@@ -2394,17 +2797,6 @@ export default function App() {
         />
       )}
 
-      {/* Interactive Draggable Floating Refraction Lens over Mushaf */}
-      {performanceProfile === 'performance' && settings.draggableLensActive && (
-        <DraggableRefractionLens
-          active={settings.draggableLensActive}
-          performanceProfile={performanceProfile}
-          onClose={handleCloseDraggableLens}
-          settings={settings}
-          onUpdateSettings={updateSettings}
-        />
-      )}
-
       {/* Tafsir Al-Muyassar or Trusted Foreign Translation floating card (Highest z-index 60) */}
       {(mountedModals.tafsir || tafsirState !== null) && (
         <div className="fixed inset-0 z-60 pointer-events-none">
@@ -2456,6 +2848,7 @@ export default function App() {
       </AnimatePresence>
     </div>
     </MushafBackdropProvider>
+    </MotionEngineProvider>
     </MotionConfig>
   );
 }

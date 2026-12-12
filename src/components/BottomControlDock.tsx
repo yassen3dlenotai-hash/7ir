@@ -5,11 +5,14 @@ import {
   Search,
   SlidersHorizontal,
 } from 'lucide-react';
+import {motion} from 'motion/react';
 import {memo, useEffect, useRef, useState} from 'react';
+import {useMotionEngine} from '../contexts/MotionEngineContext';
 import {useMushafBackdrop} from '../contexts/MushafBackdropContext';
 import {getAppStrings, type AppStrings} from '../lib/i18n';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
 import {triggerLivingGlassActionBloom} from '../lib/livingGlassEngine';
+import {toFramerSpring} from '../lib/motionEngine';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import type {TrackerConnectionStatus} from '../lib/recitationAudioStreamer';
 import {
@@ -18,10 +21,20 @@ import {
   subscribeReciteProgress,
 } from '../lib/reciteStatusStore';
 import {toArabicIndic} from '../types/mushaf';
-import {GenieMotionBox} from './GenieMotion';
 import {LiquidGlassSurface} from './LiquidGlassSurface';
+import {MotionSurface} from './MotionSurface';
 
 export type DockAction = 'bookmarks' | 'reciteTrack' | 'autoscroll' | 'search' | 'settings';
+
+const PANEL_SHEET_ACTIONS = new Set<DockAction>(['bookmarks', 'search', 'settings']);
+
+function hexToRgbTriplet(hex: string | undefined, fallback: string): string {
+  if (!hex) return fallback;
+  const match = hex.trim().match(/^#([0-9a-f]{6})$/i);
+  if (!match) return fallback;
+  const n = parseInt(match[1], 16);
+  return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
+}
 
 interface Props {
   visible: boolean;
@@ -55,9 +68,12 @@ export const BottomControlDock = memo(function BottomControlDock({
   onSelectAction,
 }: Props) {
   const backdrop = useMushafBackdrop();
+  const {isMotionEnabled, registerAnchor} = useMotionEngine();
   const isDark = backdrop?.theme.isDark ?? false;
-  const bottomFadeRgb = isDark ? '14, 14, 12' : '248, 241, 223';
-  const topFadeRgb = isDark ? '14, 14, 12' : '253, 249, 238';
+  const fallbackRgb = isDark ? '14, 14, 12' : '248, 241, 223';
+  const themeRgb = hexToRgbTriplet(backdrop?.theme.bg, fallbackRgb);
+  const bottomFadeRgb = themeRgb;
+  const topFadeRgb = themeRgb;
 
   const trackIconWrapRef = useRef<HTMLDivElement | null>(null);
   const [downloadProgress, setDownloadProgress] = useState<number | null>(() =>
@@ -147,7 +163,10 @@ export const BottomControlDock = memo(function BottomControlDock({
       {/* Permanent bottom edge progressive blur + background gradient fade (zero hard edges) */}
       <div
         aria-hidden="true"
-        className="fixed inset-x-0 bottom-0 h-[78px] sm:h-[84px] pointer-events-none z-[34]"
+        data-bottom-blur="true"
+        className={`fixed inset-x-0 bottom-0 h-[78px] sm:h-[84px] pointer-events-none z-[34] transition-opacity duration-300 ${
+          visible ? 'opacity-100' : 'opacity-0'
+        }`}
       >
         <div
           className="absolute inset-0"
@@ -169,19 +188,25 @@ export const BottomControlDock = memo(function BottomControlDock({
       </div>
 
       <div
+        data-bottom-dock-wrapper="true"
         dir={strings.dir}
         className="fixed inset-x-0 bottom-0 z-[56] px-1.5 sm:px-2.5 pb-2 sm:pb-2.5 flex items-center justify-center gap-2 pointer-events-none"
       >
-        <GenieMotionBox
+        <MotionSurface
           as="nav"
+          data-bottom-dock="true"
+          surfaceId="bottom-control-dock"
           open={visible}
           anchorEdge="bottom"
           anchorX={0.5}
           travelPx={36}
+          preset="gentleSettle"
+          cornerRadiusPx={999}
+          dir={strings.dir}
           performanceProfile={performanceProfile}
           aria-label={strings.dock.ariaLabel}
           style={{color: LIQUID_GLASS.textPrimary}}
-          className={`liquid-glass-pill lg-rim-edge relative max-w-[calc(100vw-12px)] rounded-full border overflow-hidden ${
+          className={`liquid-glass-pill relative max-w-[calc(100vw-12px)] rounded-full border overflow-hidden ${
             visible ? 'pointer-events-auto' : 'pointer-events-none'
           }`}
         >
@@ -195,41 +220,42 @@ export const BottomControlDock = memo(function BottomControlDock({
             {dockItems.map((item) => {
               const Icon = item.icon;
               const active = isItemActive(item.id);
+              const isSheetAction = PANEL_SHEET_ACTIONS.has(item.id);
               const isTrackItem = item.id === 'reciteTrack';
               const isTrackHealthy =
                 isTrackItem && reciteTrackActive && reciteTrackStatus === 'listening';
               const isTrackError = isTrackItem && reciteTrackStatus === 'error';
               const isTrackLoading = isTrackItem && reciteTrackActive && reciteTrackLoading;
+              const isTrackPrismActive = isTrackItem && reciteTrackActive && !isTrackError;
 
-              const iconColor = isTrackHealthy
-                ? '#34D399'
+              const iconColor = isTrackPrismActive
+                ? LIQUID_GLASS.textPrimary
                 : isTrackError
                   ? '#F87171'
-                  : isTrackLoading
-                    ? '#FBBF24'
-                    : active
-                      ? LIQUID_GLASS.textPrimary
-                      : LIQUID_GLASS.textSecondary;
+                  : active
+                    ? LIQUID_GLASS.textPrimary
+                    : LIQUID_GLASS.textSecondary;
 
-              const labelColor = isTrackHealthy
-                ? '#6EE7B7'
+              const labelColor = isTrackPrismActive
+                ? LIQUID_GLASS.textPrimary
                 : isTrackError
                   ? '#FCA5A5'
                   : active
                     ? LIQUID_GLASS.textPrimary
                     : LIQUID_GLASS.textMuted;
 
-              const iconFilter = isTrackHealthy
-                ? 'drop-shadow(0 0 8px rgba(52, 211, 153, 0.55))'
-                : isTrackError
-                  ? 'drop-shadow(0 0 8px rgba(248, 113, 113, 0.45))'
-                  : undefined;
+              const iconFilter = isTrackError
+                ? 'drop-shadow(0 0 8px rgba(248, 113, 113, 0.45))'
+                : undefined;
 
               return (
-                <button
+                <motion.button
                   key={item.id}
+                  ref={(el) => registerAnchor(item.id, el)}
                   type="button"
                   data-dock-action={item.id}
+                  whileTap={isMotionEnabled ? {scale: 0.93} : undefined}
+                  transition={toFramerSpring('tactileTap')}
                   onClick={(e) => {
                     e.stopPropagation();
                     triggerLivingGlassActionBloom(isTrackItem ? 1.0 : 0.95);
@@ -240,22 +266,36 @@ export const BottomControlDock = memo(function BottomControlDock({
                     color: iconColor,
                   }}
                   className={`liquid-glass-interactive relative overflow-hidden min-h-[44px] min-w-[48px] sm:min-w-[64px] px-2 sm:px-3 py-1 rounded-full flex flex-col items-center justify-center gap-[3px] whitespace-nowrap shrink-0 ${
-                    active
-                      ? 'liquid-glass-pill-active lg-rim-edge lg-rim-edge-active border'
-                      : isTrackError
-                        ? 'lg-rim-edge lg-rim-error border'
-                        : 'border border-transparent hover:opacity-100 opacity-90'
-                  }`}
+                    isTrackError
+                      ? 'bg-red-500/15 border border-red-400/40'
+                      : 'border border-transparent'
+                  } ${active ? 'opacity-100' : 'hover:opacity-100 opacity-90'}`}
                 >
+                  {/* Shared-element morphing pill for mutually exclusive sheet panels (Bookmarks | Search | Settings) */}
+                  {active && isSheetAction && (
+                    <motion.span
+                      layoutId={isMotionEnabled ? 'dock-sheet-active-pill' : undefined}
+                      transition={toFramerSpring('morphSpring')}
+                      className="liquid-glass-pill-active absolute inset-0 rounded-full border pointer-events-none"
+                    />
+                  )}
+                  {/* Independent toggleable active droplet for continuous modes (Recite Track | AutoScroll) */}
+                  {active && !isSheetAction && (
+                    <motion.span
+                      initial={isMotionEnabled ? {opacity: 0, scale: 0.84} : false}
+                      animate={{opacity: 1, scale: 1}}
+                      transition={toFramerSpring('morphSpring')}
+                      className="liquid-glass-pill-active absolute inset-0 rounded-full border pointer-events-none"
+                    />
+                  )}
+
                   <div className="relative z-10 flex items-center justify-center">
                     <div
                       ref={isTrackItem ? trackIconWrapRef : undefined}
                       className="transition-transform duration-100"
                     >
                       <Icon
-                        className={`w-[17px] h-[17px] shrink-0 ${
-                          isTrackLoading ? 'animate-pulse' : ''
-                        }`}
+                        className="w-[17px] h-[17px] shrink-0"
                         style={{
                           color: iconColor,
                           filter: iconFilter,
@@ -275,7 +315,9 @@ export const BottomControlDock = memo(function BottomControlDock({
                     {isTrackLoading && typeof downloadProgress === 'number' && (
                       <span
                         aria-label={`${downloadProgress}%`}
-                        style={{color: LIQUID_GLASS.textPrimary}}
+                        style={{
+                          color: LIQUID_GLASS.textPrimary,
+                        }}
                         className="absolute -top-1 -left-4 text-[9px] font-bold leading-none tabular-nums"
                       >
                         {strings.dir === 'rtl'
@@ -310,11 +352,11 @@ export const BottomControlDock = memo(function BottomControlDock({
                   >
                     {item.label}
                   </span>
-                </button>
+                </motion.button>
               );
             })}
           </div>
-        </GenieMotionBox>
+        </MotionSurface>
       </div>
     </>
   );

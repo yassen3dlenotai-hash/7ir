@@ -14,7 +14,11 @@
  */
 
 import type {BackdropOffset, BackdropWorldSlot} from '../contexts/MushafBackdropContext';
-import type {MushafThemeConfig} from '../types/mushaf';
+import {
+  getThemeRenderKey,
+  mixHexColors,
+  type MushafThemeConfig,
+} from '../types/mushaf';
 import type {LiquidGlassSurfaceType} from './liquidGlass/liquidGlassConfig';
 import {getOpticalTierConfig, type OpticalGlassTier} from './opticalGlassMaps';
 
@@ -106,6 +110,7 @@ vec3 sampleBlurredScene(vec2 uv, float blurPx) {
   c += texture2D(u_backdropTex, clamp(safeUv + vec2(-stepUv.x, -stepUv.y), vec2(0.001), vec2(0.999))).rgb * 0.0625;
   return c;
 }
+
 
 void main() {
   vec2 boxSize = max(vec2(1.0), u_boxRect.zw);
@@ -231,27 +236,28 @@ void main() {
   vec3 H2 = normalize(L2 + V);
 
   float outerMask = x < 0.72 ? pow(max(0.0, 1.0 - x / 0.72), 2.8) : 0.0;
-  float specPrimary = pow(max(0.0001, dot(N, H1)), 28.0) * outerMask;
-  float specCounter = pow(max(0.0001, dot(N, H2)), 24.0) * outerMask * 0.42;
+  float specPrimary = pow(max(0.0001, dot(N, H1)), 26.0) * outerMask;
+  float specCounter = pow(max(0.0001, dot(N, H2)), 22.0) * outerMask * 0.45;
   float angularMod = 0.55 + 0.45 * max(0.0, -grad2D.x * 0.62 - grad2D.y * 0.78);
-  float fresnel = pow(max(0.0, 1.0 - N.z), 3.6) * 0.26 * angularMod * outerMask;
+  float fresnel = pow(max(0.0, 1.0 - N.z), 3.4) * 0.36 * angularMod * outerMask;
 
   float maxHalf = max(1.0, max(halfSize.x, halfSize.y));
   float sweepCoord = dot(p / maxHalf, vec2(0.86, 0.51));
   float sweepPos = sin(u_sweepPhase) * 0.72;
   float sweepDelta = (sweepCoord - sweepPos) * 2.4;
   float sweepWave = exp(-(sweepDelta * sweepDelta));
-  float microLip = smoothstep(max(0.0, 1.8), 0.0, inwardDist);
+  float microLip = smoothstep(max(0.0, 2.0), 0.0, inwardDist);
   float topLeftArc = smoothstep(-0.22, -0.94, dot(grad2D, normalize(vec2(-0.62, -0.78))));
   float bottomRightArc = smoothstep(0.22, 0.94, dot(grad2D, normalize(vec2(0.55, 0.84))));
-  float sweepEnergy = microLip * (topLeftArc * (0.18 + 0.34 * sweepWave) + bottomRightArc * (0.10 + 0.16 * (1.0 - sweepWave)));
+  float sweepEnergy = microLip * (topLeftArc * (0.24 + 0.42 * sweepWave) + bottomRightArc * (0.14 + 0.22 * (1.0 - sweepWave)));
 
-  float specGain = (u_isDark > 0.5 ? 0.42 : 0.30) * u_specularOpacity;
-  float lightEnergy = (specPrimary * 0.95 + specCounter + fresnel) * specGain + sweepEnergy * specGain * 0.45;
+  float specGain = (u_isDark > 0.5 ? 0.62 : 0.52) * u_specularOpacity;
+  float lightEnergy = (specPrimary * 1.0 + specCounter + fresnel) * specGain + sweepEnergy * specGain * 0.55;
 
   vec3 baseSpec = u_isDark > 0.5 ? vec3(0.98, 0.97, 0.94) : vec3(1.0, 0.998, 0.99);
   vec3 warmSpec = u_isDark > 0.5 ? vec3(1.0, 0.91, 0.72) : vec3(0.98, 0.90, 0.64);
   vec3 specularColor = mix(baseSpec, warmSpec, clamp(u_specularSaturation, 0.0, 1.0));
+
   vec3 finalRgb = clamp(glassColor + specularColor * lightEnergy, 0.0, 1.0);
 
   gl_FragColor = vec4(finalRgb * matte, matte);
@@ -329,7 +335,17 @@ class OpticalWebGLCompositor {
   private targetCtxCache = new WeakMap<HTMLCanvasElement, CanvasRenderingContext2D>();
 
   private ensureInit(): boolean {
-    if (this.initialized) return this.supported;
+    if (this.initialized) {
+      if (this.supported && this.gl && this.gl.isContextLost()) {
+        this.initialized = false;
+        this.supported = false;
+        this.gl = null;
+        this.glCanvas = null;
+        this.lastSceneSignature = '';
+      } else {
+        return this.supported;
+      }
+    }
     this.initialized = true;
 
     if (typeof document === 'undefined') {
@@ -341,6 +357,16 @@ class OpticalWebGLCompositor {
       const glCanvas = document.createElement('canvas');
       glCanvas.width = 64;
       glCanvas.height = 64;
+      glCanvas.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault();
+        this.initialized = false;
+        this.supported = false;
+        this.lastSceneSignature = '';
+      });
+      glCanvas.addEventListener('webglcontextrestored', () => {
+        this.initialized = false;
+        this.lastSceneSignature = '';
+      });
       const opts: WebGLContextAttributes = {
         alpha: true,
         premultipliedAlpha: true,
@@ -353,7 +379,7 @@ class OpticalWebGLCompositor {
         (glCanvas.getContext('webgl2', opts) as WebGLRenderingContext | null) ??
         (glCanvas.getContext('webgl', opts) as WebGLRenderingContext | null);
 
-      if (!gl) {
+      if (!gl || gl.isContextLost()) {
         this.supported = false;
         return false;
       }
@@ -537,15 +563,16 @@ class OpticalWebGLCompositor {
     const ox = Math.round(params.offset.x * 2) / 2;
     const oy = Math.round(params.offset.y * 2) / 2;
 
+    const themeKey = getThemeRenderKey(params.theme);
     const slotSig = params.slots
       .map((s) => {
         const edition = s.payload.edition ?? 'madinah-clean';
-        const snapUrl = params.snapshots[`${edition}:${s.page}:${params.theme.id}`] ?? '';
+        const snapUrl = params.snapshots[`${edition}:${s.page}:${themeKey}`] ?? '';
         return `${s.key}:${edition}:${Math.round(s.x)}:${Math.round(s.y)}:${Math.round(s.width)}:${Math.round(s.height)}:${snapUrl.slice(-16)}`;
       })
       .join('|');
 
-    const sig = `${params.theme.id}:${vw}x${vh}:${ox},${oy}:${this.decodedCount}:${slotSig}`;
+    const sig = `${themeKey}:${vw}x${vh}:${ox},${oy}:${this.decodedCount}:${slotSig}`;
     if (sig === this.lastSceneSignature) {
       return false;
     }
@@ -553,9 +580,10 @@ class OpticalWebGLCompositor {
     this.viewportCssW = vw;
     this.viewportCssH = vh;
 
-    // Render offscreen scene at 0.5x CSS viewport scale (4x fewer raster & GPU texture upload pixels)
-    const scW = Math.max(64, Math.round(vw * 0.5));
-    const scH = Math.max(64, Math.round(vh * 0.5));
+    // Render offscreen scene at crisp resolution (0.72x desktop, 0.62x mobile)
+    const sceneScale = vw >= 768 ? 0.72 : 0.62;
+    const scW = Math.min(1440, Math.max(64, Math.round(vw * sceneScale)));
+    const scH = Math.min(1080, Math.max(64, Math.round(vh * sceneScale)));
     if (this.sceneCanvas.width !== scW || this.sceneCanvas.height !== scH) {
       this.sceneCanvas.width = scW;
       this.sceneCanvas.height = scH;
@@ -575,15 +603,15 @@ class OpticalWebGLCompositor {
         vh * 0.42,
         Math.max(vw, vh) * 0.65
       );
-      rg.addColorStop(0, '#1D1C19');
-      rg.addColorStop(0.58, '#141412');
-      rg.addColorStop(1, '#0E0E0C');
+      rg.addColorStop(0, mixHexColors(params.theme.bg, '#FFFFFF', 0.04));
+      rg.addColorStop(0.58, params.theme.bg);
+      rg.addColorStop(1, mixHexColors(params.theme.bg, '#000000', 0.25));
       ctx.fillStyle = rg;
       ctx.fillRect(0, 0, vw, vh);
     } else {
       const lg = ctx.createLinearGradient(0, 0, 0, vh);
-      lg.addColorStop(0, '#FDF9EE');
-      lg.addColorStop(1, '#F8F1DF');
+      lg.addColorStop(0, mixHexColors(params.theme.bg, '#FFFFFF', 0.24));
+      lg.addColorStop(1, mixHexColors(params.theme.bg, '#000000', 0.04));
       ctx.fillStyle = lg;
       ctx.fillRect(0, 0, vw, vh);
     }
@@ -601,7 +629,7 @@ class OpticalWebGLCompositor {
       }
 
       const edition = slot.payload.edition ?? 'madinah-clean';
-      const snapUrl = params.snapshots[`${edition}:${slot.page}:${params.theme.id}`];
+      const snapUrl = params.snapshots[`${edition}:${slot.page}:${themeKey}`];
       if (!snapUrl) continue;
       const img = this.getOrLoadImage(snapUrl, params.onAsyncImageReady);
       if (!img) continue;
@@ -680,7 +708,7 @@ class OpticalWebGLCompositor {
 
     const w = Math.max(16, params.box.width);
     const h = Math.max(16, params.box.height);
-    const scale = Math.max(0.45, Math.min(1.0, params.dpr));
+    const scale = Math.max(0.3, Math.min(1.0, params.dpr));
     const pxW = Math.max(16, Math.round(w * scale));
     const pxH = Math.max(16, Math.round(h * scale));
 

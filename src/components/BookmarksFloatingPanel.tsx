@@ -8,10 +8,9 @@ import {
   RotateCcw,
   Star,
   Trash2,
-  X,
 } from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
-import {memo, useEffect, useMemo, useState} from 'react';
+import {memo, useEffect, useMemo, useRef, useState} from 'react';
 import {
   findFurthestBookmarkId,
   normalizeTasmeeAyahRange,
@@ -26,12 +25,19 @@ import {
   previewDailyPagesForTarget,
   type KhatmahPlan,
 } from '../lib/khatmah';
+import {evaluateHorizontalSwipeAction} from '../lib/adaptiveOverlay';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
+import {
+  PointerVelocityTracker,
+  publishScrollProgress,
+  type SheetDetentState,
+} from '../lib/motionEngine';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import type {ReadingPosition} from '../lib/readingPosition';
 import {getSurah, mushafIndex, toArabicIndic, type ProgressBookmark} from '../types/mushaf';
-import {GenieMotionBox} from './GenieMotion';
 import {LiquidGlassSurface} from './LiquidGlassSurface';
+import {MotionStaggerGroup, MotionStaggerItem, MotionViewSwitch} from './MotionStagger';
+import {MotionSurface} from './MotionSurface';
 
 interface Props {
   open: boolean;
@@ -72,6 +78,246 @@ function formatBookmarkTimestamp(ts: number): string {
 }
 
 const PRESET_DAYS = [7, 15, 30, 60, 121];
+const TAB_ORDER: Record<'bookmarks' | 'khatmah' | 'tasmee', number> = {
+  bookmarks: 0,
+  khatmah: 1,
+  tasmee: 2,
+};
+
+function SwipeableBookmarkRow({
+  bookmark,
+  isFurthest,
+  dateLabel,
+  performanceProfile,
+  strings,
+  onJump,
+  onDelete,
+}: {
+  bookmark: ProgressBookmark;
+  isFurthest: boolean;
+  dateLabel: string;
+  performanceProfile: PerformanceProfile;
+  strings: AppStrings;
+  onJump: () => void;
+  onDelete: () => void;
+}) {
+  const isLightMode = performanceProfile === 'light';
+  const [offsetX, setOffsetX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const trackerRef = useRef(new PointerVelocityTracker(90));
+  const dragRef = useRef<{
+    pointerId: number | null;
+    startX: number;
+    startY: number;
+    baseOffsetX: number;
+    engaged: boolean;
+    moved: boolean;
+  }>({
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    baseOffsetX: 0,
+    engaged: false,
+    moved: false,
+  });
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isLightMode) return;
+    if ((e.target as HTMLElement | null)?.closest('[data-swipe-tray="true"]')) return;
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      baseOffsetX: offsetX,
+      engaged: false,
+      moved: false,
+    };
+    trackerRef.current.reset(e.clientX, e.clientY, e.timeStamp);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isLightMode) return;
+    const d = dragRef.current;
+    if (d.pointerId !== e.pointerId) return;
+    trackerRef.current.push(e.clientX, e.clientY, e.timeStamp);
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (!d.engaged) {
+      if (Math.hypot(dx, dy) < 8) return;
+      if (Math.abs(dy) >= Math.abs(dx) * 0.9) {
+        d.pointerId = null;
+        return;
+      }
+      d.engaged = true;
+      d.moved = true;
+      setDragging(true);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic event errors
+      }
+    }
+    const evaluated = evaluateHorizontalSwipeAction({
+      rawDx: d.baseOffsetX + dx,
+      velocityPxPerMs: trackerRef.current.getVelocity().vx,
+    });
+    setOffsetX(evaluated.clampedOffsetX);
+  };
+
+  const finishSwipe = (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const d = dragRef.current;
+    if (d.pointerId !== e.pointerId) return;
+    d.pointerId = null;
+    if (!d.engaged) return;
+    d.engaged = false;
+    setDragging(false);
+    if (cancelled) {
+      setOffsetX(0);
+      return;
+    }
+    const {vx} = trackerRef.current.getVelocity();
+    const evaluated = evaluateHorizontalSwipeAction({
+      rawDx: offsetX,
+      velocityPxPerMs: vx,
+    });
+    setOffsetX(evaluated.snapTargetX);
+  };
+
+  const revealedSide = offsetX < -2 ? 'right' : offsetX > 2 ? 'left' : 'none';
+  const revealRatio = Math.min(1, Math.abs(offsetX) / 108);
+
+  return (
+    <div
+      className="relative rounded-[20px] overflow-hidden"
+      style={{touchAction: isLightMode ? undefined : 'pan-y'}}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={(e) => finishSwipe(e, false)}
+      onPointerCancel={(e) => finishSwipe(e, true)}
+    >
+      {/* Live-revealed action tray behind the row when dragged horizontally */}
+      {!isLightMode && revealedSide !== 'none' && (
+        <div
+          data-swipe-tray="true"
+          style={{
+            opacity: Math.max(0.25, revealRatio),
+          }}
+          className={`absolute inset-y-0 ${
+            revealedSide === 'right' ? 'right-1.5' : 'left-1.5'
+          } flex items-center gap-1.5 z-0`}
+        >
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setOffsetX(0);
+              onJump();
+            }}
+            style={{color: LIQUID_GLASS.textPrimary}}
+            className="liquid-glass-pill-active liquid-glass-interactive h-10 px-2.5 rounded-2xl border text-[11px] font-semibold"
+          >
+            {strings.bookmarks.swipeOpenBtn}
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete();
+            }}
+            aria-label={`حذف موضع سورة ${bookmark.surahName} الآية ${bookmark.ayahNumber}`}
+            className="liquid-glass-interactive h-10 px-2.5 rounded-2xl border border-red-500/35 bg-red-500/20 text-red-300 text-[11px] font-semibold flex items-center gap-1"
+          >
+            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.85} />
+            <span>{strings.bookmarks.swipeDeleteBtn}</span>
+          </button>
+        </div>
+      )}
+
+      <div
+        style={
+          !isLightMode
+            ? {
+                transform: `translate3d(${offsetX.toFixed(1)}px, 0, 0)`,
+                transition: dragging
+                  ? undefined
+                  : 'transform 190ms cubic-bezier(0.22, 1, 0.36, 1)',
+              }
+            : undefined
+        }
+        className={`relative z-10 rounded-[20px] border flex items-center justify-between gap-2 p-2.5 transition-colors ${
+          isFurthest ? 'liquid-glass-pill-active' : 'liquid-glass-nested'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            if (Math.abs(offsetX) > 12) {
+              setOffsetX(0);
+              return;
+            }
+            onJump();
+          }}
+          className="liquid-glass-interactive flex-1 min-w-0 text-right flex items-center gap-2.5 px-2 py-1.5 rounded-2xl"
+        >
+          <span className="shrink-0 flex items-center justify-center w-7 h-7 rounded-full">
+            {isFurthest ? (
+              <Star
+                aria-label="أبعد موضع تقدم"
+                className="w-4 h-4"
+                style={{
+                  color: LIQUID_GLASS.textPrimary,
+                  fill: LIQUID_GLASS.textPrimary,
+                }}
+                strokeWidth={1.8}
+              />
+            ) : (
+              <Bookmark
+                className="w-4 h-4"
+                style={{color: LIQUID_GLASS.textSecondary}}
+                strokeWidth={1.7}
+              />
+            )}
+          </span>
+
+          <div className="min-w-0 flex-1">
+            <div
+              className="text-xs sm:text-[13px] font-semibold truncate"
+              style={{color: LIQUID_GLASS.textPrimary}}
+            >
+              سورة {bookmark.surahName} — الآية {toArabicIndic(bookmark.ayahNumber)} · ص{' '}
+              {toArabicIndic(bookmark.page)}
+            </div>
+            <div
+              className="text-[11px] mt-0.5 flex items-center gap-1.5 tabular-nums"
+              style={{color: LIQUID_GLASS.textMuted}}
+            >
+              <span>الجزء {toArabicIndic(bookmark.juz)}</span>
+              {dateLabel && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{dateLabel}</span>
+                </>
+              )}
+            </div>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete();
+          }}
+          aria-label={`حذف موضع سورة ${bookmark.surahName} الآية ${bookmark.ayahNumber}`}
+          style={{color: LIQUID_GLASS.textMuted}}
+          className="liquid-glass-interactive w-10 h-10 rounded-full flex items-center justify-center shrink-0 hover:text-red-500 dark:hover:text-red-300"
+        >
+          <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
   open,
@@ -92,7 +338,13 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
   onStopTasmee,
   onClose,
 }: Props) {
+  const scrimRef = useRef<HTMLDivElement | null>(null);
   const [activeTab, setActiveTab] = useState<'bookmarks' | 'khatmah' | 'tasmee'>('bookmarks');
+  const [sheetDetent, setSheetDetent] = useState<SheetDetentState>('compact');
+  const prevTabRef = useRef(activeTab);
+  const tabDir: 1 | -1 = TAB_ORDER[activeTab] >= TAB_ORDER[prevTabRef.current] ? 1 : -1;
+  prevTabRef.current = activeTab;
+
   const [daysInput, setDaysInput] = useState<string>(
     String(khatmahPlan?.targetDays ?? 30)
   );
@@ -104,7 +356,11 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
   const [tasmeeEndInput, setTasmeeEndInput] = useState<string>('');
 
   useEffect(() => {
-    if (open && currentPosition.surahNumber >= 1) {
+    if (!open) {
+      setSheetDetent('compact');
+      return;
+    }
+    if (currentPosition.surahNumber >= 1) {
       setTasmeeSurah(currentPosition.surahNumber);
     }
   }, [open, currentPosition.surahNumber]);
@@ -147,17 +403,41 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
         <div
           key="bookmarks-sheet-backdrop"
           dir={strings.dir}
-          className="fixed inset-x-0 top-0 bottom-[70px] z-35 flex items-end justify-center px-3 sm:px-4 pb-2"
-          onClick={onClose}
+          className={`fixed inset-x-0 top-0 bottom-[70px] z-35 flex items-end justify-center px-3 sm:px-4 pb-2 ${
+            open ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
+          onClick={open ? onClose : undefined}
         >
-          <GenieMotionBox
-            dockAction="bookmarks"
+          <div
+            ref={scrimRef}
+            aria-hidden="true"
+            style={{backgroundColor: LIQUID_GLASS.scrimBg, opacity: 0}}
+            className="fixed inset-0 pointer-events-none"
+          />
+          <MotionSurface
+            surfaceId="bookmarks-sheet"
+            originId="bookmarks"
             anchorEdge="bottom"
-            travelPx={52}
+            travelPx={44}
+            preset="panelSpring"
+            cornerRadiusPx={28}
+            enableDragDismiss={true}
+            enableMultiDetent={true}
+            detent={sheetDetent}
+            onDetentChange={setSheetDetent}
+            showDragHandle={true}
+            onRequestDismiss={onClose}
+            scrimRef={scrimRef}
+            scrimMaxOpacity={0.75}
+            dir={strings.dir}
             performanceProfile={performanceProfile}
             onClick={(e) => e.stopPropagation()}
-            style={{color: LIQUID_GLASS.textPrimary}}
-            className="liquid-glass-frosted lg-rim-edge relative w-full max-w-lg rounded-[28px] border max-h-[72dvh] flex flex-col overflow-hidden"
+            style={{
+              color: LIQUID_GLASS.textPrimary,
+              height: sheetDetent === 'expanded' ? '84dvh' : undefined,
+              maxHeight: sheetDetent === 'expanded' ? '88dvh' : '68dvh',
+            }}
+            className="liquid-glass-frosted relative z-10 w-full max-w-lg rounded-[28px] border flex flex-col overflow-hidden"
           >
             <LiquidGlassSurface
               performanceProfile={performanceProfile}
@@ -166,8 +446,30 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
               active={open}
             />
 
-        <div className="relative z-10 p-5 flex flex-col gap-3.5 min-h-0 flex-1">
-          <div className="flex items-center justify-between gap-3">
+            {open && activeTab === 'tasmee' && (
+              performanceProfile === 'performance' ? (
+                <div aria-hidden="true" className="tasmee-mesh-orbs-layer">
+                  <span className="tasmee-mesh-orb tasmee-orb-blue" />
+                  <span className="tasmee-mesh-orb tasmee-orb-violet" />
+                  <span className="tasmee-mesh-orb tasmee-orb-magenta" />
+                  <span className="tasmee-mesh-orb tasmee-orb-pink" />
+                  <span className="tasmee-mesh-orb tasmee-orb-cyan" />
+                  <span className="tasmee-mesh-orb tasmee-orb-lavender" />
+                </div>
+              ) : (
+                <div aria-hidden="true" className="tasmee-mesh-orbs-layer--light">
+                  <span className="tasmee-mesh-orb-light tasmee-mesh-orb-light-1" />
+                  <span className="tasmee-mesh-orb-light tasmee-mesh-orb-light-2" />
+                  <span className="tasmee-mesh-orb-light tasmee-mesh-orb-light-3" />
+                </div>
+              )
+            )}
+
+        <div className="relative z-10 px-5 pb-5 pt-1 flex flex-col gap-3.5 min-h-0 flex-1">
+          <div
+            data-motion-drag-zone="true"
+            className="flex items-center justify-between gap-3 touch-none cursor-grab active:cursor-grabbing"
+          >
             <div>
               <h2 className="text-sm font-bold" style={{color: LIQUID_GLASS.textPrimary}}>
                 {activeTab === 'bookmarks'
@@ -186,16 +488,6 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
                   : strings.bookmarks.subtitleTasmee}
               </p>
             </div>
-
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={strings.bookmarks.closeAria}
-              style={{color: LIQUID_GLASS.textMuted}}
-              className="liquid-glass-interactive w-10 h-10 rounded-full flex items-center justify-center shrink-0"
-            >
-              <X className="w-4 h-4" strokeWidth={1.85} />
-            </button>
           </div>
 
           {/* 3-Tab Switcher: Bookmarks | Khatmah | Tasmee */}
@@ -283,6 +575,12 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
             </button>
           </div>
 
+          <MotionViewSwitch
+            viewKey={activeTab}
+            direction={tabDir}
+            dir={strings.dir}
+            className="flex-1 flex flex-col gap-3 min-h-0"
+          >
           {activeTab === 'bookmarks' ? (
             <>
               {/* Synced active reading position bar */}
@@ -310,7 +608,16 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto liquid-glass-scroll space-y-2 pr-0.5 min-h-0">
+              <div
+                onScroll={(e) =>
+                  publishScrollProgress(
+                    'bookmarks-scroll',
+                    e.currentTarget.scrollTop,
+                    Math.max(1, e.currentTarget.scrollHeight - e.currentTarget.clientHeight)
+                  )
+                }
+                className="flex-1 overflow-y-auto liquid-glass-scroll space-y-2 pr-0.5 min-h-0"
+              >
                 {ordered.length === 0 ? (
                   <div className="liquid-glass-nested p-6 rounded-[20px] border text-center space-y-2">
                     <Bookmark
@@ -326,90 +633,40 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
                     </p>
                   </div>
                 ) : (
-                  ordered.map((bm) => {
+                  <MotionStaggerGroup className="space-y-2">
+                  {ordered.map((bm, idx) => {
                     const isFurthest = bm.id === furthestId;
                     const dateLabel = formatBookmarkTimestamp(bm.createdAt);
-
-                    return (
-                      <div
+                    const row = (
+                      <SwipeableBookmarkRow
                         key={bm.id}
-                        className={`rounded-[20px] border flex items-center justify-between gap-2 p-2.5 transition-colors ${
-                          isFurthest ? 'liquid-glass-pill-active' : 'liquid-glass-nested'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onJumpToBookmark(bm);
-                            onClose();
-                          }}
-                          className="liquid-glass-interactive flex-1 min-w-0 text-right flex items-center gap-2.5 px-2 py-1.5 rounded-2xl"
-                        >
-                          <span className="shrink-0 flex items-center justify-center w-7 h-7 rounded-full">
-                            {isFurthest ? (
-                              <Star
-                                aria-label="أبعد موضع تقدم"
-                                className="w-4 h-4"
-                                style={{
-                                  color: LIQUID_GLASS.textPrimary,
-                                  fill: LIQUID_GLASS.textPrimary,
-                                }}
-                                strokeWidth={1.8}
-                              />
-                            ) : (
-                              <Bookmark
-                                className="w-4 h-4"
-                                style={{color: LIQUID_GLASS.textSecondary}}
-                                strokeWidth={1.7}
-                              />
-                            )}
-                          </span>
-
-                          <div className="min-w-0 flex-1">
-                            <div
-                              className="text-xs sm:text-[13px] font-semibold truncate"
-                              style={{color: LIQUID_GLASS.textPrimary}}
-                            >
-                              سورة {bm.surahName} — الآية {toArabicIndic(bm.ayahNumber)} · ص{' '}
-                              {toArabicIndic(bm.page)}
-                            </div>
-                            <div
-                              className="text-[11px] mt-0.5 flex items-center gap-1.5 tabular-nums"
-                              style={{color: LIQUID_GLASS.textMuted}}
-                            >
-                              <span>الجزء {toArabicIndic(bm.juz)}</span>
-                              {dateLabel && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span>{dateLabel}</span>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onDeleteBookmark(bm.id);
-                          }}
-                          aria-label={`حذف موضع سورة ${bm.surahName} الآية ${bm.ayahNumber}`}
-                          style={{color: LIQUID_GLASS.textMuted}}
-                          className="liquid-glass-interactive w-10 h-10 rounded-full flex items-center justify-center shrink-0 hover:text-red-500 dark:hover:text-red-300"
-                        >
-                          <Trash2 className="w-4 h-4" strokeWidth={1.75} />
-                        </button>
-                      </div>
+                        bookmark={bm}
+                        isFurthest={isFurthest}
+                        dateLabel={dateLabel}
+                        performanceProfile={performanceProfile}
+                        strings={strings}
+                        onJump={() => {
+                          onJumpToBookmark(bm);
+                          onClose();
+                        }}
+                        onDelete={() => onDeleteBookmark(bm.id)}
+                      />
                     );
-                  })
+                    return idx < 8 ? (
+                      <MotionStaggerItem key={bm.id}>{row}</MotionStaggerItem>
+                    ) : (
+                      row
+                    );
+                  })}
+                  </MotionStaggerGroup>
                 )}
               </div>
             </>
           ) : activeTab === 'khatmah' ? (
             <div className="flex-1 overflow-y-auto liquid-glass-scroll space-y-3 pr-0.5 min-h-0">
               {showSetupForm ? (
-                <div className="space-y-3">
+                <MotionStaggerGroup className="space-y-3">
+                  <MotionStaggerItem>
                   <div className="liquid-glass-nested p-3.5 rounded-[20px] border space-y-3">
                     <div className="flex items-center gap-2 text-xs font-semibold">
                       <CalendarDays className="w-4 h-4" strokeWidth={1.8} />
@@ -482,8 +739,10 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
                       </button>
                     </div>
                   </div>
+                  </MotionStaggerItem>
 
                   {/* Live Mathematical Preview */}
+                  <MotionStaggerItem>
                   <div className="liquid-glass-pill-active p-4 rounded-[20px] border space-y-1.5 text-right">
                     <div className="text-[11px] font-semibold" style={{color: LIQUID_GLASS.textMuted}}>
                       الحسبة الرياضية لختمتك ({toArabicIndic(preview.totalPagesToRead)} صفحة ÷{' '}
@@ -497,7 +756,9 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
                       <span className="font-bold">{toArabicIndic(preview.firstDayStopPage)}</span>
                     </div>
                   </div>
+                  </MotionStaggerItem>
 
+                  <MotionStaggerItem>
                   <div className="flex items-center gap-2">
                     {editingPlan && khatmahPlan && (
                       <button
@@ -525,12 +786,14 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
                       اعتماد خطة التختيم
                     </button>
                   </div>
-                </div>
+                  </MotionStaggerItem>
+                </MotionStaggerGroup>
               ) : (
                 khatmahPlan &&
                 khatmahStatus && (
-                  <div className="space-y-3">
+                  <MotionStaggerGroup className="space-y-3">
                     {/* Overall Progress Summary */}
+                    <MotionStaggerItem>
                     <div className="liquid-glass-nested p-3.5 rounded-[20px] border space-y-2">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold">
@@ -561,7 +824,9 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
                         <span>المتبقي: {toArabicIndic(khatmahStatus.remainingPages)} صفحة</span>
                       </div>
                     </div>
+                    </MotionStaggerItem>
 
+                    <MotionStaggerItem>
                     {khatmahStatus.isFinished ? (
                       <div className="liquid-glass-pill-active p-5 rounded-[20px] border text-center space-y-2.5">
                         <CheckCircle2 className="w-7 h-7 mx-auto text-emerald-500" strokeWidth={1.8} />
@@ -692,7 +957,8 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
                         حذف الخطة
                       </button>
                     </div>
-                  </div>
+                    </MotionStaggerItem>
+                  </MotionStaggerGroup>
                 )
               )}
             </div>
@@ -710,6 +976,8 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
               }}
               className="flex-1 overflow-y-auto liquid-glass-scroll space-y-3.5 pr-0.5 min-h-0"
             >
+              <MotionStaggerGroup className="space-y-3.5">
+              <MotionStaggerItem>
               <div className="liquid-glass-nested p-3.5 rounded-[20px] border space-y-3">
                 <div className="space-y-1.5">
                   <label
@@ -787,7 +1055,9 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
                   {strings.bookmarks.tasmeeOptionalNote}
                 </p>
               </div>
+              </MotionStaggerItem>
 
+              <MotionStaggerItem>
               <div className="liquid-glass-pill-active p-3.5 rounded-[20px] border space-y-1">
                 <div className="text-xs font-bold tabular-nums" style={{color: LIQUID_GLASS.textPrimary}}>
                   {isRtl
@@ -804,7 +1074,9 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
                     : `${tasmeeRange.totalAyahs} ${strings.search.ayahUnit} · ${strings.bookmarks.pageShort} ${tasmeeRange.startPage}`}
                 </div>
               </div>
+              </MotionStaggerItem>
 
+              <MotionStaggerItem>
               <button
                 type="submit"
                 style={{color: LIQUID_GLASS.textPrimary}}
@@ -827,10 +1099,13 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
                   {strings.bookmarks.tasmeeStopBtn}
                 </button>
               )}
+              </MotionStaggerItem>
+              </MotionStaggerGroup>
             </form>
           )}
+          </MotionViewSwitch>
         </div>
-      </GenieMotionBox>
+      </MotionSurface>
     </div>
       )}
     </AnimatePresence>

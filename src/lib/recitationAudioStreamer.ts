@@ -159,18 +159,7 @@ async function resolveBundledWasmAssets(): Promise<{
   wasmUrl?: string;
   mjsUrl?: string;
 }> {
-  const toAbs = (url: unknown): string | undefined => {
-    if (typeof url !== 'string' || !url) return undefined;
-    return typeof window !== 'undefined' ? new URL(url, window.location.href).href : url;
-  };
-  const [wasmRes, mjsRes] = await Promise.allSettled([
-    import('onnxruntime-web/ort-wasm-simd-threaded.jsep.wasm?url'),
-    import('onnxruntime-web/ort-wasm-simd-threaded.jsep.mjs?url'),
-  ]);
-  return {
-    wasmUrl: wasmRes.status === 'fulfilled' ? toAbs(wasmRes.value.default) : undefined,
-    mjsUrl: mjsRes.status === 'fulfilled' ? toAbs(mjsRes.value.default) : undefined,
-  };
+  return {};
 }
 
 function getSharedWorker(): Worker {
@@ -180,6 +169,48 @@ function getSharedWorker(): Worker {
     });
   }
   return sharedWorker;
+}
+
+let backgroundPreloadStarted = false;
+
+export async function preloadRecitationModel(): Promise<boolean> {
+  if (sharedModelReady) return true;
+  if (backgroundPreloadStarted) return false;
+  if (typeof Worker === 'undefined') return false;
+  backgroundPreloadStarted = true;
+
+  try {
+    const worker = getSharedWorker();
+    const requestId = nextRequestId++;
+    const {wasmUrl: bundledWasmUrl, mjsUrl: bundledMjsUrl} = await resolveBundledWasmAssets();
+
+    return await new Promise<boolean>((resolve) => {
+      const onInitMessage = (ev: MessageEvent<WorkerOutMessage>) => {
+        const m = ev.data;
+        if (m.type === 'ready' && m.requestId === requestId) {
+          sharedModelReady = true;
+          worker.removeEventListener('message', onInitMessage);
+          resolve(true);
+        } else if (m.type === 'error' && m.requestId === requestId) {
+          worker.removeEventListener('message', onInitMessage);
+          backgroundPreloadStarted = false;
+          resolve(false);
+        }
+      };
+      worker.addEventListener('message', onInitMessage);
+      const initMsg: WorkerInMessage = {
+        type: 'init',
+        requestId,
+        tier: detectAutoWebTier(),
+        bundledWasmUrl,
+        bundledMjsUrl,
+      };
+      worker.postMessage(initMsg);
+    });
+  } catch {
+    backgroundPreloadStarted = false;
+    return false;
+  }
 }
 
 function createPreparedMicrophoneSync(): PreparedMicrophone {

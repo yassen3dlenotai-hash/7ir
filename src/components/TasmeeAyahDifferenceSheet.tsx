@@ -1,12 +1,12 @@
-import {AlertCircle, CheckCircle, HelpCircle, Volume2, X} from 'lucide-react';
-import {motion} from 'motion/react';
+import {CheckCircle, HelpCircle, Volume2} from 'lucide-react';
+import {AnimatePresence} from 'motion/react';
 import {memo} from 'react';
-import {IOS_SCRIM_TRANSITION} from '../lib/iosMotion';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import type {TasmeeWordDifference} from '../lib/quranComparisonEngine';
 import {getSurah, toArabicIndic} from '../types/mushaf';
 import {LiquidGlassSurface} from './LiquidGlassSurface';
+import {MotionSurface} from './MotionSurface';
 
 interface Props {
   open: boolean;
@@ -23,41 +23,56 @@ export const TasmeeAyahDifferenceSheet = memo(function TasmeeAyahDifferenceSheet
   performanceProfile,
   onClose,
 }: Props) {
-  if (!open || !activeAyahKey) return null;
-
-  const [surahNumStr, ayahNumStr] = activeAyahKey.split(':');
+  const [surahNumStr, ayahNumStr] = (activeAyahKey ?? '1:1').split(':');
   const surahNum = Number(surahNumStr) || 1;
   const ayahNum = Number(ayahNumStr) || 1;
   const surahInfo = getSurah(surahNum);
 
-  const ayahDiffs = differences.filter(
-    (d) => d.surahNumber === surahNum && d.ayahNumber === ayahNum
-  );
+  const ayahDiffs = activeAyahKey
+    ? differences.filter(
+        (d) => d.surahNumber === surahNum && d.ayahNumber === ayahNum
+      )
+    : [];
 
   return (
-    <div
-      dir="rtl"
-      className="fixed inset-x-0 bottom-24 z-[65] px-3 sm:px-4 flex justify-center pointer-events-none"
-    >
-      <motion.div
-        role="dialog"
-        aria-label="تقرير مطابقة التلاوة"
-        initial={{opacity: 0, y: 16, scale: 0.96}}
-        animate={{opacity: 1, y: 0, scale: 1}}
-        exit={{opacity: 0, y: 12, scale: 0.96}}
-        transition={IOS_SCRIM_TRANSITION}
-        style={{color: LIQUID_GLASS.textPrimary}}
-        className="liquid-glass-sheet lg-rim-edge relative w-full max-w-md rounded-[28px] border overflow-hidden pointer-events-auto p-4 sm:p-5 shadow-2xl backdrop-blur-2xl"
-      >
-        <LiquidGlassSurface
-          performanceProfile={performanceProfile}
-          tier="frosted"
-          cornerRadius={28}
-          active={true}
-        />
+    <AnimatePresence>
+      {open && activeAyahKey && (
+        <div
+          key="tasmee-diff-backdrop"
+          dir="rtl"
+          className="fixed inset-x-0 bottom-24 z-[65] px-3 sm:px-4 flex justify-center pointer-events-none"
+        >
+          <MotionSurface
+            surfaceId="tasmee-diff-sheet"
+            role="dialog"
+            aria-label="تقرير مطابقة التلاوة"
+            anchorEdge="bottom"
+            travelPx={36}
+            preset="panelSpring"
+            cornerRadiusPx={28}
+            enableDragDismiss={true}
+            showDragHandle={true}
+            onRequestDismiss={onClose}
+            dir="rtl"
+            performanceProfile={performanceProfile}
+            style={{color: LIQUID_GLASS.textPrimary}}
+            className={`liquid-glass-sheet relative w-full max-w-md rounded-[28px] border overflow-hidden px-4 pb-4 sm:px-5 sm:pb-5 shadow-2xl ${
+              open && activeAyahKey ? 'pointer-events-auto' : 'pointer-events-none'
+            }`}
+          >
+            <LiquidGlassSurface
+              performanceProfile={performanceProfile}
+              tier="frosted"
+              cornerRadius={28}
+              active={open && Boolean(activeAyahKey)}
+            />
 
-        {/* Header */}
-        <div className="relative z-10 flex items-center justify-between pb-3 border-b" style={{borderColor: LIQUID_GLASS.divider}}>
+            {/* Header */}
+            <div
+              data-motion-drag-zone="true"
+              className="relative z-10 flex items-center justify-between pt-1 pb-3 border-b touch-none cursor-grab active:cursor-grabbing"
+              style={{borderColor: LIQUID_GLASS.divider}}
+            >
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-full bg-amber-500/15 flex items-center justify-center text-amber-400">
               <Volume2 className="w-4 h-4" />
@@ -71,15 +86,6 @@ export const TasmeeAyahDifferenceSheet = memo(function TasmeeAyahDifferenceSheet
               </p>
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="إغلاق"
-            className="liquid-glass-interactive w-8 h-8 rounded-full flex items-center justify-center opacity-70 hover:opacity-100"
-          >
-            <X className="w-4 h-4" />
-          </button>
         </div>
 
         {/* Differences List */}
@@ -170,8 +176,10 @@ export const TasmeeAyahDifferenceSheet = memo(function TasmeeAyahDifferenceSheet
           <span>
             التحقق يقتصر على مقارنة الكلمات ومواضع الآيات (الحذف، الاستبدال، التكرار)، ولا يقيس أحكام التجويد أو الحركات أو مخارج الحروف في هذا الإصدار.
           </span>
+          </div>
+          </MotionSurface>
         </div>
-      </motion.div>
-    </div>
+      )}
+    </AnimatePresence>
   );
 });

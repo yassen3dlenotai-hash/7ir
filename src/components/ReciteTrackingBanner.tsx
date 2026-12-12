@@ -1,18 +1,14 @@
 import {AnimatePresence} from 'motion/react';
-import {CheckCircle2} from 'lucide-react';
+import {CheckCircle2, Loader2} from 'lucide-react';
 import {memo, useEffect, useState} from 'react';
 import type {AppStrings} from '../lib/i18n';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import type {TrackerConnectionStatus} from '../lib/recitationAudioStreamer';
-import {
-  getReciteProgress,
-  subscribeReciteProgress,
-  type ReciteTrackProgressInfo,
-} from '../lib/reciteStatusStore';
+import {getReciteProgress, subscribeReciteProgress} from '../lib/reciteStatusStore';
 import {toArabicIndic} from '../types/mushaf';
-import {GenieMotionBox} from './GenieMotion';
 import {LiquidGlassSurface} from './LiquidGlassSurface';
+import {MotionSurface} from './MotionSurface';
 
 interface Props {
   reciteTrackActive: boolean;
@@ -23,22 +19,11 @@ interface Props {
   strings: AppStrings;
 }
 
-function formatMbNumber(bytes: number, isRtlUi: boolean): string {
-  const mb = bytes / 1048576;
-  const formatted = mb >= 10 ? String(Math.round(mb)) : mb.toFixed(1);
-  if (!isRtlUi) return formatted;
-  return formatted
-    .split('')
-    .map((ch) =>
-      ch >= '0' && ch <= '9' ? toArabicIndic(Number(ch)) : ch === '.' ? '٫' : ch
-    )
-    .join('');
-}
-
 /**
- * Isolated recitation telemetry banner & toast island.
- * Subscribes directly to `reciteStatusStore` for loading progress so <App /> and the Mushaf SVG stage
- * NEVER re-render on progress ticks; hides automatically once the model enters active listening.
+ * Isolated top Dynamic Island toast:
+ * - Shows brief confirmation toasts (`bookmarkToast`), OR
+ * - Shows ONLY the recitation model download / microphone connecting pill while loading,
+ *   then disappears once listening begins (no intrusive menus during recitation).
  */
 export const ReciteTrackingBanner = memo(function ReciteTrackingBanner({
   reciteTrackActive,
@@ -47,105 +32,56 @@ export const ReciteTrackingBanner = memo(function ReciteTrackingBanner({
   performanceProfile,
   strings,
 }: Props) {
-  const isRtlUi = strings.dir === 'rtl';
-  const showBanner =
+  const showLoadingIsland =
+    !bookmarkToast &&
     reciteTrackActive &&
-    (reciteTrackStatus === 'connecting' || reciteTrackStatus === 'loading_model');
+    (reciteTrackStatus === 'loading_model' || reciteTrackStatus === 'connecting');
 
-  const [progressInfo, setProgressInfo] = useState<ReciteTrackProgressInfo | null>(() =>
-    getReciteProgress()
+  const [downloadProgress, setDownloadProgress] = useState<number | null>(() =>
+    reciteTrackActive && reciteTrackStatus === 'loading_model'
+      ? (getReciteProgress()?.progress ?? 0)
+      : null
   );
 
   useEffect(() => {
     if (!reciteTrackActive || reciteTrackStatus !== 'loading_model') {
-      setProgressInfo(null);
+      setDownloadProgress(null);
       return;
     }
-    setProgressInfo(getReciteProgress());
-    return subscribeReciteProgress(setProgressInfo);
+    setDownloadProgress(getReciteProgress()?.progress ?? 0);
+    return subscribeReciteProgress((info) => {
+      setDownloadProgress(info?.progress ?? 0);
+    });
   }, [reciteTrackActive, reciteTrackStatus]);
 
-  const showByteTotals =
-    typeof progressInfo?.totalBytes === 'number' && progressInfo.totalBytes >= 1048576;
+  const isRtl = strings.dir === 'rtl';
+  const progressText =
+    reciteTrackStatus === 'loading_model' && typeof downloadProgress === 'number'
+      ? isRtl
+        ? `${toArabicIndic(downloadProgress)}٪`
+        : `${downloadProgress}%`
+      : null;
 
   return (
     <AnimatePresence>
-      {showBanner ? (
-        <div
-          key="recite-track-glass-backdrop"
-          dir={strings.dir}
-          className="fixed inset-x-0 top-9 z-50 px-4 flex justify-center pointer-events-none"
-        >
-          <GenieMotionBox
-            role="status"
-            anchorEdge="top"
-            anchorX={0.5}
-            travelPx={28}
-            performanceProfile={performanceProfile}
-            style={{color: LIQUID_GLASS.textPrimary}}
-            className="liquid-glass-lens lg-rim-edge relative rounded-full border overflow-hidden max-w-full"
-          >
-            <LiquidGlassSurface
-              performanceProfile={performanceProfile}
-              tier="lens"
-              cornerRadius="pill"
-              active={showBanner}
-            />
-            {reciteTrackStatus === 'connecting' ? (
-              <div className="relative z-10 px-4 py-2 flex items-center gap-2 text-xs font-semibold whitespace-nowrap">
-                <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
-                <span>
-                  {isRtlUi ? 'جاري تهيئة متابعة التلاوة...' : 'Preparing live recitation...'}
-                </span>
-              </div>
-            ) : (
-              <>
-                <div className="relative z-10 px-4 py-2 flex items-center gap-2 text-xs font-semibold whitespace-nowrap">
-                  <span className="inline-block w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
-                  <span>{isRtlUi ? 'جاري تحميل النموذج' : 'Loading Quran model'}</span>
-                  <span
-                    style={{color: LIQUID_GLASS.textPrimary}}
-                    className="tabular-nums font-bold px-1.5 py-0.5 rounded-full bg-white/10"
-                  >
-                    {isRtlUi
-                      ? `${toArabicIndic(progressInfo?.progress ?? 0)}٪`
-                      : `${progressInfo?.progress ?? 0}%`}
-                  </span>
-                  {showByteTotals && progressInfo?.totalBytes ? (
-                    <span
-                      style={{color: LIQUID_GLASS.textSecondary}}
-                      className="tabular-nums text-[11px] font-medium"
-                    >
-                      {isRtlUi
-                        ? `(${formatMbNumber(progressInfo.loadedBytes ?? 0, true)} / ${formatMbNumber(progressInfo.totalBytes, true)} م.ب)`
-                        : `(${formatMbNumber(progressInfo.loadedBytes ?? 0, false)}/${formatMbNumber(progressInfo.totalBytes, false)} MB)`}
-                    </span>
-                  ) : null}
-                </div>
-                <div aria-hidden="true" className="relative z-10 h-[2px] bg-white/10 w-full">
-                  <div
-                    className="h-full bg-amber-300/80 transition-[width] duration-150"
-                    style={{width: `${Math.max(2, progressInfo?.progress ?? 0)}%`}}
-                  />
-                </div>
-              </>
-            )}
-          </GenieMotionBox>
-        </div>
-      ) : bookmarkToast ? (
+      {bookmarkToast ? (
         <div
           key="dynamic-island-toast-backdrop"
           dir={strings.dir}
           className="fixed inset-x-0 top-9 z-50 px-4 flex justify-center pointer-events-none"
         >
-          <GenieMotionBox
+          <MotionSurface
+            surfaceId="bookmark-toast"
             role="status"
             anchorEdge="top"
             anchorX={0.5}
-            travelPx={28}
+            travelPx={24}
+            preset="gentleSettle"
+            cornerRadiusPx={999}
+            dir={strings.dir}
             performanceProfile={performanceProfile}
             style={{color: LIQUID_GLASS.textPrimary}}
-            className="liquid-glass-lens lg-rim-edge relative rounded-full border overflow-hidden max-w-full"
+            className="liquid-glass-lens relative rounded-full border overflow-hidden max-w-full"
           >
             <LiquidGlassSurface
               performanceProfile={performanceProfile}
@@ -161,7 +97,72 @@ export const ReciteTrackingBanner = memo(function ReciteTrackingBanner({
               />
               <span className="truncate">{bookmarkToast}</span>
             </div>
-          </GenieMotionBox>
+          </MotionSurface>
+        </div>
+      ) : showLoadingIsland ? (
+        <div
+          key="dynamic-island-recite-loading"
+          dir={strings.dir}
+          className="fixed inset-x-0 top-9 z-50 px-4 flex justify-center pointer-events-none"
+        >
+          <MotionSurface
+            surfaceId="recite-loading-island"
+            role="status"
+            anchorEdge="top"
+            anchorX={0.5}
+            travelPx={24}
+            preset="gentleSettle"
+            cornerRadiusPx={999}
+            dir={strings.dir}
+            performanceProfile={performanceProfile}
+            style={{color: LIQUID_GLASS.textPrimary}}
+            className="liquid-glass-lens relative rounded-full border overflow-hidden max-w-[min(92vw,340px)]"
+          >
+            <LiquidGlassSurface
+              performanceProfile={performanceProfile}
+              tier="lens"
+              cornerRadius="pill"
+              active={showLoadingIsland}
+            />
+            <div className="relative z-10 px-4 py-2 flex items-center gap-2.5 text-xs font-semibold">
+              <Loader2
+                className={`w-4 h-4 shrink-0 ${
+                  performanceProfile === 'performance' ? 'animate-spin' : ''
+                }`}
+                style={{color: '#60A5FA'}}
+                strokeWidth={2.1}
+              />
+              <span className="truncate">
+                {reciteTrackStatus === 'loading_model'
+                  ? strings.reciteCapsule.loading
+                  : strings.reciteCapsule.connecting}
+              </span>
+              {progressText && (
+                <span
+                  className="tabular-nums text-[11px] font-bold shrink-0 opacity-85"
+                  style={{color: LIQUID_GLASS.textPrimary}}
+                >
+                  {progressText}
+                </span>
+              )}
+            </div>
+            {reciteTrackStatus === 'loading_model' && typeof downloadProgress === 'number' && (
+              <div
+                aria-hidden="true"
+                className="absolute bottom-0 inset-x-3 h-[2px] rounded-full overflow-hidden z-20 opacity-90"
+                style={{backgroundColor: 'rgba(148, 163, 184, 0.2)'}}
+              >
+                <div
+                  className="h-full rounded-full transition-all duration-200"
+                  style={{
+                    width: `${Math.max(4, Math.min(100, downloadProgress))}%`,
+                    background:
+                      'linear-gradient(90deg, #60A5FA 0%, #A78BFA 50%, #F472B6 100%)',
+                  }}
+                />
+              </div>
+            )}
+          </MotionSurface>
         </div>
       ) : null}
     </AnimatePresence>

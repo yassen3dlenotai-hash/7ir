@@ -53,7 +53,7 @@ export function OnboardingStepOne({
         performanceProfile={performanceProfile}
         onClick={(e) => e.stopPropagation()}
         style={{color: LIQUID_GLASS.textPrimary}}
-        className="liquid-glass-frosted lg-rim-edge relative w-full max-w-lg max-h-[82dvh] rounded-[30px] border flex flex-col overflow-hidden shadow-2xl"
+        className="liquid-glass-frosted relative w-full max-w-lg max-h-[82dvh] rounded-[30px] border flex flex-col overflow-hidden shadow-2xl"
       >
         <LiquidGlassSurface
           performanceProfile={performanceProfile}
@@ -186,7 +186,7 @@ export function OnboardingStepOne({
             type="button"
             onClick={() => onConfirm(selectedLang)}
             style={{color: LIQUID_GLASS.textPrimary}}
-            className="liquid-glass-lens lg-rim-edge-active liquid-glass-interactive relative overflow-hidden w-full min-h-[48px] px-5 py-3 rounded-full border text-sm font-bold flex items-center justify-center gap-2"
+            className="liquid-glass-lens liquid-glass-interactive relative overflow-hidden w-full min-h-[48px] px-5 py-3 rounded-full border text-sm font-bold flex items-center justify-center gap-2"
           >
             <LiquidGlassSurface
               performanceProfile={performanceProfile}

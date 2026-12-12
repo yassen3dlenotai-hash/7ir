@@ -1,15 +1,18 @@
 import {BookOpen, FileText, Loader2, Search, X} from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
-import {memo, useEffect, useMemo, useState} from 'react';
+import {memo, useEffect, useMemo, useRef, useState} from 'react';
+import {useMotionEngine} from '../contexts/MotionEngineContext';
 import {resolveTargetPageForSurahAyah, searchSurahs} from '../lib/bookmarks';
 import {getAppStrings, type AppStrings} from '../lib/i18n';
 import {IOS_TAB_PILL_SPRING} from '../lib/iosMotion';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
+import {publishScrollProgress, type SheetDetentState} from '../lib/motionEngine';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import type {QuranAyahSearchHit, QuranSearchResponse} from '../lib/quranSearch';
 import {getPageMeta, getSurah, mushafIndex, toArabicIndic} from '../types/mushaf';
-import {GenieMotionBox} from './GenieMotion';
 import {LiquidGlassSurface} from './LiquidGlassSurface';
+import {MotionStaggerGroup, MotionStaggerItem, MotionViewSwitch} from './MotionStagger';
+import {MotionSurface} from './MotionSurface';
 
 interface Props {
   open: boolean;
@@ -31,12 +34,17 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
   onJumpToTarget,
   onClose,
 }: Props) {
+  const scrimRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const {isMotionEnabled} = useMotionEngine();
   const meta = getPageMeta(currentPage);
   const [searchTab, setSearchTab] = useState<'ayahs' | 'surahs'>('ayahs');
+  const [sheetDetent, setSheetDetent] = useState<SheetDetentState>('compact');
   const [ayahTextQuery, setAyahTextQuery] = useState('');
   const [ayahSearchLoading, setAyahSearchLoading] = useState(false);
   const [ayahSearchError, setAyahSearchError] = useState<string | null>(null);
   const [ayahSearchResult, setAyahSearchResult] = useState<QuranSearchResponse | null>(null);
+
 
   const [query, setQuery] = useState('');
   const [selectedSurah, setSelectedSurah] = useState<number>(meta.startSurah);
@@ -86,6 +94,15 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
   }, [ayahTextQuery, strings.search.ayahTextError]);
 
   const filteredSurahs = useMemo(() => searchSurahs(query), [query]);
+  const smartSurahMatches = useMemo(() => {
+    const trimmed = ayahTextQuery.trim();
+    if (!trimmed) {
+      // Surface current Surah & favorite anchor Surahs instantaneously for one-tap jump
+      const quickIds = new Set([meta.startSurah, 1, 18, 36, 55, 67]);
+      return mushafIndex.surahs.filter((s) => quickIds.has(s.number)).slice(0, 6);
+    }
+    return searchSurahs(trimmed).slice(0, 4);
+  }, [ayahTextQuery, meta.startSurah]);
 
   const surahInfo = getSurah(selectedSurah) ?? mushafIndex.surahs[0];
   const parsedAyah = Number.parseInt(ayahInput, 10);
@@ -126,17 +143,41 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
         <div
           key="search-sheet-backdrop"
           dir={strings.dir}
-          className="fixed inset-x-0 top-0 bottom-[70px] z-35 flex items-end justify-center px-3 sm:px-4 pb-2"
-          onClick={onClose}
+          className={`fixed inset-x-0 top-0 bottom-[70px] z-35 flex items-end justify-center px-3 sm:px-4 pb-2 ${
+            open ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
+          onClick={open ? onClose : undefined}
         >
-          <GenieMotionBox
-            dockAction="search"
+          <div
+            ref={scrimRef}
+            aria-hidden="true"
+            style={{backgroundColor: LIQUID_GLASS.scrimBg, opacity: 0}}
+            className="fixed inset-0 pointer-events-none"
+          />
+          <MotionSurface
+            surfaceId="search-sheet"
+            originId="search"
             anchorEdge="bottom"
-            travelPx={52}
+            travelPx={44}
+            preset="panelSpring"
+            cornerRadiusPx={28}
+            enableDragDismiss={true}
+            enableMultiDetent={true}
+            detent={sheetDetent}
+            onDetentChange={setSheetDetent}
+            showDragHandle={true}
+            onRequestDismiss={onClose}
+            scrimRef={scrimRef}
+            scrimMaxOpacity={0.75}
+            dir={strings.dir}
             performanceProfile={performanceProfile}
             onClick={(e) => e.stopPropagation()}
-            style={{color: LIQUID_GLASS.textPrimary}}
-            className="liquid-glass-frosted lg-rim-edge relative w-full max-w-lg rounded-[28px] border max-h-[72dvh] flex flex-col overflow-hidden"
+            style={{
+              color: LIQUID_GLASS.textPrimary,
+              height: sheetDetent === 'expanded' ? '84dvh' : undefined,
+              maxHeight: sheetDetent === 'expanded' ? '88dvh' : '68dvh',
+            }}
+            className="liquid-glass-frosted relative z-10 w-full max-w-lg rounded-[28px] border flex flex-col overflow-hidden"
           >
             <LiquidGlassSurface
               performanceProfile={performanceProfile}
@@ -145,8 +186,11 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
               active={open}
             />
 
-        <div className="relative z-10 p-5 flex flex-col gap-3.5 min-h-0 flex-1">
-          <div className="flex items-center justify-between gap-3">
+        <div className="relative z-10 px-5 pb-5 pt-1 flex flex-col gap-3.5 min-h-0 flex-1">
+          <div
+            data-motion-drag-zone="true"
+            className="flex items-center justify-between gap-3 touch-none cursor-grab active:cursor-grabbing"
+          >
             <div>
               <h2 className="text-sm font-bold" style={{color: LIQUID_GLASS.textPrimary}}>
                 {strings.search.title}
@@ -157,15 +201,6 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
                   : strings.search.subtitle}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={strings.search.closeAria}
-              style={{color: LIQUID_GLASS.textMuted}}
-              className="liquid-glass-interactive w-10 h-10 rounded-full flex items-center justify-center shrink-0"
-            >
-              <X className="w-4 h-4" strokeWidth={1.85} />
-            </button>
           </div>
 
           {/* 2-Tab Mode Switcher: Ayah Text Search | Surahs & Page Jump */}
@@ -214,6 +249,12 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
             </button>
           </div>
 
+          <MotionViewSwitch
+            viewKey={searchTab}
+            direction={searchTab === 'surahs' ? 1 : -1}
+            dir={strings.dir}
+            className="flex-1 flex flex-col min-h-0"
+          >
           {searchTab === 'ayahs' ? (
             <div className="flex-1 flex flex-col gap-3 min-h-0">
               <div className="relative">
@@ -225,11 +266,17 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
                   strokeWidth={1.75}
                 />
                 <input
+                  ref={searchInputRef}
                   type="text"
                   dir="rtl"
-                  autoFocus
                   value={ayahTextQuery}
                   onChange={(e) => setAyahTextQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && ayahSearchResult?.results[0]) {
+                      e.preventDefault();
+                      handleSelectAyahHit(ayahSearchResult.results[0]);
+                    }
+                  }}
                   placeholder={strings.search.ayahTextPlaceholder}
                   className={`lg-input w-full py-2.5 rounded-2xl border text-xs ${
                     isRtl ? 'pr-9 pl-9' : 'pl-9 pr-9'
@@ -250,6 +297,28 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
                 )}
               </div>
 
+              {smartSurahMatches.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {smartSurahMatches.map((s) => (
+                    <button
+                      key={`quick-surah-${s.number}`}
+                      type="button"
+                      onClick={() => {
+                        onJumpToTarget({page: s.startPage});
+                        onClose();
+                      }}
+                      style={{color: LIQUID_GLASS.textPrimary}}
+                      className="liquid-glass-nested liquid-glass-interactive px-2.5 py-1 rounded-full border text-[11px] font-semibold flex items-center gap-1"
+                    >
+                      <BookOpen className="w-3 h-3 opacity-70" strokeWidth={1.8} />
+                      <span>
+                        {isRtl ? `سورة ${s.nameArabic}` : s.nameEnglish}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {ayahSearchResult && ayahSearchResult.total > 0 && (
                 <div
                   className="text-[11px] font-medium px-1 tabular-nums"
@@ -259,9 +328,18 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
                 </div>
               )}
 
-              <div className="flex-1 overflow-y-auto liquid-glass-scroll space-y-2 pr-0.5 min-h-0">
+              <div
+                onScroll={(e) =>
+                  publishScrollProgress(
+                    'search-scroll',
+                    e.currentTarget.scrollTop,
+                    Math.max(1, e.currentTarget.scrollHeight - e.currentTarget.clientHeight)
+                  )
+                }
+                className="flex-1 overflow-y-auto liquid-glass-scroll space-y-2 pr-0.5 min-h-0"
+              >
                 {ayahTextQuery.trim().length < 2 ? (
-                  <div className="liquid-glass-nested p-5 rounded-[20px] border text-center space-y-1.5">
+                  <div className="liquid-glass-nested p-4 rounded-[20px] border text-center space-y-1.5">
                     <Search
                       className="w-5 h-5 mx-auto"
                       style={{color: LIQUID_GLASS.textMuted}}
@@ -287,7 +365,41 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
                     {strings.search.ayahTextNoResults}
                   </div>
                 ) : (
-                  ayahSearchResult.results.map((hit) => (
+                  <MotionStaggerGroup className="space-y-2">
+                  {ayahSearchResult.results.slice(0, 12).map((hit) => (
+                    <MotionStaggerItem key={`${hit.surahNumber}:${hit.ayahNumber}`}>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectAyahHit(hit)}
+                      className="liquid-glass-nested lg-hover-surface liquid-glass-interactive w-full p-3.5 rounded-[20px] border text-start space-y-1.5 transition-colors"
+                    >
+                      <p
+                        dir="rtl"
+                        className="text-sm sm:text-[15px] leading-relaxed font-medium text-right"
+                        style={{
+                          color: LIQUID_GLASS.textPrimary,
+                          fontFamily: "'Amiri Quran', 'Amiri', serif",
+                        }}
+                      >
+                        {hit.text}
+                      </p>
+                      <div
+                        className="text-[11px] font-medium tabular-nums flex items-center justify-between gap-2"
+                        style={{color: LIQUID_GLASS.textMuted}}
+                      >
+                        <span>
+                          {isRtl
+                            ? `سورة ${hit.surahNameArabic} · الآية ${toArabicIndic(hit.ayahNumber)}`
+                            : `${hit.surahNameEnglish} · ${strings.bookmarks.ayahLabel} ${hit.ayahNumber}`}
+                        </span>
+                        <span style={{color: LIQUID_GLASS.textSecondary}}>
+                          {strings.bookmarks.pageShort} {fmtNum(hit.page)}
+                        </span>
+                      </div>
+                    </button>
+                    </MotionStaggerItem>
+                  ))}
+                  {ayahSearchResult.results.slice(12).map((hit) => (
                     <button
                       key={`${hit.surahNumber}:${hit.ayahNumber}`}
                       type="button"
@@ -318,13 +430,15 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
                         </span>
                       </div>
                     </button>
-                  ))
+                  ))}
+                  </MotionStaggerGroup>
                 )}
               </div>
             </div>
           ) : (
-            <div className="flex-1 overflow-y-auto liquid-glass-scroll space-y-4 pr-0.5 text-xs min-h-0">
+            <MotionStaggerGroup className="flex-1 overflow-y-auto liquid-glass-scroll space-y-4 pr-0.5 text-xs min-h-0">
               {/* 1. Direct Surah + Ayah Jump */}
+              <MotionStaggerItem>
               <form
                 onSubmit={handleJumpAyah}
                 className="liquid-glass-nested p-3.5 rounded-[20px] border space-y-2.5"
@@ -377,29 +491,11 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
                   </div>
                 </div>
               </form>
+              </MotionStaggerItem>
 
-              {/* 2. Quick Page Number Jump */}
-              <form onSubmit={handleJumpPage} className="flex items-center gap-2">
-                <input
-                  type="number"
-                  aria-label={strings.search.pageNumberPlaceholder}
-                  min={1}
-                  max={604}
-                  value={pageInput}
-                  onChange={(e) => setPageInput(e.target.value)}
-                  placeholder={strings.search.pageNumberPlaceholder}
-                  className="lg-input flex-1 px-3 py-2.5 rounded-2xl border text-xs font-mono tabular-nums"
-                />
-                <button
-                  type="submit"
-                  style={{color: LIQUID_GLASS.textPrimary}}
-                  className="liquid-glass-pill-active liquid-glass-interactive px-4 py-2.5 rounded-2xl border text-xs font-semibold whitespace-nowrap"
-                >
-                  {strings.search.openPage}
-                </button>
-              </form>
 
               {/* 3. Instant Surah Directory Filter */}
+              <MotionStaggerItem>
               <div className="space-y-2">
                 <div className="relative">
                   <Search
@@ -465,10 +561,12 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
                   )}
                 </div>
               </div>
-            </div>
+              </MotionStaggerItem>
+            </MotionStaggerGroup>
           )}
+          </MotionViewSwitch>
         </div>
-      </GenieMotionBox>
+      </MotionSurface>
     </div>
       )}
     </AnimatePresence>

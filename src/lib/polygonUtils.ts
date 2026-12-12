@@ -273,6 +273,7 @@ export function computeViewportClampedMenuPosition(params: {
   viewportWidth: number;
   viewportHeight: number;
   edgeMarginX?: number;
+  menuWidth?: number;
   topSafeY?: number;
   bottomSafeOffset?: number;
   menuHeight?: number;
@@ -285,6 +286,7 @@ export function computeViewportClampedMenuPosition(params: {
     viewportWidth,
     viewportHeight,
     edgeMarginX = 48,
+    menuWidth,
     topSafeY = 48,
     bottomSafeOffset = 84,
     menuHeight = 38,
@@ -292,7 +294,8 @@ export function computeViewportClampedMenuPosition(params: {
   } = params;
 
   const maxBottomY = Math.max(topSafeY + menuHeight, viewportHeight - bottomSafeOffset);
-  const safeEdgeX = Math.min(edgeMarginX, viewportWidth / 2);
+  const desiredMarginX = menuWidth ? Math.max(edgeMarginX, menuWidth * 0.5 + 10) : edgeMarginX;
+  const safeEdgeX = Math.min(desiredMarginX, viewportWidth / 2);
   const xPx = Math.max(safeEdgeX, Math.min(viewportWidth - safeEdgeX, centerXPx));
 
   const aboveAnchorY = topYPx - gapY;

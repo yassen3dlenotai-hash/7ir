@@ -253,11 +253,16 @@ export function ensureLiquidGlassSvgFilter(params: {
     svgRoot = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svgRoot.id = 'boslah-liquid-glass-filters';
     svgRoot.setAttribute('aria-hidden', 'true');
-    // IMPORTANT: Never use display:none or visibility:hidden (breaks Chrome backdrop-filter)
+    svgRoot.setAttribute('width', '1');
+    svgRoot.setAttribute('height', '1');
+    // IMPORTANT: Keep offscreen with non-zero box & opacity > 0 so Chrome always resolves <feImage>
     svgRoot.style.position = 'fixed';
-    svgRoot.style.width = '0px';
-    svgRoot.style.height = '0px';
-    svgRoot.style.overflow = 'hidden';
+    svgRoot.style.left = '-9999px';
+    svgRoot.style.top = '-9999px';
+    svgRoot.style.width = '1px';
+    svgRoot.style.height = '1px';
+    svgRoot.style.opacity = '0.001';
+    svgRoot.style.overflow = 'visible';
     svgRoot.style.pointerEvents = 'none';
     document.body.appendChild(svgRoot);
   }
@@ -268,32 +273,55 @@ export function ensureLiquidGlassSvgFilter(params: {
     svgRoot.appendChild(defs);
   }
 
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const XLINK_NS = 'http://www.w3.org/1999/xlink';
+
   let filter = document.getElementById(filterId) as SVGFilterElement | null;
   if (!filter) {
-    filter = document.createElementNS('http://www.w3.org/2000/svg', 'filter');
+    filter = document.createElementNS(SVG_NS, 'filter');
     filter.id = filterId;
-    filter.setAttribute('x', '0%');
-    filter.setAttribute('y', '0%');
-    filter.setAttribute('width', '100%');
-    filter.setAttribute('height', '100%');
-    filter.setAttribute('primitiveUnits', 'userSpaceOnUse');
-    filter.setAttribute('color-interpolation-filters', 'sRGB');
     defs.appendChild(filter);
   }
+  filter.setAttribute('filterUnits', 'userSpaceOnUse');
+  filter.setAttribute('primitiveUnits', 'userSpaceOnUse');
+  filter.setAttribute('x', '0');
+  filter.setAttribute('y', '0');
+  filter.setAttribute('width', String(w));
+  filter.setAttribute('height', String(h));
+  filter.setAttribute('color-interpolation-filters', 'sRGB');
 
-  const blurStage =
-    blurStd !== '0'
-      ? `<feGaussianBlur in="SourceGraphic" stdDeviation="${blurStd}" edgeMode="duplicate" result="softSource"/>`
-      : '';
-  const dispSource = blurStd !== '0' ? 'softSource' : 'SourceGraphic';
+  while (filter.firstChild) {
+    filter.removeChild(filter.firstChild);
+  }
 
-  filter.innerHTML = `
-    ${blurStage}
-    <feImage href="${dispMap.dispMapUrl}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" result="dispMap"/>
-    <feDisplacementMap in="${dispSource}" in2="dispMap" scale="${scale}" xChannelSelector="R" yChannelSelector="G" result="refracted"/>
-    <feImage href="${specular.specularUrl}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" result="specularRim"/>
-    <feBlend mode="screen" in="refracted" in2="specularRim"/>
-  `;
+  let dispSource = 'SourceGraphic';
+  if (blurStd !== '0') {
+    const feBlur = document.createElementNS(SVG_NS, 'feGaussianBlur');
+    feBlur.setAttribute('in', 'SourceGraphic');
+    feBlur.setAttribute('stdDeviation', blurStd);
+    feBlur.setAttribute('result', 'softSource');
+    filter.appendChild(feBlur);
+    dispSource = 'softSource';
+  }
+
+  const feDispImg = document.createElementNS(SVG_NS, 'feImage');
+  feDispImg.setAttribute('href', dispMap.dispMapUrl);
+  feDispImg.setAttributeNS(XLINK_NS, 'xlink:href', dispMap.dispMapUrl);
+  feDispImg.setAttribute('x', '0');
+  feDispImg.setAttribute('y', '0');
+  feDispImg.setAttribute('width', String(w));
+  feDispImg.setAttribute('height', String(h));
+  feDispImg.setAttribute('preserveAspectRatio', 'none');
+  feDispImg.setAttribute('result', 'dispMap');
+  filter.appendChild(feDispImg);
+
+  const feDisp = document.createElementNS(SVG_NS, 'feDisplacementMap');
+  feDisp.setAttribute('in', dispSource);
+  feDisp.setAttribute('in2', 'dispMap');
+  feDisp.setAttribute('scale', scale);
+  feDisp.setAttribute('xChannelSelector', 'R');
+  feDisp.setAttribute('yChannelSelector', 'G');
+  filter.appendChild(feDisp);
 
   injectedFilterSignatures.set(filterId, sig);
   return true;

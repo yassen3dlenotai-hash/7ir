@@ -5,6 +5,8 @@ import {
   type TajweedAnnotationsDataset,
 } from './tajweedSvgColorizer';
 import {
+  normalizeHexColor,
+  type CustomMushafColors,
   type MushafEditionId,
   type MushafPagePayload,
   type PageTranslationPayload,
@@ -12,6 +14,7 @@ import {
   type RawAyahEntry,
   type ReadingSettings,
   type TafsirPagePayload,
+  type WordMeaningEntry,
 } from '../types/mushaf';
 
 const DB_NAME = 'mushaf-madinah-offline-v2';
@@ -27,6 +30,7 @@ const ALQURAN_UPSTREAM = 'https://api.alquran.cloud/v1';
 
 const DEFAULT_SETTINGS: ReadingSettings = {
   themeId: 'classic-dark',
+  customTheme: null,
   mushafEdition: 'madinah-clean',
   zoom: 1,
   showMarginalIndicators: true,
@@ -44,6 +48,7 @@ const DEFAULT_SETTINGS: ReadingSettings = {
   specularSaturation: 0.35,
   surfaceType: 'squircle',
   draggableLensActive: false,
+  adaptiveZoomMode: false,
 };
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -297,6 +302,60 @@ export async function clearAllOfflineMushafData(
   ]);
 }
 
+let autoDownloadRunning = false;
+let autoDownloadAbort = false;
+
+export function startAutoBackgroundQuranDownload(
+  edition: MushafEditionId = 'madinah-clean'
+): () => void {
+  if (autoDownloadRunning) {
+    return () => {};
+  }
+  autoDownloadRunning = true;
+  autoDownloadAbort = false;
+
+  void (async () => {
+    try {
+      const inv = await getOfflineInventory(edition);
+      const pageSet = new Set(inv.pages);
+      const tafsirSet = new Set(inv.tafsirPages);
+
+      for (let p = 1; p <= 604; p++) {
+        if (autoDownloadAbort) break;
+        const needPage = !pageSet.has(p);
+        const needTafsir = !tafsirSet.has(p);
+        if (!needPage && !needTafsir) continue;
+
+        await new Promise((r) => setTimeout(r, 160));
+        if (autoDownloadAbort) break;
+
+        if (needPage) {
+          try {
+            await loadPageResilient(p, edition);
+            pageSet.add(p);
+          } catch {
+            // Ignore background fetch failure, will retry next idle pass
+          }
+        }
+        if (needTafsir) {
+          try {
+            await loadTafsirResilient(p);
+            tafsirSet.add(p);
+          } catch {
+            // Ignore background fetch failure
+          }
+        }
+      }
+    } finally {
+      autoDownloadRunning = false;
+    }
+  })();
+
+  return () => {
+    autoDownloadAbort = true;
+  };
+}
+
 async function safeParseJsonText<T>(raw: string, errorLabel: string): Promise<T> {
   const trimmed = raw.trim();
   if (!trimmed || trimmed.startsWith('<')) {
@@ -500,6 +559,12 @@ async function fetchWordIndexClient(pageNum: number): Promise<PageWordIndexEntry
     if (oldest !== undefined) clientWordIndexCache.delete(oldest);
   }
   return words;
+}
+
+export async function fetchRawLettersSvg(page: number): Promise<string> {
+  const safePage = Math.max(1, Math.min(604, Math.floor(page)));
+  const code = String(safePage).padStart(3, '0');
+  return fetchSvgFromAnyEndpoint([`${TAJWEED_LETTER_SVG_BASE}/${code}.svg`], 10000);
 }
 
 async function buildTajweedSvgClientSide(page: number): Promise<string> {
@@ -1000,6 +1065,159 @@ export async function loadPageTranslationResilient(
   return payload;
 }
 
+const GHARIB_CDN_BASE =
+  'https://cdn.jsdelivr.net/gh/spa5k/tafsir_api@main/tafsir/al-muyassar-fi-al-gharib';
+const wordMeaningSurahMemCache = new Map<number, Map<number, WordMeaningEntry[]>>();
+const inFlightWordMeaningSurahs = new Map<number, Promise<Map<number, WordMeaningEntry[]> | null>>();
+
+/**
+ * Parses Arabic word-meaning lines such as "﴿ٱلۡقَيُّومُ﴾: القائمُ على كلِّ شيءٍ."
+ * into structured {word, meaning} entries for clean RTL presentation.
+ */
+export function parseArabicWordMeanings(rawText: string): WordMeaningEntry[] {
+  const cleaned = rawText.replace(/\r/g, '').trim();
+  if (!cleaned) return [];
+
+  const blocks = cleaned
+    .split(/\n{2,}|\n(?=[﴿{])/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+
+  const entries: WordMeaningEntry[] = [];
+  for (const block of blocks) {
+    const normalized = block.replace(/\s+/g, ' ').trim();
+    const match = normalized.match(/^[﴿{]([^﴾}]+)[﴾}]\s*[:：]?\s*(.+)$/);
+    if (match) {
+      const word = match[1].trim();
+      const meaning = match[2].trim();
+      if (word && meaning) {
+        entries.push({word, meaning});
+      }
+    } else if (normalized) {
+      entries.push({word: '', meaning: normalized});
+    }
+  }
+  return entries;
+}
+
+function normalizeSurahWordMeaningsPayload(raw: unknown): Array<[number, WordMeaningEntry[]]> {
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object' && Array.isArray((raw as {ayahs?: unknown[]}).ayahs)
+      ? (raw as {ayahs: unknown[]}).ayahs
+      : [];
+
+  const out: Array<[number, WordMeaningEntry[]]> = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as {ayah?: unknown; text?: unknown};
+    const ayahNum = Number(rec.ayah);
+    const text = typeof rec.text === 'string' ? rec.text : '';
+    if (!Number.isFinite(ayahNum) || ayahNum < 1 || !text.trim()) continue;
+    const parsed = parseArabicWordMeanings(text);
+    if (parsed.length > 0) {
+      out.push([ayahNum, parsed]);
+    }
+  }
+  return out;
+}
+
+/**
+ * Loads concise Arabic word meanings ("معاني الكلمات" — Al-Muyassar fi Gharib Al-Quran)
+ * for a given Surah/Ayah if available, cached per Surah in IndexedDB & memory.
+ * Returns null silently when unavailable (so Tafsir Al-Muyassar still renders unaffected).
+ */
+export async function loadAyahWordMeaningsResilient(
+  surahNumber: number,
+  ayahNumber: number
+): Promise<WordMeaningEntry[] | null> {
+  if (!Number.isFinite(surahNumber) || !Number.isFinite(ayahNumber) || surahNumber < 1 || ayahNumber < 1) {
+    return null;
+  }
+
+  const memMap = wordMeaningSurahMemCache.get(surahNumber);
+  if (memMap) {
+    return memMap.get(ayahNumber) ?? null;
+  }
+
+  const cacheKey = `word-meanings:v1:${surahNumber}`;
+  try {
+    const db = await openDb();
+    const cached = await new Promise<{
+      key: string;
+      value?: Array<[number, WordMeaningEntry[]]>;
+    } | null>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, 'readonly');
+      const req = tx.objectStore(STORE_META).get(cacheKey);
+      req.onsuccess = () =>
+        resolve(
+          (req.result as {key: string; value?: Array<[number, WordMeaningEntry[]]>}) ?? null
+        );
+      req.onerror = () => reject(req.error);
+    });
+    if (cached?.value && Array.isArray(cached.value)) {
+      const restored = new Map<number, WordMeaningEntry[]>(cached.value);
+      wordMeaningSurahMemCache.set(surahNumber, restored);
+      return restored.get(ayahNumber) ?? null;
+    }
+  } catch {
+    // Ignore cache read error and attempt network fetch
+  }
+
+  let task = inFlightWordMeaningSurahs.get(surahNumber);
+  if (!task) {
+    task = (async () => {
+      try {
+        const res = await fetch(`${GHARIB_CDN_BASE}/${surahNumber}.json`);
+        if (!res.ok) return null;
+        const json = await safeReadFetchJson<unknown>(res, '');
+        const pairs = normalizeSurahWordMeaningsPayload(json);
+        if (pairs.length === 0) return null;
+
+        const map = new Map<number, WordMeaningEntry[]>(pairs);
+        wordMeaningSurahMemCache.set(surahNumber, map);
+
+        try {
+          const db = await openDb();
+          await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction(STORE_META, 'readwrite');
+            tx.objectStore(STORE_META).put({key: cacheKey, value: pairs});
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          });
+        } catch {
+          // Ignore cache write errors
+        }
+        return map;
+      } catch {
+        return null;
+      }
+    })();
+    inFlightWordMeaningSurahs.set(surahNumber, task);
+  }
+
+  try {
+    const surahMap = await task;
+    if (surahMap) {
+      return surahMap.get(ayahNumber) ?? null;
+    }
+  } finally {
+    inFlightWordMeaningSurahs.delete(surahNumber);
+  }
+
+  // Lightweight per-ayah fallback in case whole-surah file was unavailable
+  try {
+    const res = await fetch(`${GHARIB_CDN_BASE}/${surahNumber}/${ayahNumber}.json`);
+    if (!res.ok) return null;
+    const item = await safeReadFetchJson<{text?: string}>(res, '');
+    if (!item?.text) return null;
+    const parsed = parseArabicWordMeanings(item.text);
+    return parsed.length > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 let cachedReadingSettings: ReadingSettings | null = null;
 
 export function loadReadingSettings(): ReadingSettings {
@@ -1014,7 +1232,9 @@ export function loadReadingSettings(): ReadingSettings {
     const themeId =
       parsed.themeId === 'classic-dark' || parsed.themeId === 'classic-light'
         ? parsed.themeId
-        : parsed.themeId === ('aged-parchment' as unknown) ||
+        : parsed.themeId === 'soft-mint' ||
+          parsed.themeId === 'soft-sky' ||
+          parsed.themeId === ('aged-parchment' as unknown) ||
           parsed.themeId === ('madinah-reference' as unknown)
         ? 'classic-light'
         : DEFAULT_SETTINGS.themeId;
@@ -1039,8 +1259,20 @@ export function loadReadingSettings(): ReadingSettings {
     const mushafEdition: MushafEditionId =
       editionCandidate === 'madinah-tajweed' ? 'madinah-tajweed' : 'madinah-clean';
 
+    const rawCustom = parsed.customTheme as Partial<CustomMushafColors> | null | undefined;
+    const customTheme: CustomMushafColors | null =
+      rawCustom && typeof rawCustom === 'object'
+        ? {
+            enabled: Boolean(rawCustom.enabled),
+            paperBg: normalizeHexColor(rawCustom.paperBg, '#FAF4E6'),
+            inkColor: normalizeHexColor(rawCustom.inkColor, '#1A1611'),
+            highlightColor: normalizeHexColor(rawCustom.highlightColor, '#B88C34'),
+          }
+        : null;
+
     const resolved: ReadingSettings = {
       themeId,
+      customTheme,
       mushafEdition,
       zoom: parsed.zoom ?? DEFAULT_SETTINGS.zoom,
       showMarginalIndicators:
@@ -1080,7 +1312,8 @@ export function loadReadingSettings(): ReadingSettings {
         parsed.surfaceType === 'lip'
           ? parsed.surfaceType
           : 'squircle',
-      draggableLensActive: Boolean(parsed.draggableLensActive),
+      draggableLensActive: false,
+      adaptiveZoomMode: Boolean(parsed.adaptiveZoomMode),
     };
     cachedReadingSettings = resolved;
     return resolved;
