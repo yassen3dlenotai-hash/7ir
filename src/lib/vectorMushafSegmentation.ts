@@ -66,6 +66,11 @@ export interface ReflowRowItem {
   segment: MushafVectorSegment;
   widthPx: number;
   heightPx: number;
+  /**
+   * Exact `viewBox` for this item. Word items share one uniform line band, so their
+   * rendered height and baseline stay identical on every row of the page.
+   */
+  viewBox: string;
 }
 
 export interface ReflowRow {
@@ -858,6 +863,15 @@ export function segmentLettersSvgPage(
  * keeps words on a crisp common baseline, and keeps Ayah medallions paired with
  * their ending word when wrapping.
  */
+/** Padding above/below one measured line band, as a ratio of the measured line height */
+const WORD_BAND_PAD_Y_RATIO = 0.05;
+/** Natural inter-word space, as a ratio of the measured line band height */
+const WORD_GAP_RATIO = 0.14;
+/** Natural space before an Ayah medallion, as a ratio of the measured line band height */
+const MARK_GAP_RATIO = 0.07;
+/** Largest allowed medallion height, as a ratio of the measured line band height */
+const MARK_MAX_HEIGHT_RATIO = 0.92;
+
 export function computeVectorRtlReflowRows(params: {
   segments: MushafVectorSegment[];
   referenceLineHeightUnits: number;
@@ -881,8 +895,18 @@ export function computeVectorRtlReflowRows(params: {
   const refH = Math.max(16, referenceLineHeightUnits || 32);
   const clampedZoom = Math.max(0.8, Math.min(5.0, zoom));
   const pxPerUnit = (baseLineHeightPx * clampedZoom) / refH;
-  const resolvedWordGap = wordGapPx ?? Math.max(4, Math.min(18, Math.round(5.5 * clampedZoom)));
-  const resolvedMarkGap = markGapPx ?? Math.max(3, Math.min(12, Math.round(3.5 * clampedZoom)));
+
+  // One measured line band shared by every word of the page.
+  // Every word box therefore renders with the SAME height and the SAME baseline,
+  // so vertical rhythm never depends on how many diacritics a single word carries.
+  const wordBandPadYUnits = refH * WORD_BAND_PAD_Y_RATIO;
+  const wordBandUnits = refH + wordBandPadYUnits * 2;
+  const wordBandPx = wordBandUnits * pxPerUnit;
+
+  // Word spacing is derived from the measured band height (never a fixed pixel value),
+  // so gaps stay proportional at every zoom level and inside every viewport.
+  const resolvedWordGap = wordGapPx ?? Math.max(1, Math.round(wordBandPx * WORD_GAP_RATIO));
+  const resolvedMarkGap = markGapPx ?? Math.max(1, Math.round(wordBandPx * MARK_GAP_RATIO));
 
   const rows: ReflowRow[] = [];
   let currentItems: ReflowRowItem[] = [];
@@ -919,6 +943,7 @@ export function computeVectorRtlReflowRows(params: {
             segment: seg,
             widthPx: naturalW * scaleClamp,
             heightPx: naturalH * scaleClamp,
+            viewBox: seg.viewBox,
           },
         ],
         totalWidthPx: naturalW * scaleClamp,
@@ -927,35 +952,65 @@ export function computeVectorRtlReflowRows(params: {
       continue;
     }
 
-    let itemW = seg.widthUnits * pxPerUnit;
-    let itemH = seg.heightUnits * pxPerUnit;
-
-    // Slight proportional clamp if an extra-long calligraphic word exceeds viewport width
-    if (itemW > safeWidth) {
-      const shrink = safeWidth / itemW;
-      itemW = safeWidth;
-      itemH = Math.max(12, itemH * shrink);
-    }
-
-    // For Ayah medallions, fit height comfortably inside ~0.82 of line height
     if (seg.kind === 'ayah-mark') {
-      const maxMarkH = baseLineHeightPx * clampedZoom * 0.88;
+      let itemW = seg.widthUnits * pxPerUnit;
+      let itemH = seg.heightUnits * pxPerUnit;
+
+      // Fit the medallion comfortably inside the measured line band (aspect preserved)
+      const maxMarkH = wordBandPx * MARK_MAX_HEIGHT_RATIO;
       if (itemH > maxMarkH) {
         const s = maxMarkH / itemH;
         itemW *= s;
         itemH *= s;
       }
+      if (itemW > safeWidth) {
+        const s = safeWidth / itemW;
+        itemW *= s;
+        itemH *= s;
+      }
+
+      const gapBefore = currentItems.length === 0 ? 0 : resolvedMarkGap;
+      currentItems.push({
+        segment: seg,
+        widthPx: itemW,
+        heightPx: itemH,
+        viewBox: seg.viewBox,
+      });
+      currentWidth += gapBefore + itemW;
+      if (itemH > currentHeight) currentHeight = itemH;
+      continue;
     }
 
-    const gapBefore = currentItems.length === 0 ? 0 : seg.kind === 'ayah-mark' ? resolvedMarkGap : resolvedWordGap;
+    // Word box: real ink bounding box (tight bounds) + symmetric side clearance,
+    // inside the shared line band. Aspect ratio always equals widthPx / heightPx,
+    // so the SVG never letterboxes and no hidden gap can appear between words.
+    const padXUnits = Math.max(0, (seg.widthUnits - seg.tightBounds.width) / 2);
+    const wordViewBoxW = Math.max(1, seg.tightBounds.width + padXUnits * 2);
+    const wordViewBoxX = seg.tightBounds.minX - padXUnits;
+    const lineCenterY = (seg.lineBounds.minY + seg.lineBounds.maxY) / 2;
+    const wordViewBoxY = lineCenterY - wordBandUnits / 2;
+
+    let itemW = wordViewBoxW * pxPerUnit;
+    let itemH = wordBandPx;
+
+    // Proportional clamp only if an extra-long calligraphic word exceeds the container
+    if (itemW > safeWidth) {
+      const shrink = safeWidth / itemW;
+      itemW = safeWidth;
+      itemH = wordBandPx * shrink;
+    }
+
+    const wordViewBox = `${wordViewBoxX.toFixed(2)} ${wordViewBoxY.toFixed(2)} ${wordViewBoxW.toFixed(2)} ${wordBandUnits.toFixed(2)}`;
+
+    const gapBefore = currentItems.length === 0 ? 0 : resolvedWordGap;
 
     // If next segment is an Ayah mark directly following this word, measure them as an atomic pair
     let lookaheadPairWidth = 0;
     const nextSeg = segments[i + 1];
-    if (seg.kind === 'word' && nextSeg && nextSeg.kind === 'ayah-mark') {
+    if (nextSeg && nextSeg.kind === 'ayah-mark') {
       let nw = nextSeg.widthUnits * pxPerUnit;
-      let nh = nextSeg.heightUnits * pxPerUnit;
-      const maxMarkH = baseLineHeightPx * clampedZoom * 0.88;
+      const nh = nextSeg.heightUnits * pxPerUnit;
+      const maxMarkH = wordBandPx * MARK_MAX_HEIGHT_RATIO;
       if (nh > maxMarkH) {
         nw *= maxMarkH / nh;
       }
@@ -966,11 +1021,11 @@ export function computeVectorRtlReflowRows(params: {
     if (currentItems.length > 0 && currentWidth + neededWidth > safeWidth) {
       // Allow single oversized word + pair to start cleanly on next row
       flushRow();
-      currentItems.push({segment: seg, widthPx: itemW, heightPx: itemH});
+      currentItems.push({segment: seg, widthPx: itemW, heightPx: itemH, viewBox: wordViewBox});
       currentWidth = itemW;
       currentHeight = itemH;
     } else {
-      currentItems.push({segment: seg, widthPx: itemW, heightPx: itemH});
+      currentItems.push({segment: seg, widthPx: itemW, heightPx: itemH, viewBox: wordViewBox});
       currentWidth += gapBefore + itemW;
       if (itemH > currentHeight) currentHeight = itemH;
     }

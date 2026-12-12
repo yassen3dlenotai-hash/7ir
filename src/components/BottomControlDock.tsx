@@ -72,7 +72,6 @@ export const BottomControlDock = memo(function BottomControlDock({
   const isDark = backdrop?.theme.isDark ?? false;
   const fallbackRgb = isDark ? '14, 14, 12' : '248, 241, 223';
   const themeRgb = hexToRgbTriplet(backdrop?.theme.bg, fallbackRgb);
-  const bottomFadeRgb = themeRgb;
   const topFadeRgb = themeRgb;
 
   const trackIconWrapRef = useRef<HTMLDivElement | null>(null);
@@ -168,6 +167,7 @@ export const BottomControlDock = memo(function BottomControlDock({
           visible ? 'opacity-100' : 'opacity-0'
         }`}
       >
+        {/* Blur only — no color layer, so the real Mushaf words stay visible behind the bar */}
         <div
           className="absolute inset-0"
           style={{
@@ -177,12 +177,6 @@ export const BottomControlDock = memo(function BottomControlDock({
               'linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,0.45) 48%, rgba(0,0,0,1) 100%)',
             WebkitMaskImage:
               'linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,0.45) 48%, rgba(0,0,0,1) 100%)',
-          }}
-        />
-        <div
-          className="absolute inset-0"
-          style={{
-            background: `linear-gradient(to bottom, rgba(${bottomFadeRgb}, 0) 0%, rgba(${bottomFadeRgb}, 0.10) 26%, rgba(${bottomFadeRgb}, 0.40) 56%, rgba(${bottomFadeRgb}, 0.72) 82%, rgba(${bottomFadeRgb}, 0.88) 100%)`,
           }}
         />
       </div>
@@ -206,7 +200,7 @@ export const BottomControlDock = memo(function BottomControlDock({
           performanceProfile={performanceProfile}
           aria-label={strings.dock.ariaLabel}
           style={{color: LIQUID_GLASS.textPrimary}}
-          className={`liquid-glass-pill relative max-w-[calc(100vw-12px)] rounded-full border overflow-hidden ${
+          className={`liquid-glass-pill liquid-glass-clear relative max-w-[calc(100vw-12px)] rounded-full border overflow-hidden ${
             visible ? 'pointer-events-auto' : 'pointer-events-none'
           }`}
         >
