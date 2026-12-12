@@ -122,7 +122,7 @@ export function AdaptivePopover({
               dir={dir}
               performanceProfile={performanceProfile}
               style={{color: LIQUID_GLASS.textPrimary}}
-              className="liquid-glass-lens relative w-full rounded-[24px] border overflow-hidden shadow-lg"
+              className="liquid-glass-lens liquid-glass-clear relative w-full rounded-[24px] border overflow-hidden shadow-lg"
             >
               <LiquidGlassSurface
                 performanceProfile={performanceProfile}

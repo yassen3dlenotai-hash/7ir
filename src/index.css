@@ -389,9 +389,16 @@ html.dark,
   -webkit-overflow-scrolling: touch;
 }
 
+/* No visible scrollbar anywhere: in RTL it draws a thin vertical line at the left edge */
+.liquid-glass-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
 .liquid-glass-scroll::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
+  width: 0;
+  height: 0;
+  display: none;
 }
 
 .liquid-glass-scroll::-webkit-scrollbar-track {
@@ -399,7 +406,7 @@ html.dark,
 }
 
 .liquid-glass-scroll::-webkit-scrollbar-thumb {
-  background: var(--lg-divider);
+  background: transparent;
   border-radius: 9999px;
 }
 
@@ -427,8 +434,8 @@ html.dark,
   border-color: var(--lm-border) !important;
 }
 
-/* The bottom navigation bar never receives a solid layer, even on weak devices */
-.device-light-mode .liquid-glass-pill.liquid-glass-clear {
+/* Clear glass surfaces never receive a solid layer, even on weak devices */
+.device-light-mode .liquid-glass-clear {
   background-color: transparent !important;
   -webkit-backdrop-filter: blur(16px) saturate(140%) !important;
   backdrop-filter: blur(16px) saturate(140%) !important;

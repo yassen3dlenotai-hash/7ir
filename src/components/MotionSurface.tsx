@@ -426,20 +426,6 @@ export function MotionSurface({
       cur.dragY = nextDragY.value;
       cur.dragYVel = nextDragY.velocity;
 
-      if (cur.heightAnimating && hostRef.current) {
-        const nextH = stepDampedSpring(
-          {value: cur.heightPx, velocity: cur.heightVel},
-          cur.targetHeightPx,
-          MOTION_SPRINGS.panelSpring,
-          dt
-        );
-        cur.heightPx = nextH.value;
-        cur.heightVel = nextH.velocity;
-        const clampedH = Math.max(120, cur.heightPx);
-        hostRef.current.style.height = `${clampedH.toFixed(1)}px`;
-        hostRef.current.style.maxHeight = `${Math.max(clampedH, dragHeightRef.current.compactPx).toFixed(1)}px`;
-      }
-
       applyVisualFrame();
 
       const progSettled = isSpringSettled(
@@ -827,57 +813,22 @@ export function MotionSurface({
       return;
     }
 
-    // Full-width sheet vertical detent / dismiss tracking
-    const signedDrag = rawDragY * resolvedDismissDir;
-    let nextDragY = 0;
+    // Full-width sheet: vertical translation only (never a size change),
+    // tracked 1:1 in both directions and clamped inside the viewport so no part
+    // of the sheet can leave the screen.
+    let nextDragY = rawDragY;
 
-    if (enableMultiDetent && resolvedDismissDir === 1 && el) {
-      const compactH = Math.max(180, dragHeightRef.current.compactPx || 320);
-      const startH = Math.max(180, dragHeightRef.current.startPx || compactH);
-      const maxExpandedH = Math.max(compactH + 80, Math.round(window.innerHeight * 0.84));
-      const collapseSpan = dragHeightRef.current.collapseSpanPx;
-
-      if (detent === 'compact') {
-        if (rawDragY < 0) {
-          // 1:1 finger-tracked height expansion upward with gentle ceiling rubber-banding
-          const headroom = Math.max(0, maxExpandedH - startH);
-          const pullUp = -rawDragY;
-          const targetH =
-            pullUp <= headroom
-              ? startH + pullUp
-              : maxExpandedH + applyRubberBand(pullUp - headroom, 36, 0.35);
-          el.style.height = `${targetH.toFixed(1)}px`;
-          el.style.maxHeight = `${Math.max(maxExpandedH, targetH).toFixed(1)}px`;
-          nextDragY = 0;
-        } else {
-          el.style.height = '';
-          el.style.maxHeight = '';
-          nextDragY = rawDragY;
-        }
-      } else {
-        // Expanded detent: mild/moderate downward pull smoothly shrinks height toward compact;
-        // stronger downward pull past compact height continues seamlessly into dismissal drag
-        if (rawDragY <= 0) {
-          const targetH = startH + applyRubberBand(-rawDragY, 42, 0.35);
-          el.style.height = `${targetH.toFixed(1)}px`;
-          el.style.maxHeight = `${Math.max(maxExpandedH, targetH).toFixed(1)}px`;
-          nextDragY = 0;
-        } else if (rawDragY <= collapseSpan) {
-          const targetH = Math.max(compactH, startH - rawDragY);
-          el.style.height = `${targetH.toFixed(1)}px`;
-          el.style.maxHeight = `${Math.max(targetH, compactH).toFixed(1)}px`;
-          nextDragY = 0;
-        } else {
-          el.style.height = `${compactH.toFixed(1)}px`;
-          el.style.maxHeight = `${compactH.toFixed(1)}px`;
-          nextDragY = (rawDragY - collapseSpan) * 0.92;
-        }
-      }
-    } else {
-      nextDragY =
-        signedDrag >= 0
-          ? rawDragY
-          : applyRubberBand(rawDragY, 100, 0.45);
+    if (dp.baseRect && typeof window !== 'undefined') {
+      const clampedY = clampFloatingSheetOffset({
+        baseRect: dp.baseRect,
+        rawOffsetX: 0,
+        rawOffsetY: dp.baseOffsetY + nextDragY,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        safeBottomReservedPx: anchorEdge === 'top' ? 16 : 78,
+        elasticEdges: false,
+      });
+      nextDragY = clampedY.y;
     }
 
     springRef.current.dragX = 0;
@@ -901,8 +852,9 @@ export function MotionSurface({
     const el = hostRef.current;
     const startAnimH = el ? measureUntransformedRect(el).height : 0;
 
+    // Sheets never change size: drop any inline height left by an older session.
     const clearInlineHeight = () => {
-      if (el && enableMultiDetent) {
+      if (el) {
         el.style.height = '';
         el.style.maxHeight = '';
         el.style.transition = '';
@@ -993,119 +945,6 @@ export function MotionSurface({
       return;
     }
 
-    const launchHeightSpring = (targetDetent: SheetDetentState) => {
-      if (isLightMode || isReducedMotion || !el || !enableMultiDetent || startAnimH <= 80) {
-        clearInlineHeight();
-        st.heightAnimating = false;
-        return;
-      }
-      const compactTarget = Math.max(
-        180,
-        dragHeightRef.current.compactPx || Math.round(window.innerHeight * 0.54)
-      );
-      const expandedTarget = Math.max(
-        compactTarget + 80,
-        Math.round(window.innerHeight * 0.84)
-      );
-      st.heightAnimating = true;
-      st.heightPx = startAnimH;
-      st.heightVel = Math.max(-2400, Math.min(2400, -vy * 1000));
-      st.targetHeightPx = targetDetent === 'expanded' ? expandedTarget : compactTarget;
-      el.style.transition = 'none';
-      el.style.height = `${startAnimH.toFixed(1)}px`;
-      el.style.maxHeight = `${Math.max(startAnimH, compactTarget).toFixed(1)}px`;
-    };
-
-    // Tap on grabber toggles compact <-> expanded smoothly when multi-detent is enabled
-    if (
-      !cancelled &&
-      enableMultiDetent &&
-      onDetentChange &&
-      dp.startedOnHandle &&
-      !lastVisualMetaRef.current.dragMovedSinceDown
-    ) {
-      const nextDetent: SheetDetentState = detent === 'compact' ? 'expanded' : 'compact';
-      st.targetProgress = 1;
-      st.targetDragX = 0;
-      st.targetDragY = 0;
-      onDetentChange(nextDetent);
-      launchHeightSpring(nextDetent);
-      transitionSurfacePhase(resolvedIdRef.current, 'open', {
-        progress: 1,
-        dragOffsetY: 0,
-        velocity: 0,
-      });
-      if (isLightMode) {
-        st.dragX = 0;
-        st.dragY = 0;
-        st.dragXVel = 0;
-        st.dragYVel = 0;
-        applyVisualFrame();
-      } else {
-        ensureSpringRunning();
-      }
-      return;
-    }
-
-    if (!cancelled && enableMultiDetent && onDetentChange && resolvedDismissDir === 1) {
-      const nextAction = evaluateSheetDetentSnap({
-        currentDetent: detent,
-        offsetPx: rawDragY,
-        velocityPxPerMs: vy,
-        collapseSpanPx: detent === 'expanded' ? collapseSpan : 64,
-      });
-
-      if (nextAction === 'dismiss' && onRequestDismiss) {
-        dismissedByGestureRef.current = true;
-        st.heightAnimating = false;
-        if (el && startAnimH > 80) {
-          el.style.transition = 'none';
-          el.style.height = `${startAnimH.toFixed(1)}px`;
-        }
-        st.targetProgress = 0;
-        st.targetDragX = 0;
-        st.targetDragY = Math.max(88, Math.min(180, st.dragY + Math.max(0, vy) * 140));
-        st.progressVel = Math.min(-1.2, -Math.abs(vy) * 1.65);
-        transitionSurfacePhase(resolvedIdRef.current, 'closing', {
-          progress: st.progress,
-          dragOffsetY: st.dragY,
-          velocity: vy,
-        });
-        if (!isLightMode) {
-          ensureSpringRunning();
-        } else {
-          clearInlineHeight();
-        }
-        onRequestDismiss();
-        return;
-      }
-
-      if (nextAction === 'expanded' || nextAction === 'compact') {
-        if (nextAction !== detent) {
-          onDetentChange(nextAction);
-        }
-        st.targetProgress = 1;
-        st.targetDragX = 0;
-        st.targetDragY = 0;
-        launchHeightSpring(nextAction);
-        transitionSurfacePhase(resolvedIdRef.current, 'open', {
-          progress: 1,
-          dragOffsetY: st.dragY,
-          velocity: vy,
-        });
-        if (isLightMode) {
-          st.dragX = 0;
-          st.dragY = 0;
-          st.dragXVel = 0;
-          st.dragYVel = 0;
-          applyVisualFrame();
-        } else {
-          ensureSpringRunning();
-        }
-        return;
-      }
-    }
-
     clearInlineHeight();
     st.heightAnimating = false;
 
@@ -1140,9 +979,6 @@ export function MotionSurface({
       st.targetProgress = 1;
       st.targetDragX = 0;
       st.targetDragY = 0;
-      if (enableMultiDetent) {
-        launchHeightSpring(detent);
-      }
       transitionSurfacePhase(resolvedIdRef.current, 'opening', {
         progress: st.progress,
         dragOffsetY: st.dragY,
