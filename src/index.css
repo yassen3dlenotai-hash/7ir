@@ -266,6 +266,29 @@ html.dark,
   text-shadow: 0 1px 2px var(--lg-text-halo);
 }
 
+/*
+ * Fully transparent Liquid Glass surface (Bottom Navigation bar).
+ * Zero color layer: the real Mushaf background and the words behind it stay visible,
+ * softened only by a pure backdrop blur.
+ */
+.liquid-glass-clear {
+  background-color: transparent !important;
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
+}
+
+/* Hide the native scrollbar (RTL browsers draw it on the left edge of the screen) */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
 /* Tier 2: Transparent Curved Crystal Sheet */
 .liquid-glass-frosted {
   background-color: transparent;
@@ -402,6 +425,13 @@ html.dark,
 .device-light-mode .pixelated-glass-surface {
   background-color: var(--lm-surface-bg) !important;
   border-color: var(--lm-border) !important;
+}
+
+/* The bottom navigation bar never receives a solid layer, even on weak devices */
+.device-light-mode .liquid-glass-pill.liquid-glass-clear {
+  background-color: transparent !important;
+  -webkit-backdrop-filter: blur(16px) saturate(140%) !important;
+  backdrop-filter: blur(16px) saturate(140%) !important;
 }
 
 .device-light-mode .liquid-glass-frosted {

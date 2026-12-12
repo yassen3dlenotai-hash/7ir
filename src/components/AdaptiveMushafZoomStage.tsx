@@ -100,6 +100,9 @@ function measureDockReservedHeight(uiVisible: boolean): number {
 }
 
 const EMPTY_STRING_SET = new Set<string>();
+/** Gap ratios shared with the vector reflow engine (see vectorMushafSegmentation). */
+const REFLOW_WORD_GAP_RATIO = 0.14;
+const REFLOW_MARK_GAP_RATIO = 0.07;
 const EMPTY_WORD_REVEAL_MAP: Record<string, number> = {};
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -223,12 +226,17 @@ const AdaptiveSegmentedPageBlock = memo(function AdaptiveSegmentedPageBlock({
         >
           {row.items.map((item, idx) => {
             const seg: MushafVectorSegment = item.segment;
+            // Spacing derives from the measured item band (same ratio as the reflow engine),
+            // so every inter-word space on the page is identical — no random gaps.
             const gapPx =
               idx === 0
                 ? 0
-                : seg.kind === 'ayah-mark'
-                  ? Math.max(3, Math.min(12, Math.round(3.5 * effectiveZoom)))
-                  : Math.max(4, Math.min(18, Math.round(5.5 * effectiveZoom)));
+                : Math.max(
+                    1,
+                    Math.round(
+                      item.heightPx * (seg.kind === 'ayah-mark' ? REFLOW_MARK_GAP_RATIO : REFLOW_WORD_GAP_RATIO)
+                    )
+                  );
 
             const ayahKey = seg.ayahKey;
             const isSelectedAyah = Boolean(ayahKey && highlightedKey === ayahKey);
@@ -292,7 +300,7 @@ const AdaptiveSegmentedPageBlock = memo(function AdaptiveSegmentedPageBlock({
                 }`}
               >
                 <svg
-                  viewBox={seg.viewBox}
+                  viewBox={item.viewBox}
                   data-edition={mushafEdition}
                   width={item.widthPx}
                   height={item.heightPx}
