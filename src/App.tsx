@@ -2380,6 +2380,8 @@ export default function App() {
     (readingMotivation.status === 'not_started' ||
       readingMotivation.status === 'in_progress_paused');
   const isRtlUi = strings.dir === 'rtl';
+  // Follow Recitation (متابعة تلاوة) flag: drives the exclusive Aurora/Mesh background
+  const isFollowRecitationActive = Boolean(tasmeeSession?.active);
   const fmtUiNum = (n: number) => (isRtlUi ? toArabicIndic(n) : String(n));
 
   return (
@@ -2394,6 +2396,22 @@ export default function App() {
       }}
       className="relative w-screen h-[100dvh] overflow-hidden select-none transition-colors duration-200"
     >
+      {/* Follow Recitation exclusive Aurora/Mesh background (deep violet / electric blue / cyan / soft pink).
+          Rendered ONLY while متابعة تلاوة is active — never in normal reading mode or settings. */}
+      {isFollowRecitationActive && (
+        <div
+          aria-hidden="true"
+          className={`tasmee-aurora-layer ${
+            performanceProfile === 'light' ? 'tasmee-aurora-layer--light' : ''
+          }`}
+        >
+          <span className="tasmee-aurora-blob tasmee-aurora-blob-violet" />
+          <span className="tasmee-aurora-blob tasmee-aurora-blob-blue" />
+          <span className="tasmee-aurora-blob tasmee-aurora-blob-cyan" />
+          <span className="tasmee-aurora-blob tasmee-aurora-blob-pink" />
+          <span className="tasmee-aurora-blob tasmee-aurora-blob-indigo" />
+        </div>
+      )}
       {/* Subtle marginal indicators at top edge; center indicator is interactive in Strong Mode */}
       <motion.div
         dir={strings.dir}
@@ -2444,7 +2462,7 @@ export default function App() {
       />
 
       {/* Main Reading Viewport: authentic RTL Mushaf navigation & typography */}
-      <main dir="rtl" className="w-full h-full">
+      <main dir="rtl" className="relative z-[1] w-full h-full">
         {settings.zoom > 1.04 || isVerticalMode || autoScrollActive ? (
           <AdaptiveMushafZoomStage
             key={settings.mushafEdition}
@@ -2594,8 +2612,6 @@ export default function App() {
         )}
       </AnimatePresence>
 
-
-
       {/* Active Tasmee Memorization Control Pill */}
       <AnimatePresence>
         {tasmeeSession?.active && (
@@ -2675,7 +2691,6 @@ export default function App() {
           </div>
         )}
       </AnimatePresence>
-
 
       {/* Floating Auto-Scroll speed & pause/resume pill */}
       <AutoScrollPill

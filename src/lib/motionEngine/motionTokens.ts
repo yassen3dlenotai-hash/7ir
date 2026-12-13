@@ -1,7 +1,8 @@
 /**
  * Apple-Inspired Motion Engine Tokens & Presets for Boslah Mushaf.
- * Calibrated for calm, dignified Quran reading: natural spring acceleration,
- * controlled settling, zero flashy entertainment bounce, and strict Z-axis hierarchy.
+ * Calibrated for snappy, springy (bouncy) UI: underdamped springs with a
+ * controlled single-bounce overshoot on menus, sheets, tabs & buttons.
+ * Fast and responsive — never sluggish. Strict Z-axis hierarchy is preserved.
  */
 
 export interface SpringPhysicsConfig {
@@ -25,50 +26,50 @@ export type MotionPresetName =
   | 'decelerationSpring';
 
 export const MOTION_SPRINGS: Record<MotionPresetName, SpringPhysicsConfig> = {
-  /** Direct touch / gesture release settling */
+  /** Direct touch / gesture release settling (springy release with light bounce) */
   interactiveSpring: {
     stiffness: 620,
-    damping: 42,
+    damping: 26,
     mass: 0.78,
     restDelta: 0.001,
     restSpeed: 0.005,
-    clampOvershoot: true,
+    clampOvershoot: false,
   },
-  /** Shared-element panels, sheets & overlays opening/closing (~180-230ms crisp settle) */
+  /** Shared-element panels, sheets & overlays opening/closing (fast pop with a single soft bounce) */
   panelSpring: {
     stiffness: 520,
-    damping: 40,
+    damping: 28,
     mass: 0.85,
     restDelta: 0.001,
     restSpeed: 0.005,
-    clampOvershoot: true,
+    clampOvershoot: false,
   },
-  /** Liquid Glass shape, pill & contextual popover morphing (~140-190ms) */
+  /** Liquid Glass shape, pill & contextual popover morphing (~140-190ms snappy bounce) */
   morphSpring: {
     stiffness: 580,
-    damping: 40,
+    damping: 28,
     mass: 0.8,
     restDelta: 0.001,
     restSpeed: 0.005,
-    clampOvershoot: true,
+    clampOvershoot: false,
   },
-  /** Calm top banners, toasts, Tafsir & non-intrusive Quran overlays */
+  /** Calm top banners, toasts, Tafsir & non-intrusive Quran overlays (tiny bounce, mostly calm) */
   gentleSettle: {
     stiffness: 460,
-    damping: 38,
+    damping: 34,
     mass: 0.86,
     restDelta: 0.001,
     restSpeed: 0.005,
-    clampOvershoot: true,
+    clampOvershoot: false,
   },
-  /** Subtle micro button / icon tactile response (~90-135ms) */
+  /** Subtle micro button / icon tactile response (~90-135ms, crisp springy tap) */
   tactileTap: {
     stiffness: 760,
-    damping: 44,
+    damping: 32,
     mass: 0.65,
     restDelta: 0.001,
     restSpeed: 0.006,
-    clampOvershoot: true,
+    clampOvershoot: false,
   },
   /** Drag dismissal / momentum deceleration tail */
   decelerationSpring: {
@@ -93,6 +94,8 @@ export const MOTION_TIMING = {
 } as const;
 
 export const MOTION_EASINGS = {
+  /** Signature bouncy spring curve (pop with a slight overshoot bounce) */
+  springBounce: [0.175, 0.885, 0.32, 1.275] as const,
   smoothEaseOut: [0.16, 1, 0.3, 1] as const,
   smoothEaseIn: [0.32, 0, 0.67, 1] as const,
   easeInOut: [0.42, 0, 0.2, 1] as const,
