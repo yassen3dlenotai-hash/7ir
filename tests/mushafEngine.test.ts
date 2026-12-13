@@ -1982,3 +1982,122 @@ test('Liquid Glass dynamic safe-area bounds and free-drag clamping guarantee rea
 });
 
 
+
+test('Adaptive reflow paints uniform word gaps: item.gapBeforePx always matches reserved row width', () => {
+  const sampleSvg = `<svg viewBox="0 0 345 550">
+    <g class="page" transform="translate(0 500) scale(1 -1)">
+      <g class="line" data-line="1">
+        ${Array.from({length: 14})
+          .map((_, idx) => {
+            const x = 330 - idx * 23;
+            return `<g class="word" data-word-key="2:1:${idx + 1}"><path d="M ${x - 18} 360 L ${x} 360 L ${x} 386 L ${x - 18} 386 Z"/></g>`;
+          })
+          .join('')}
+        <g class="ayah-mark" data-ayah-key="2:1"><path d="M 5 362 L 22 362 L 22 384 L 5 384 Z"/></g>
+      </g>
+      <g class="line" data-line="2">
+        ${Array.from({length: 10})
+          .map((_, idx) => {
+            const x = 330 - idx * 30;
+            return `<g class="word" data-word-key="2:2:${idx + 1}"><path d="M ${x - 24} 300 L ${x} 300 L ${x} 330 L ${x - 24} 330 Z"/></g>`;
+          })
+          .join('')}
+        <g class="ayah-mark" data-ayah-key="2:2"><path d="M 5 306 L 22 306 L 22 328 L 5 328 Z"/></g>
+      </g>
+    </g>
+  </svg>`;
+
+  const segmented = segmentLettersSvgPage(4, sampleSvg, 'madinah-clean');
+
+  for (const zoom of [1.0, 1.8, 2.5, 3.5]) {
+    const rows = computeVectorRtlReflowRows({
+      segments: segmented.segments,
+      referenceLineHeightUnits: segmented.referenceLineHeightUnits,
+      maxLineHeightUnits: segmented.maxLineHeightUnits,
+      containerWidthPx: 360,
+      zoom,
+    });
+
+    let firstWordGapPx: number | null = null;
+    for (const row of rows) {
+      let paintedWidth = 0;
+      for (const item of row.items) {
+        paintedWidth += item.gapBeforePx + item.widthPx;
+        if (item.segment.kind === 'word') {
+          if (item.gapBeforePx > 0) {
+            if (firstWordGapPx === null) firstWordGapPx = item.gapBeforePx;
+            assert.equal(
+              item.gapBeforePx,
+              firstWordGapPx,
+              `Every inter-word gap must be identical at zoom ${zoom}`
+            );
+          }
+        }
+        assert.ok(item.gapBeforePx >= 0, 'gapBeforePx must never be negative');
+      }
+      assert.ok(
+        Math.abs(paintedWidth - row.totalWidthPx) < 0.02,
+        `Painted row width must equal the layout engine totalWidthPx at zoom ${zoom}`
+      );
+      assert.ok(row.totalWidthPx <= 360 + 0.01, `Row must stay inside container at zoom ${zoom}`);
+    }
+    assert.ok(firstWordGapPx !== null && firstWordGapPx > 0, 'Words must have a positive uniform gap');
+  }
+});
+
+test('Adaptive reflow word band fully contains the tallest measured line: zero SVG path overlap', () => {
+  // Line 1 carries an extreme madd + stacked diacritics (very tall glyph box),
+  // line 2 is a normal short line — the shared band must still contain line 1.
+  const sampleSvg = `<svg viewBox="0 0 345 550">
+    <g class="page" transform="translate(0 500) scale(1 -1)">
+      <g class="line" data-line="1">
+        <g class="word" data-word-key="2:1:1"><path d="M 300 250 L 325 250 L 325 400 L 300 400 Z"/></g>
+        <g class="word" data-word-key="2:1:2"><path d="M 260 320 L 290 320 L 290 352 L 260 352 Z"/></g>
+        <g class="ayah-mark" data-ayah-key="2:1"><path d="M 5 330 L 22 330 L 22 352 L 5 352 Z"/></g>
+      </g>
+      <g class="line" data-line="2">
+        <g class="word" data-word-key="2:2:1"><path d="M 300 200 L 325 200 L 325 226 L 300 226 Z"/></g>
+        <g class="word" data-word-key="2:2:2"><path d="M 260 200 L 290 200 L 290 226 L 260 226 Z"/></g>
+        <g class="ayah-mark" data-ayah-key="2:2"><path d="M 5 204 L 22 204 L 22 226 L 5 226 Z"/></g>
+      </g>
+    </g>
+  </svg>`;
+
+  const segmented = segmentLettersSvgPage(5, sampleSvg, 'madinah-clean');
+  const tallWord = segmented.segments.find((s) => s.kind === 'word' && s.wordKey === '2:1:1');
+  assert.ok(tallWord);
+  assert.ok(
+    segmented.maxLineHeightUnits >= tallWord.tightBounds.height,
+    'maxLineHeightUnits must record the tallest measured line'
+  );
+
+  const baseLineHeightPx = 40;
+  for (const zoom of [1.0, 2.5, 4.0]) {
+    const rows = computeVectorRtlReflowRows({
+      segments: segmented.segments,
+      referenceLineHeightUnits: segmented.referenceLineHeightUnits,
+      maxLineHeightUnits: segmented.maxLineHeightUnits,
+      containerWidthPx: 360,
+      zoom,
+      baseLineHeightPx,
+    });
+
+    const pxPerUnit = (baseLineHeightPx * zoom) / segmented.referenceLineHeightUnits;
+    for (const row of rows) {
+      for (const item of row.items) {
+        if (item.segment.kind !== 'word') continue;
+        const naturalGlyphHeightPx = item.segment.tightBounds.height * pxPerUnit;
+        assert.ok(
+          item.heightPx + 0.01 >= naturalGlyphHeightPx,
+          `Word band (${item.heightPx.toFixed(2)}px) must contain the tall glyph (${naturalGlyphHeightPx.toFixed(2)}px) at zoom ${zoom} so paths never overlap neighbouring rows`
+        );
+      }
+    }
+
+    const textRowHeights = rows.filter((r) => !r.isHeader).map((r) => r.rowHeightPx);
+    assert.ok(
+      textRowHeights.every((h) => Math.abs(h - textRowHeights[0]) < 0.01),
+      `All text rows must share one uniform line height at zoom ${zoom}`
+    );
+  }
+});

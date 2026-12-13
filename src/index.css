@@ -16,6 +16,27 @@
 }
 
 /* ==========================================================================
+   Immersive Mushaf reading: scrollbars must never render anywhere.
+   In RTL a visible scrollbar draws a thin vertical line at the LEFT edge of
+   the screen, so every scroller (native or nested) is fully stripped.
+   ========================================================================== */
+* {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+
+/* ==========================================================================
    Mushaf Crisp Vector SVG Stage (strictly untouched by UI glass blur/filters)
    ========================================================================== */
 .mushaf-svg-stage {
