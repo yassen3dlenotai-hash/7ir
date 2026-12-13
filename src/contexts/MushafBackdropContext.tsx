@@ -13,11 +13,7 @@ import {
 } from '../lib/mushafBackdropCache';
 import {sharedOpticalCompositor} from '../lib/opticalWebGLCompositor';
 import type {PerformanceProfile} from '../lib/performanceProfile';
-import {
-  getThemeRenderKey,
-  type MushafPagePayload,
-  type MushafThemeConfig,
-} from '../types/mushaf';
+import type {MushafPagePayload, MushafThemeConfig} from '../types/mushaf';
 
 export interface BackdropWorldSlot {
   key: string;
@@ -92,7 +88,7 @@ export function MushafBackdropProvider({
   // Keep scene theme synchronized immediately even if no stage has published slots yet
   useEffect(() => {
     setSceneState((prev) =>
-      getThemeRenderKey(prev.theme) === getThemeRenderKey(theme) ? prev : {...prev, theme}
+      prev.theme.id === theme.id ? prev : {...prev, theme}
     );
   }, [theme]);
 
@@ -194,7 +190,7 @@ export function MushafBackdropProvider({
   const setScene = useCallback((nextScene: LiveBackdropScene) => {
     setSceneState((prev) => {
       if (
-        getThemeRenderKey(prev.theme) === getThemeRenderKey(nextScene.theme) &&
+        prev.theme.id === nextScene.theme.id &&
         Math.abs(prev.viewport.width - nextScene.viewport.width) < 1 &&
         Math.abs(prev.viewport.height - nextScene.viewport.height) < 1 &&
         prev.slots.length === nextScene.slots.length &&
@@ -222,9 +218,8 @@ export function MushafBackdropProvider({
 
     for (const slot of scene.slots) {
       const edition = slot.payload.edition ?? 'madinah-clean';
-      const themeKey = getThemeRenderKey(scene.theme);
-      const cacheKey = `${edition}:${slot.page}:${themeKey}`;
-      const memHit = getCachedMushafSnapshot(slot.page, themeKey, edition);
+      const cacheKey = `${edition}:${slot.page}:${scene.theme.id}`;
+      const memHit = getCachedMushafSnapshot(slot.page, scene.theme.id, edition);
       if (memHit) {
         setSnapshots((prev) =>
           prev[cacheKey] === memHit.dataUrl ? prev : {...prev, [cacheKey]: memHit.dataUrl}
