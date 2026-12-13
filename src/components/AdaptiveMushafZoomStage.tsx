@@ -100,9 +100,6 @@ function measureDockReservedHeight(uiVisible: boolean): number {
 }
 
 const EMPTY_STRING_SET = new Set<string>();
-/** Gap ratios shared with the vector reflow engine (see vectorMushafSegmentation). */
-const REFLOW_WORD_GAP_RATIO = 0.14;
-const REFLOW_MARK_GAP_RATIO = 0.07;
 const EMPTY_WORD_REVEAL_MAP: Record<string, number> = {};
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -183,6 +180,7 @@ const AdaptiveSegmentedPageBlock = memo(function AdaptiveSegmentedPageBlock({
     return computeVectorRtlReflowRows({
       segments: segmentedPage.segments,
       referenceLineHeightUnits: segmentedPage.referenceLineHeightUnits,
+      maxLineHeightUnits: segmentedPage.maxLineHeightUnits,
       containerWidthPx: containerWidth,
       zoom: effectiveZoom,
       baseLineHeightPx,
@@ -224,19 +222,11 @@ const AdaptiveSegmentedPageBlock = memo(function AdaptiveSegmentedPageBlock({
             row.isHeader ? 'py-1' : ''
           }`}
         >
-          {row.items.map((item, idx) => {
+          {row.items.map((item) => {
             const seg: MushafVectorSegment = item.segment;
-            // Spacing derives from the measured item band (same ratio as the reflow engine),
+            // Spacing is the exact gap the reflow engine reserved for this item,
             // so every inter-word space on the page is identical — no random gaps.
-            const gapPx =
-              idx === 0
-                ? 0
-                : Math.max(
-                    1,
-                    Math.round(
-                      item.heightPx * (seg.kind === 'ayah-mark' ? REFLOW_MARK_GAP_RATIO : REFLOW_WORD_GAP_RATIO)
-                    )
-                  );
+            const gapPx = item.gapBeforePx;
 
             const ayahKey = seg.ayahKey;
             const isSelectedAyah = Boolean(ayahKey && highlightedKey === ayahKey);
@@ -381,14 +371,17 @@ export const AdaptiveMushafZoomStage = memo(function AdaptiveMushafZoomStage({
   const effectiveZoom = clampAdaptiveZoom(zoom);
   const isRtl = strings.dir === 'rtl';
 
-  // Dynamic Liquid Glass safe-area exclusion: guarantees text never scrolls or passes behind dock/blur
-  const [safeBottomInset, setSafeBottomInset] = useState<number>(() =>
+  // Dynamic Liquid Glass dock clearance: the scroll canvas always spans the full
+  // height so real Mushaf words flow behind the 100% transparent glass dock.
+  // The measured value is used ONLY as end-of-scroll padding, never as an opaque
+  // reserved region, so the glass reflects the true Mushaf background.
+  const [dockClearancePx, setDockClearancePx] = useState<number>(() =>
     measureDockReservedHeight(uiVisible)
   );
 
   useLayoutEffect(() => {
     const updateInsets = () => {
-      setSafeBottomInset(measureDockReservedHeight(uiVisible));
+      setDockClearancePx(measureDockReservedHeight(uiVisible));
     };
 
     updateInsets();
@@ -1087,7 +1080,8 @@ export const AdaptiveMushafZoomStage = memo(function AdaptiveMushafZoomStage({
         ...inkVars,
       }}
     >
-      {/* Exclusively vertical scrolling vector canvas: dynamically isolated safe area above liquid glass */}
+      {/* Exclusively vertical scrolling vector canvas: full-height so real Mushaf words
+          stay visible behind the transparent Liquid Glass dock (blur only, no color layer) */}
       <div
         ref={scrollContainerRef}
         dir="rtl"
@@ -1096,13 +1090,11 @@ export const AdaptiveMushafZoomStage = memo(function AdaptiveMushafZoomStage({
         onPointerMove={handlePointerMoveStage}
         onPointerUp={handlePointerUpStage}
         onPointerCancel={clearLongPress}
-        className="absolute top-0 inset-x-0 overflow-y-auto overflow-x-hidden no-scrollbar px-3.5 sm:px-7 pt-14"
+        className="absolute top-0 inset-x-0 bottom-0 overflow-y-auto overflow-x-hidden no-scrollbar px-3.5 sm:px-7 pt-14"
         style={{
-          bottom: `${safeBottomInset}px`,
-          paddingBottom: `${Math.max(28, Math.round(safeBottomInset * 0.35))}px`,
+          paddingBottom: `${dockClearancePx}px`,
           touchAction: livePinch ? 'none' : 'pan-y',
           overscrollBehaviorX: 'none',
-          transition: 'bottom 220ms cubic-bezier(0.16, 1, 0.3, 1)',
         }}
       >
         <div

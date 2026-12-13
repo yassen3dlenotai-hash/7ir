@@ -58,6 +58,12 @@ export interface SegmentedMushafPage {
   edition: MushafEditionId;
   segments: MushafVectorSegment[];
   referenceLineHeightUnits: number;
+  /**
+   * Tallest measured calligraphy line on the page (SVG units).
+   * The reflow word band must cover it so no glyph (madd, high diacritics)
+   * can ever spill outside its box and overlap a neighbouring row.
+   */
+  maxLineHeightUnits: number;
   ayahKeys: string[];
   wordCount: number;
 }
@@ -66,6 +72,13 @@ export interface ReflowRowItem {
   segment: MushafVectorSegment;
   widthPx: number;
   heightPx: number;
+  /**
+   * Exact horizontal space reserved BEFORE this item by the row layout.
+   * The renderer must use this value verbatim so the painted row width
+   * always equals `row.totalWidthPx` and every inter-word gap on the page
+   * is identical — no recomputation, no drift, no random spacing.
+   */
+  gapBeforePx: number;
   /**
    * Exact `viewBox` for this item. Word items share one uniform line band, so their
    * rendered height and baseline stay identical on every row of the page.
@@ -671,6 +684,7 @@ export function segmentLettersSvgPage(
       edition,
       segments: [],
       referenceLineHeightUnits: 32,
+      maxLineHeightUnits: 32,
       ayahKeys: [],
       wordCount: 0,
     };
@@ -844,6 +858,8 @@ export function segmentLettersSvgPage(
   lineHeights.sort((a, b) => a - b);
   const referenceLineHeightUnits =
     lineHeights.length > 0 ? lineHeights[Math.floor(lineHeights.length / 2)] : 32;
+  const maxLineHeightUnits =
+    lineHeights.length > 0 ? lineHeights[lineHeights.length - 1] : referenceLineHeightUnits;
 
   const wordCount = segments.reduce((acc, s) => acc + (s.kind === 'word' ? 1 : 0), 0);
 
@@ -852,6 +868,7 @@ export function segmentLettersSvgPage(
     edition,
     segments,
     referenceLineHeightUnits,
+    maxLineHeightUnits,
     ayahKeys: Array.from(ayahKeySet),
     wordCount,
   };
@@ -875,6 +892,8 @@ const MARK_MAX_HEIGHT_RATIO = 0.92;
 export function computeVectorRtlReflowRows(params: {
   segments: MushafVectorSegment[];
   referenceLineHeightUnits: number;
+  /** Tallest measured line on the page; the shared word band must fully contain it */
+  maxLineHeightUnits?: number;
   containerWidthPx: number;
   zoom: number;
   baseLineHeightPx?: number;
@@ -884,6 +903,7 @@ export function computeVectorRtlReflowRows(params: {
   const {
     segments,
     referenceLineHeightUnits,
+    maxLineHeightUnits,
     containerWidthPx,
     zoom,
     baseLineHeightPx = 38,
@@ -899,8 +919,14 @@ export function computeVectorRtlReflowRows(params: {
   // One measured line band shared by every word of the page.
   // Every word box therefore renders with the SAME height and the SAME baseline,
   // so vertical rhythm never depends on how many diacritics a single word carries.
-  const wordBandPadYUnits = refH * WORD_BAND_PAD_Y_RATIO;
-  const wordBandUnits = refH + wordBandPadYUnits * 2;
+  // The band is sized to fully contain the tallest measured calligraphy line, so
+  // wide madds and stacked diacritics can never spill outside their word box and
+  // overlap the SVG paths of the row above or below (zero-overlap guarantee).
+  const maxMeasuredLineH = Math.max(0, maxLineHeightUnits ?? 0);
+  const wordBandUnits = Math.max(
+    refH * (1 + WORD_BAND_PAD_Y_RATIO * 2),
+    maxMeasuredLineH * (1 + WORD_BAND_PAD_Y_RATIO)
+  );
   const wordBandPx = wordBandUnits * pxPerUnit;
 
   // Word spacing is derived from the measured band height (never a fixed pixel value),
@@ -943,6 +969,7 @@ export function computeVectorRtlReflowRows(params: {
             segment: seg,
             widthPx: naturalW * scaleClamp,
             heightPx: naturalH * scaleClamp,
+            gapBeforePx: 0,
             viewBox: seg.viewBox,
           },
         ],
@@ -974,6 +1001,7 @@ export function computeVectorRtlReflowRows(params: {
         segment: seg,
         widthPx: itemW,
         heightPx: itemH,
+        gapBeforePx: gapBefore,
         viewBox: seg.viewBox,
       });
       currentWidth += gapBefore + itemW;
@@ -1014,18 +1042,35 @@ export function computeVectorRtlReflowRows(params: {
       if (nh > maxMarkH) {
         nw *= maxMarkH / nh;
       }
-      lookaheadPairWidth = resolvedMarkGap + Math.min(nw, safeWidth * 0.35);
+      if (nw > safeWidth) {
+        nw = safeWidth;
+      }
+      // Reserve the FULL rendered mark width so the pair-fit check matches the
+      // real painted row width exactly (no overflow, no clipped medallions).
+      lookaheadPairWidth = resolvedMarkGap + nw;
     }
 
     const neededWidth = gapBefore + itemW + (currentItems.length > 0 ? lookaheadPairWidth : 0);
     if (currentItems.length > 0 && currentWidth + neededWidth > safeWidth) {
       // Allow single oversized word + pair to start cleanly on next row
       flushRow();
-      currentItems.push({segment: seg, widthPx: itemW, heightPx: itemH, viewBox: wordViewBox});
+      currentItems.push({
+        segment: seg,
+        widthPx: itemW,
+        heightPx: itemH,
+        gapBeforePx: 0,
+        viewBox: wordViewBox,
+      });
       currentWidth = itemW;
       currentHeight = itemH;
     } else {
-      currentItems.push({segment: seg, widthPx: itemW, heightPx: itemH, viewBox: wordViewBox});
+      currentItems.push({
+        segment: seg,
+        widthPx: itemW,
+        heightPx: itemH,
+        gapBeforePx: gapBefore,
+        viewBox: wordViewBox,
+      });
       currentWidth += gapBefore + itemW;
       if (itemH > currentHeight) currentHeight = itemH;
     }
