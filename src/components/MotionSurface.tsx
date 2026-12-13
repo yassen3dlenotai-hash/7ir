@@ -11,12 +11,9 @@ import {
 } from 'react';
 import {useMotionEngine} from '../contexts/MotionEngineContext';
 import {
-  applyRubberBand,
   clampFloatingSheetOffset,
   computeFlipMorphFrame,
   evaluateDragDismiss,
-  evaluateSheetDetentSnap,
-  isFloatingSheetWidth,
   isSpringSettled,
   measureUntransformedRect,
   MOTION_SPRINGS,
@@ -60,13 +57,13 @@ export interface MotionSurfaceProps extends Omit<HTMLAttributes<HTMLElement>, 's
   scrimRef?: React.RefObject<HTMLDivElement | null>;
   /** Maximum scrim opacity when fully open (default 1) */
   scrimMaxOpacity?: number;
-  /** Render a minimal calm iOS drag grabber pill at top of sheet */
+  /** Render a minimal drag grabber pill: a grab affordance for MOVING the menu, never resizing it */
   showDragHandle?: boolean;
-  /** Enable interactive multi-detent height snapping (compact <-> expanded) in Strong Mode */
+  /** @deprecated Resize via multi-detent stretching has been removed. Accepted for compatibility; ignored. */
   enableMultiDetent?: boolean;
-  /** Controlled active detent state */
+  /** @deprecated Detent state no longer affects sheets. Accepted for compatibility; ignored. */
   detent?: SheetDetentState;
-  /** Callback when drag or grabber tap changes detent */
+  /** @deprecated Never called: sheets no longer change size. Accepted for compatibility; ignored. */
   onDetentChange?: (detent: SheetDetentState) => void;
   as?: 'div' | 'nav';
   dir?: 'rtl' | 'ltr';
@@ -94,9 +91,10 @@ export function MotionSurface({
   scrimRef,
   scrimMaxOpacity = 1,
   showDragHandle = false,
-  enableMultiDetent = false,
-  detent = 'compact',
-  onDetentChange,
+  // Deprecated resize props: accepted but intentionally ignored (menus are movable, never resizable)
+  enableMultiDetent: _enableMultiDetent,
+  detent: _detent,
+  onDetentChange: _onDetentChange,
   as = 'div',
   dir = 'rtl',
   className,
@@ -141,10 +139,6 @@ export function MotionSurface({
     targetDragX: 0,
     targetDragY: 0,
     isFloating2D: false,
-    heightAnimating: false,
-    heightPx: 0,
-    heightVel: 0,
-    targetHeightPx: 0,
     isDragging: false,
     rafId: null as number | null,
     lastTs: 0,
@@ -162,7 +156,6 @@ export function MotionSurface({
     isFloating2D: boolean;
     engaged: boolean;
     startedInScrollable: HTMLElement | null;
-    startedOnHandle: boolean;
   }>({
     pointerId: null,
     startX: 0,
@@ -173,7 +166,6 @@ export function MotionSurface({
     isFloating2D: false,
     engaged: false,
     startedInScrollable: null,
-    startedOnHandle: false,
   });
 
   const resolvedDismissDir: 1 | -1 =
@@ -184,12 +176,6 @@ export function MotionSurface({
     contentWasSynced: boolean;
     dragMovedSinceDown: boolean;
   }>({wasAtRest: true, contentWasSynced: true, dragMovedSinceDown: false});
-
-  const dragHeightRef = useRef<{
-    compactPx: number;
-    startPx: number;
-    collapseSpanPx: number;
-  }>({compactPx: 0, startPx: 0, collapseSpanPx: 64});
 
   const applyVisualFrame = useCallback(() => {
     const el = hostRef.current;
@@ -437,28 +423,14 @@ export function MotionSurface({
         Math.abs(cur.targetDragX - cur.dragX) <= 0.4 && Math.abs(cur.dragXVel) <= 8;
       const dragYSettled =
         Math.abs(cur.targetDragY - cur.dragY) <= 0.4 && Math.abs(cur.dragYVel) <= 8;
-      const heightSettled =
-        !cur.heightAnimating ||
-        isSpringSettled(
-          {value: cur.heightPx, velocity: cur.heightVel},
-          cur.targetHeightPx,
-          MOTION_SPRINGS.panelSpring
-        );
 
-      if (progSettled && dragXSettled && dragYSettled && heightSettled) {
+      if (progSettled && dragXSettled && dragYSettled) {
         cur.progress = cur.targetProgress;
         cur.progressVel = 0;
         cur.dragX = cur.targetDragX;
         cur.dragXVel = 0;
         cur.dragY = cur.targetDragY;
         cur.dragYVel = 0;
-        if (cur.heightAnimating && hostRef.current) {
-          cur.heightAnimating = false;
-          cur.heightVel = 0;
-          hostRef.current.style.height = '';
-          hostRef.current.style.maxHeight = '';
-          hostRef.current.style.transition = '';
-        }
         cur.rafId = null;
         applyVisualFrame();
 
@@ -487,24 +459,10 @@ export function MotionSurface({
     st.rafId = requestAnimationFrame(tick);
   }, [applyVisualFrame, isReducedMotion, preset]);
 
-  // Refresh anchor/target rects and compact height baseline whenever surface opens or settles
+  // Refresh anchor/target rects whenever surface opens or settles
   useLayoutEffect(() => {
     const el = hostRef.current;
     if (!el) return;
-    if (
-      shouldBeOpen &&
-      detent === 'compact' &&
-      !springRef.current.isDragging &&
-      !springRef.current.heightAnimating
-    ) {
-      const rect = measureUntransformedRect(el);
-      if (rect.height > 80) {
-        dragHeightRef.current.compactPx = rect.height;
-      }
-      if (!isLightMode) {
-        springRef.current.targetRect = rect;
-      }
-    }
     if (isLightMode) return;
     if (shouldBeOpen) {
       springRef.current.targetRect = measureUntransformedRect(el);
@@ -514,7 +472,7 @@ export function MotionSurface({
       springRef.current.sourceRect = resolveAnchorRect(originId);
     }
     applyVisualFrame();
-  }, [shouldBeOpen, detent, originId, isLightMode, applyVisualFrame]);
+  }, [shouldBeOpen, originId, isLightMode, applyVisualFrame]);
 
   // Re-clamp settled floating position if window resizes while open
   useEffect(() => {
@@ -526,17 +484,6 @@ export function MotionSurface({
       if (!el) return;
       const base = measureUntransformedRect(el);
       const vw = window.innerWidth;
-      if (!isFloatingSheetWidth(base.width, vw)) {
-        st.isFloating2D = false;
-        st.settledOffsetX = 0;
-        st.settledOffsetY = 0;
-        st.targetDragX = 0;
-        st.targetDragY = 0;
-        st.dragX = 0;
-        st.dragY = 0;
-        applyVisualFrame();
-        return;
-      }
       const clamped = clampFloatingSheetOffset({
         baseRect: base,
         rawOffsetX: st.settledOffsetX,
@@ -642,32 +589,12 @@ export function MotionSurface({
     };
   }, [stopLoop]);
 
-  const engageDragSession = (isFloating2D: boolean) => {
+  const engageDragSession = () => {
     const el = hostRef.current;
-    springRef.current.heightAnimating = false;
-    springRef.current.heightVel = 0;
-    springRef.current.isFloating2D = isFloating2D;
+    springRef.current.isFloating2D = true;
     if (el) {
       const rect = measureUntransformedRect(el);
       springRef.current.targetRect = rect;
-      const measuredH = rect.height;
-      const fallbackCompact = Math.min(
-        Math.max(220, measuredH - 96),
-        Math.round(window.innerHeight * 0.56)
-      );
-      if (detent === 'compact' && measuredH > 80) {
-        dragHeightRef.current.compactPx = measuredH;
-      } else if (dragHeightRef.current.compactPx <= 80) {
-        dragHeightRef.current.compactPx = fallbackCompact;
-      }
-      dragHeightRef.current.startPx = measuredH > 80 ? measuredH : dragHeightRef.current.compactPx;
-      dragHeightRef.current.collapseSpanPx =
-        detent === 'expanded'
-          ? Math.max(60, dragHeightRef.current.startPx - dragHeightRef.current.compactPx)
-          : 64;
-      if (enableMultiDetent) {
-        el.style.transition = 'none';
-      }
     }
     stopLoop();
     springRef.current.isDragging = true;
@@ -678,7 +605,7 @@ export function MotionSurface({
     });
   };
 
-  // Interactive gesture-driven free-drag / expand / collapse / dismiss handlers (Strong & Light Modes)
+  // Interactive gesture-driven free-drag (2D, clamped to screen bounds) / dismiss handlers (Strong & Light Modes)
   const handlePointerDownInternal = (e: ReactPointerEvent<HTMLDivElement>) => {
     onPointerDown?.(e);
     if (!enableDragDismiss || isReducedMotion || !shouldBeOpen) return;
@@ -696,10 +623,9 @@ export function MotionSurface({
 
     const el = hostRef.current;
     const baseRect = el ? measureUntransformedRect(el) : null;
-    const floating2D =
-      Boolean(baseRect) &&
-      typeof window !== 'undefined' &&
-      isFloatingSheetWidth(baseRect!.width, window.innerWidth);
+    // Menus are draggable (movable) in BOTH axes: every sheet engages free 2D drag.
+    // clampFloatingSheetOffset guarantees the menu can never leave the screen.
+    const floating2D = Boolean(baseRect);
 
     const scrollable = target.closest('.liquid-glass-scroll') as HTMLElement | null;
     dragPointerRef.current = {
@@ -712,13 +638,12 @@ export function MotionSurface({
       isFloating2D: floating2D,
       engaged: onHandle,
       startedInScrollable: scrollable,
-      startedOnHandle: onHandle,
     };
     velocityTrackerRef.current.reset(e.clientX, e.clientY, e.timeStamp);
 
     if (onHandle) {
       lastVisualMetaRef.current.dragMovedSinceDown = false;
-      engageDragSession(floating2D);
+      engageDragSession();
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
@@ -749,7 +674,7 @@ export function MotionSurface({
         scrollEl !== null && scrollEl.scrollHeight > scrollEl.clientHeight + 2;
 
       if (dp.isFloating2D) {
-        // Non-full-width floating sheet: body drag engages freely in 2D unless vertically scrolling active scrollable content
+        // Floating sheet: body drag engages freely in 2D unless vertically scrolling active scrollable content
         if (isScrollable && Math.abs(dy) >= Math.abs(dx) * 0.9) {
           const canScrollUp = scrollEl!.scrollTop > 2 && dy > 0;
           const canScrollDown =
@@ -761,7 +686,7 @@ export function MotionSurface({
           }
         }
       } else {
-        // Full-width bottom/top sheet: horizontal swipes do not drag sheet; scrollable body defers to internal scroll
+        // Fallback (no measured rect): vertical-only, scrollable body defers to internal scroll
         if (Math.abs(dx) > Math.abs(dy) * 1.15) {
           dp.pointerId = null;
           return;
@@ -779,7 +704,7 @@ export function MotionSurface({
       }
 
       dp.engaged = true;
-      engageDragSession(dp.isFloating2D);
+      engageDragSession();
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
@@ -813,8 +738,7 @@ export function MotionSurface({
       return;
     }
 
-    // Full-width sheet: vertical translation only (never a size change),
-    // tracked 1:1 in both directions and clamped inside the viewport so no part
+    // Fallback: vertical translation only, clamped inside the viewport so no part
     // of the sheet can leave the screen.
     let nextDragY = rawDragY;
 
@@ -850,7 +774,6 @@ export function MotionSurface({
     dp.engaged = false;
 
     const el = hostRef.current;
-    const startAnimH = el ? measureUntransformedRect(el).height : 0;
 
     // Sheets never change size: drop any inline height left by an older session.
     const clearInlineHeight = () => {
@@ -868,23 +791,11 @@ export function MotionSurface({
     st.dragYVel = vy * 1000;
     const rawDragX = e.clientX - dp.startX;
     const rawDragY = e.clientY - dp.startY;
-    const collapseSpan = dragHeightRef.current.collapseSpanPx;
 
-    // Floating 2D sheet mode: settle anywhere within safe bounds, dismiss only on strong downward/edge fling
+    // Floating 2D drag mode (all menus): settle anywhere within safe screen bounds,
+    // dismiss only on strong downward/edge fling
     if (dp.isFloating2D && dp.baseRect && typeof window !== 'undefined') {
       clearInlineHeight();
-      st.heightAnimating = false;
-
-      if (
-        !cancelled &&
-        enableMultiDetent &&
-        onDetentChange &&
-        dp.startedOnHandle &&
-        !lastVisualMetaRef.current.dragMovedSinceDown
-      ) {
-        const nextDetent: SheetDetentState = detent === 'compact' ? 'expanded' : 'compact';
-        onDetentChange(nextDetent);
-      }
 
       const settledClamp = clampFloatingSheetOffset({
         baseRect: dp.baseRect,
@@ -946,7 +857,6 @@ export function MotionSurface({
     }
 
     clearInlineHeight();
-    st.heightAnimating = false;
 
     const evalResult = cancelled
       ? {dismiss: false, projectedOffsetPx: 0}
@@ -1019,9 +929,7 @@ export function MotionSurface({
         className="relative z-20 w-full flex justify-center pt-2.5 pb-1.5 cursor-grab active:cursor-grabbing touch-none shrink-0"
       >
         <span
-          className={`h-[5px] rounded-full transition-all duration-150 ${
-            enableMultiDetent && detent === 'expanded' ? 'w-16 opacity-55' : 'w-12 opacity-40'
-          }`}
+          className="h-[5px] w-12 rounded-full opacity-40"
           style={{backgroundColor: 'currentColor'}}
         />
       </div>
