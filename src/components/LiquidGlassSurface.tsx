@@ -146,31 +146,24 @@ export function LiquidGlassSurface({
     const oh = el.offsetHeight;
     const rect = el.getBoundingClientRect();
 
-    const w = ow > 0 ? Math.round(ow) : Math.max(0, Math.round(rect.width));
-    const h = oh > 0 ? Math.round(oh) : Math.max(0, Math.round(rect.height));
-
-    let left = rect.left;
-    let top = rect.top;
-
-    // Resolve untransformed screen position while ancestor Genie transform scales/tilts the container
-    const parent = el.parentElement;
-    if (
-      parent &&
-      ow > 0 &&
-      oh > 0 &&
-      (Math.abs(rect.width - ow) > 1.5 || Math.abs(rect.height - oh) > 1.5)
-    ) {
-      const op = parent.offsetParent as HTMLElement | null;
-      if (op) {
-        const opRect = op.getBoundingClientRect();
-        left = opRect.left + parent.offsetLeft;
-        top = opRect.top + parent.offsetTop;
-      }
-    }
+    // Always prefer visual screen bounds when transformed so moving/appearing glass
+    // samples exact underlying Mushaf coordinates vertically & horizontally.
+    const w =
+      rect.width >= 12
+        ? Math.round(rect.width * 10) / 10
+        : ow > 0
+          ? ow
+          : 0;
+    const h =
+      rect.height >= 12
+        ? Math.round(rect.height * 10) / 10
+        : oh > 0
+          ? oh
+          : 0;
 
     return {
-      left: Math.round(left * 10) / 10,
-      top: Math.round(top * 10) / 10,
+      left: Math.round(rect.left * 10) / 10,
+      top: Math.round(rect.top * 10) / 10,
       width: w,
       height: h,
     };
@@ -380,7 +373,7 @@ export function LiquidGlassSurface({
     resolvedSurfaceType,
   };
 
-  const REFRACTION_FRAME_MS = isCoarsePointer ? 1000 / 10 : 1000 / 16;
+  const REFRACTION_FRAME_MS = isCoarsePointer ? 1000 / 48 : 1000 / 60;
   const compositeRafRef = useRef<number | null>(null);
   const compositeTrailingTimerRef = useRef<number | null>(null);
   const lastCompositeTsRef = useRef<number>(0);
@@ -403,14 +396,11 @@ export function LiquidGlassSurface({
 
       const rp = renderParamsRef.current;
       const energy = motionEnergyRef.current;
+      const deviceDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1.5 : 1.5;
       const targetDpr =
         rp.effectiveTier === 'frosted'
-          ? isCoarsePointer
-            ? 0.32
-            : 0.48
-          : isCoarsePointer
-          ? 0.56
-          : 0.72;
+          ? Math.min(1.0, deviceDpr * 0.6)
+          : Math.min(2.0, Math.max(1.25, deviceDpr));
       sharedOpticalCompositor.renderSurfaceToCanvas({
         targetCanvas,
         dpr: targetDpr,
@@ -541,11 +531,11 @@ export function LiquidGlassSurface({
     if (!isEnabled || !useWebglFallback || !active) return;
     return subscribeReactiveGlassMotion((snap) => {
       const nextPhase = snap.motionEnergy * 0.68 + snap.scrollProgress * 0.28;
-      const isActivelyMoving = snap.isDragging || snap.motionEnergy > 0.03;
+      const isActivelyMoving = snap.isDragging || snap.motionEnergy > 0.02;
       if (
         !isActivelyMoving &&
-        Math.abs(nextPhase - motionPhaseRef.current) < 0.012 &&
-        Math.abs(snap.motionEnergy - motionEnergyRef.current) < 0.02
+        Math.abs(nextPhase - motionPhaseRef.current) < 0.008 &&
+        Math.abs(snap.motionEnergy - motionEnergyRef.current) < 0.015
       ) {
         return;
       }
@@ -555,7 +545,7 @@ export function LiquidGlassSurface({
       motionPhaseRef.current = nextPhase;
       motionEnergyRef.current = snap.motionEnergy;
       updateSweepPhase();
-      scheduleComposite(snap.isDragging);
+      scheduleComposite(true);
     });
   }, [isEnabled, useWebglFallback, active, isFrostedSheet, scheduleComposite, updateSweepPhase]);
 
@@ -662,6 +652,7 @@ export function LiquidGlassSurface({
             className="absolute inset-0 w-full h-full object-fill select-none"
           />
         )}
+        <div aria-hidden="true" style={{borderRadius: 'inherit'}} className="lg-motion-specular" />
       </div>
     );
   }
@@ -693,6 +684,7 @@ export function LiquidGlassSurface({
           }}
           className="absolute inset-0 w-full h-full block"
         />
+        <div aria-hidden="true" style={{borderRadius: 'inherit'}} className="lg-motion-specular" />
       </div>
     );
   }
@@ -868,6 +860,7 @@ export function LiquidGlassSurface({
           className="absolute inset-0 w-full h-full object-fill select-none"
         />
       )}
+      <div aria-hidden="true" style={{borderRadius: 'inherit'}} className="lg-motion-specular" />
     </div>
   );
 }

@@ -54,9 +54,6 @@ export interface AppStrings {
     zoomLabel: string;
     nightDimLabel: string;
     openPopoverAria: string;
-    adaptiveZoomLabel: string;
-    adaptiveZoomDesc: string;
-    adaptiveZoomActiveBadge: string;
   };
   readingProgress: {
     title: string;
@@ -336,9 +333,6 @@ const EN_STRINGS: AppStrings = {
     zoomLabel: 'Zoom',
     nightDimLabel: 'Focused Night',
     openPopoverAria: 'Quick settings popover',
-    adaptiveZoomLabel: 'Adaptive Zoom',
-    adaptiveZoomDesc: 'Vector calligraphy reflow without page-turn animation',
-    adaptiveZoomActiveBadge: 'Reflow On',
   },
   readingProgress: {
     title: 'Reading Progress',
@@ -618,9 +612,6 @@ const AR_STRINGS: AppStrings = {
     zoomLabel: 'التكبير',
     nightDimLabel: 'التعتيم الليلي',
     openPopoverAria: 'قائمة الضبط السريع',
-    adaptiveZoomLabel: 'التكبير المتكيف',
-    adaptiveZoomDesc: 'تكبير الكلمات الأصلية وإعادة توزيع الأسطر دون تقليب الصفحات',
-    adaptiveZoomActiveBadge: 'إعادة توزيع تلقائية',
   },
   readingProgress: {
     title: 'تقدم القراءة والانتقال',

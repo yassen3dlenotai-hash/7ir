@@ -282,14 +282,51 @@ export const MushafSvgStage = memo(function MushafSvgStage({
     };
   }, [aspectRatio, fitMode, displayMode, onViewportLayoutChange, onZoomPanChange]);
 
-  // Notify parent layout & reclamp pan synchronously before paint so page switches never jump 1 frame
-  useLayoutEffect(() => {
-    onViewportLayoutChange(viewport, baseLayout);
-    const clamped = clampPan(panRef.current, viewport, baseLayout, zoomRef.current, displayMode);
-    if (Math.abs(clamped.x - panRef.current.x) > 0.5 || Math.abs(clamped.y - panRef.current.y) > 0.5) {
-      onZoomPanChange(zoomRef.current, clamped);
+  // Smoothly track moving glass (camera tracking) horizontally and vertically during recitation
+  useEffect(() => {
+    if (!trackedWord || trackedWord.page !== pageData.page) return;
+    if (interactionModeRef.current === 'zoom_pan') return;
+
+    const vb = viewBox;
+    const currentBase = baseLayoutRef.current;
+    const currentVp = viewportRef.current;
+    const currentZ = zoomRef.current;
+
+    const bounds = computePanBounds(currentVp, currentBase, currentZ, displayMode);
+    if (bounds.minX >= bounds.maxX && bounds.minY >= bounds.maxY) return;
+
+    const svgPadX = currentVp.width >= 640 ? 16 : 6;
+    const svgPadY = currentVp.width >= 640 ? 24 : 20;
+
+    const innerW = Math.max(10, (currentBase.baseWidth - 2 * svgPadX) * currentZ);
+    const innerH = Math.max(10, (currentBase.baseHeight - 2 * svgPadY) * currentZ);
+
+    const wordNormX =
+      (trackedWord.rect.x + trackedWord.rect.width * 0.5 - vb.minX) / Math.max(1, vb.width);
+    const wordNormY =
+      (trackedWord.rect.y + trackedWord.rect.height * 0.5 - vb.minY) / Math.max(1, vb.height);
+
+    const wordStageX = svgPadX * currentZ + wordNormX * innerW;
+    const wordStageY = svgPadY * currentZ + wordNormY * innerH;
+
+    const targetPanX = currentVp.width * 0.5 - wordStageX;
+    const targetPanY = currentVp.height * 0.34 - wordStageY;
+
+    const clampedPan = clampPan(
+      {x: targetPanX, y: targetPanY},
+      currentVp,
+      currentBase,
+      currentZ,
+      displayMode
+    );
+
+    if (
+      Math.abs(clampedPan.x - panRef.current.x) > 3 ||
+      Math.abs(clampedPan.y - panRef.current.y) > 3
+    ) {
+      onZoomPanChange(currentZ, clampedPan);
     }
-  }, [viewport, baseLayout, displayMode, onViewportLayoutChange, onZoomPanChange]);
+  }, [trackedWord, pageData.page, viewBox, displayMode, onZoomPanChange]);
 
   const currentP = pageData.page;
   const isOdd = currentP % 2 !== 0;
@@ -1306,6 +1343,13 @@ export const MushafSvgStage = memo(function MushafSvgStage({
 
   const isCleanEdition = true;
 
+  const isCameraTracking = Boolean(trackedWord) && !isZoomActive;
+  const stageTransition = isCameraTracking && !isLightMode
+    ? 'transform 420ms cubic-bezier(0.22, 1, 0.36, 1)'
+    : doubleTapZooming && !isLightMode
+    ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)'
+    : undefined;
+
   if (displayMode === 'spread') {
     const totalSpreadW = zoomedWidth * 2 + spreadGap;
 
@@ -1336,6 +1380,7 @@ export const MushafSvgStage = memo(function MushafSvgStage({
             gap: `${spreadGap}px`,
             transformOrigin: '0 0',
             transform: `translate3d(${effectivePan.x}px, ${effectivePan.y}px, 0)`,
+            transition: stageTransition,
             willChange: 'transform',
           }}
           dir="rtl"
@@ -1396,6 +1441,7 @@ export const MushafSvgStage = memo(function MushafSvgStage({
                       viewBox={rightViewBox}
                       theme={theme}
                       performanceProfile={performanceProfile}
+                      svgHtml={rightFramed}
                       glideDurationMs={trackedGlideDurationMs}
                       clipToPage={true}
                     />
@@ -1464,6 +1510,7 @@ export const MushafSvgStage = memo(function MushafSvgStage({
                       viewBox={leftViewBox}
                       theme={theme}
                       performanceProfile={performanceProfile}
+                      svgHtml={leftFramed}
                       glideDurationMs={trackedGlideDurationMs}
                       clipToPage={true}
                     />
@@ -1559,10 +1606,7 @@ export const MushafSvgStage = memo(function MushafSvgStage({
             height: `${canvasHeight}px`,
             transformOrigin: '0 0',
             transform: `translate3d(${effectivePan.x}px, ${effectivePan.y}px, 0) scale3d(${gpuScale}, ${gpuScale}, 1)`,
-            transition:
-              doubleTapZooming && !isLightMode
-                ? 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)'
-                : undefined,
+            transition: stageTransition,
             willChange: 'transform',
           }}
           className="mushaf-gpu-layer absolute top-0 left-0"
@@ -1606,6 +1650,7 @@ export const MushafSvgStage = memo(function MushafSvgStage({
                 viewBox={viewBox}
                 theme={theme}
                 performanceProfile={performanceProfile}
+                svgHtml={framedSvg}
                 glideDurationMs={trackedGlideDurationMs}
                 clipToPage={true}
               />

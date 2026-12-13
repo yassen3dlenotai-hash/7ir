@@ -16,27 +16,6 @@
 }
 
 /* ==========================================================================
-   Immersive Mushaf reading: scrollbars must never render anywhere.
-   In RTL a visible scrollbar draws a thin vertical line at the LEFT edge of
-   the screen, so every scroller (native or nested) is fully stripped.
-   ========================================================================== */
-* {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-::-webkit-scrollbar {
-  width: 0;
-  height: 0;
-  display: none;
-}
-
-::-webkit-scrollbar-track,
-::-webkit-scrollbar-thumb {
-  background: transparent;
-}
-
-/* ==========================================================================
    Mushaf Crisp Vector SVG Stage (strictly untouched by UI glass blur/filters)
    ========================================================================== */
 .mushaf-svg-stage {
@@ -185,37 +164,39 @@
   --lg-accent-bg: rgba(20, 18, 15, 0.07);
   --lg-accent-border: rgba(20, 18, 15, 0.16);
 
-  /* Tier 1: Clear Optical Lens / Dock Capsule (physical depth AO, zero white border) */
-  --lg-lens-border: rgba(20, 18, 15, 0.065);
+  /* Tier 1: Clear Optical Lens / Blur Pill */
+  --lg-lens-bg: rgba(255, 255, 255, 0.65);
+  --lg-lens-border: rgba(20, 18, 15, 0.08);
   --lg-lens-shadow:
     0 22px 46px -14px rgba(24, 18, 10, 0.22),
     0 8px 18px -6px rgba(24, 18, 10, 0.11),
     0 1px 3px 0 rgba(24, 18, 10, 0.08);
 
-  /* Tier 2: Large Curved Crystal Sheet (zero thick white outline or halo) */
-  --lg-frosted-border: rgba(20, 18, 15, 0.075);
+  /* Tier 2: Large Curved Blur Sheet */
+  --lg-frosted-bg: rgba(255, 255, 255, 0.68);
+  --lg-frosted-border: rgba(20, 18, 15, 0.09);
   --lg-frosted-shadow:
     0 28px 64px -16px rgba(24, 18, 10, 0.25),
     0 10px 24px -8px rgba(24, 18, 10, 0.12),
     0 1px 4px 0 rgba(24, 18, 10, 0.09);
 
   /* Tier 3: Clean Translucent Control Surface inside Transparent Crystal Sheets */
-  --lg-nested-bg: rgba(252, 248, 238, 0.70);
-  --lg-nested-border: rgba(20, 18, 15, 0.09);
+  --lg-nested-bg: rgba(0, 0, 0, 0.045);
+  --lg-nested-border: rgba(20, 18, 15, 0.08);
   --lg-nested-shadow: none;
 
   /* Active Convex Glass Droplet (clean lift, zero opaque white plastic rim) */
-  --lg-active-pill-bg: rgba(255, 253, 247, 0.74);
+  --lg-active-pill-bg: rgba(255, 255, 255, 0.92);
   --lg-active-pill-border: rgba(20, 18, 15, 0.14);
   --lg-active-pill-shadow:
     0 4px 12px -4px rgba(28, 22, 12, 0.13),
     0 1px 2px rgba(20, 18, 15, 0.06);
 
-  --lg-input-bg: rgba(255, 252, 245, 0.74);
-  --lg-hover-bg: rgba(20, 18, 15, 0.05);
-  --lg-divider: rgba(20, 18, 15, 0.09);
-  --lg-track-bg: rgba(20, 18, 15, 0.14);
-  --lg-scrim-bg: rgba(20, 18, 15, 0.16);
+  --lg-input-bg: rgba(255, 255, 255, 0.52);
+  --lg-hover-bg: rgba(0, 0, 0, 0.04);
+  --lg-divider: rgba(20, 18, 15, 0.08);
+  --lg-track-bg: rgba(20, 18, 15, 0.12);
+  --lg-scrim-bg: rgba(18, 15, 12, 0.22);
 
   /* Low Performance (Light Mode) Static Surfaces */
   --lm-surface-bg: #f6f1e4;
@@ -236,37 +217,39 @@ html.dark,
   --lg-accent-bg: rgba(255, 255, 255, 0.11);
   --lg-accent-border: rgba(255, 255, 255, 0.24);
 
-  /* Tier 1: Clear Optical Lens / Dock Capsule */
-  --lg-lens-border: rgba(255, 255, 255, 0.035);
+  /* Tier 1: Clear Optical Lens / Blur Pill */
+  --lg-lens-bg: rgba(28, 28, 32, 0.54);
+  --lg-lens-border: rgba(255, 255, 255, 0.12);
   --lg-lens-shadow:
     0 22px 48px -12px rgba(0, 0, 0, 0.74),
     0 8px 18px -4px rgba(0, 0, 0, 0.48),
     0 1px 3px 0 rgba(0, 0, 0, 0.40);
 
-  /* Tier 2: Curved Crystal Sheet */
-  --lg-frosted-border: rgba(255, 255, 255, 0.04);
+  /* Tier 2: Curved Blur Sheet */
+  --lg-frosted-bg: rgba(24, 24, 28, 0.58);
+  --lg-frosted-border: rgba(255, 255, 255, 0.12);
   --lg-frosted-shadow:
     0 28px 66px -14px rgba(0, 0, 0, 0.78),
     0 10px 24px -6px rgba(0, 0, 0, 0.50),
     0 1px 4px 0 rgba(0, 0, 0, 0.42);
 
   /* Tier 3: Clean Translucent Control Surface inside Transparent Crystal Sheets */
-  --lg-nested-bg: rgba(18, 17, 15, 0.66);
-  --lg-nested-border: rgba(255, 255, 255, 0.085);
+  --lg-nested-bg: rgba(255, 255, 255, 0.065);
+  --lg-nested-border: rgba(255, 255, 255, 0.08);
   --lg-nested-shadow: none;
 
   /* Active Convex Glass Droplet */
-  --lg-active-pill-bg: rgba(255, 255, 255, 0.14);
-  --lg-active-pill-border: rgba(255, 255, 255, 0.13);
+  --lg-active-pill-bg: rgba(255, 255, 255, 0.16);
+  --lg-active-pill-border: rgba(255, 255, 255, 0.15);
   --lg-active-pill-shadow:
     0 6px 16px -4px rgba(0, 0, 0, 0.52),
     0 1px 2px rgba(0, 0, 0, 0.36);
 
-  --lg-input-bg: rgba(0, 0, 0, 0.42);
-  --lg-hover-bg: rgba(255, 255, 255, 0.06);
+  --lg-input-bg: rgba(255, 255, 255, 0.08);
+  --lg-hover-bg: rgba(255, 255, 255, 0.07);
   --lg-divider: rgba(255, 255, 255, 0.095);
   --lg-track-bg: rgba(255, 255, 255, 0.14);
-  --lg-scrim-bg: rgba(0, 0, 0, 0.44);
+  --lg-scrim-bg: rgba(0, 0, 0, 0.35);
 
   /* Low Performance (Light Mode) Static Surfaces */
   --lm-surface-bg: #161513;
@@ -276,43 +259,25 @@ html.dark,
   --lm-active-bg: rgba(255, 255, 255, 0.11);
 }
 
-/* Tier 1: Clear Optical Crystal (Dock, Pills, Micro Actions) */
+/* Tier 1: Backdrop Blur Pill / Popover / Micro Actions (light crisp blur < half) */
 .liquid-glass-lens,
 .liquid-glass-pill,
 .pixelated-glass-surface {
-  background-color: transparent;
+  background-color: var(--lg-lens-bg);
+  -webkit-backdrop-filter: blur(6px) saturate(165%) contrast(103%);
+  backdrop-filter: blur(6px) saturate(165%) contrast(103%);
   border-color: var(--lg-lens-border);
   color: var(--lg-text-primary);
   box-shadow: var(--lg-lens-shadow);
   text-shadow: 0 1px 2px var(--lg-text-halo);
 }
 
-/*
- * Fully transparent Liquid Glass surface (Bottom Navigation bar).
- * Zero color layer: the real Mushaf background and the words behind it stay visible,
- * softened only by a pure backdrop blur.
- */
-.liquid-glass-clear {
-  background-color: transparent !important;
-  -webkit-backdrop-filter: blur(16px) saturate(140%);
-  backdrop-filter: blur(16px) saturate(140%);
-}
-
-/* Hide the native scrollbar (RTL browsers draw it on the left edge of the screen) */
-.no-scrollbar {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.no-scrollbar::-webkit-scrollbar {
-  width: 0;
-  height: 0;
-  display: none;
-}
-
-/* Tier 2: Transparent Curved Crystal Sheet */
-.liquid-glass-frosted {
-  background-color: transparent;
+/* Tier 2: Backdrop Blur Curved Sheet (light crisp blur < half) */
+.liquid-glass-frosted,
+.liquid-glass-sheet {
+  background-color: var(--lg-frosted-bg);
+  -webkit-backdrop-filter: blur(6.5px) saturate(165%) contrast(103%);
+  backdrop-filter: blur(6.5px) saturate(165%) contrast(103%);
   border-color: var(--lg-frosted-border);
   color: var(--lg-text-primary);
   box-shadow: var(--lg-frosted-shadow);
@@ -402,7 +367,134 @@ html.dark,
   animation: goldRipple 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-/* Pure glass edges: all perimeter rim lighting and colored edge borders removed */
+/* ==========================================================================
+   Directional Specular Crest & Soft Physical Depth (Strong Device Mode)
+   Non-uniform top-left glint + counter crescent; zero thick uniform white outline.
+   ========================================================================== */
+.lg-rim-edge {
+  position: relative;
+  box-shadow:
+    inset 0 0.75px 0.5px 0 rgba(255, 255, 255, 0.32),
+    inset 0 -1px 1px 0 rgba(0, 0, 0, 0.14),
+    var(--lg-lens-shadow);
+}
+
+.dark .lg-rim-edge {
+  box-shadow:
+    inset 0 0.75px 0.75px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 1.2px 0 rgba(0, 0, 0, 0.36),
+    var(--lg-lens-shadow);
+}
+
+.lg-rim-edge::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  z-index: 30;
+  background: linear-gradient(
+    138deg,
+    rgba(255, 255, 255, 0.28) 0%,
+    rgba(255, 255, 255, 0.06) 24%,
+    rgba(255, 255, 255, 0.0) 52%,
+    rgba(255, 255, 255, 0.0) 78%,
+    rgba(255, 255, 255, 0.12) 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: calc(0.24 + var(--lg-motion-energy, 0) * 0.24);
+}
+
+.dark .lg-rim-edge::after {
+  background: linear-gradient(
+    138deg,
+    rgba(255, 255, 255, 0.20) 0%,
+    rgba(255, 255, 255, 0.04) 24%,
+    rgba(255, 255, 255, 0.0) 52%,
+    rgba(255, 255, 255, 0.0) 78%,
+    rgba(255, 255, 255, 0.09) 100%
+  );
+  opacity: calc(0.22 + var(--lg-motion-energy, 0) * 0.22);
+}
+
+/* Dynamic optical specular sweep driven 1:1 by Motion Engine spring velocity & drag */
+.lg-motion-specular {
+  position: absolute;
+  inset: -18%;
+  pointer-events: none;
+  z-index: 25;
+  border-radius: inherit;
+  mix-blend-mode: screen;
+  background: radial-gradient(
+    ellipse 62% 54% at 48% 28%,
+    rgba(255, 255, 255, 0.18) 0%,
+    rgba(255, 255, 255, 0.04) 42%,
+    transparent 74%
+  );
+  opacity: calc(var(--lg-motion-energy, 0) * 0.42);
+  transform: translate3d(
+    calc(var(--lg-motion-spec-x, 0) * 18%),
+    calc(var(--lg-motion-spec-y, 0) * 18%),
+    0
+  ) scale(calc(1 + var(--lg-motion-energy, 0) * 0.08));
+  will-change: transform, opacity;
+}
+
+.dark .lg-motion-specular {
+  background: radial-gradient(
+    ellipse 62% 54% at 48% 28%,
+    rgba(255, 250, 238, 0.14) 0%,
+    rgba(255, 250, 238, 0.03) 44%,
+    transparent 74%
+  );
+}
+
+.lg-rim-edge-active::after {
+  padding: 1.1px;
+  background: linear-gradient(
+    138deg,
+    rgba(255, 255, 255, 0.38) 0%,
+    rgba(255, 255, 255, 0.08) 28%,
+    rgba(255, 255, 255, 0.0) 56%,
+    rgba(255, 255, 255, 0.16) 100%
+  );
+  opacity: 0.38;
+}
+
+.dark .lg-rim-edge-active::after {
+  background: linear-gradient(
+    138deg,
+    rgba(255, 255, 255, 0.28) 0%,
+    rgba(255, 255, 255, 0.06) 28%,
+    rgba(255, 255, 255, 0.0) 56%,
+    rgba(255, 255, 255, 0.12) 100%
+  );
+  opacity: 0.32;
+}
+
+.lg-rim-error::after {
+  background: linear-gradient(
+    135deg,
+    rgba(248, 113, 113, 0.42) 0%,
+    rgba(239, 68, 68, 0.22) 48%,
+    rgba(239, 68, 68, 0.06) 100%
+  ) !important;
+  opacity: 0.70 !important;
+}
+
+.device-light-mode .lg-rim-edge::after,
+.device-light-mode .lg-rim-edge-active::after,
+.device-light-mode .lg-motion-specular {
+  display: none !important;
+}
+
+.lg-ios-sheen {
+  display: none;
+}
 
 .liquid-glass-scroll {
   contain: layout style paint;
@@ -410,16 +502,9 @@ html.dark,
   -webkit-overflow-scrolling: touch;
 }
 
-/* No visible scrollbar anywhere: in RTL it draws a thin vertical line at the left edge */
-.liquid-glass-scroll {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
 .liquid-glass-scroll::-webkit-scrollbar {
-  width: 0;
-  height: 0;
-  display: none;
+  width: 4px;
+  height: 4px;
 }
 
 .liquid-glass-scroll::-webkit-scrollbar-track {
@@ -427,7 +512,7 @@ html.dark,
 }
 
 .liquid-glass-scroll::-webkit-scrollbar-thumb {
-  background: transparent;
+  background: var(--lg-divider);
   border-radius: 9999px;
 }
 
@@ -455,14 +540,8 @@ html.dark,
   border-color: var(--lm-border) !important;
 }
 
-/* Clear glass surfaces never receive a solid layer, even on weak devices */
-.device-light-mode .liquid-glass-clear {
-  background-color: transparent !important;
-  -webkit-backdrop-filter: blur(16px) saturate(140%) !important;
-  backdrop-filter: blur(16px) saturate(140%) !important;
-}
-
-.device-light-mode .liquid-glass-frosted {
+.device-light-mode .liquid-glass-frosted,
+.device-light-mode .liquid-glass-sheet {
   background-color: var(--lm-frosted-bg) !important;
   border-color: var(--lm-border) !important;
 }
@@ -533,11 +612,34 @@ html.dark,
   100% { transform: translate(12px, 6px) scale(1.08); opacity: 0.52; }
 }
 
-/* ==========================================================================
-   Tasmee-Only Animated Mesh Gradient Orbs (Strong + Weak Device Modes)
-   Mounted exclusively inside BookmarksFloatingPanel when open && activeTab === 'tasmee'.
-   ========================================================================== */
-.tasmee-mesh-orbs-layer {
+@keyframes dockOrbDrift1 {
+  0%   { transform: translate3d(-14%, -22%, 0) rotate(-18deg) scale(0.90); opacity: 0.32; }
+  35%  { transform: translate3d(28%, 10%, 0) rotate(-12deg) scale(1.16); opacity: 0.65; }
+  70%  { transform: translate3d(58%, -12%, 0) rotate(-22deg) scale(0.98); opacity: 0.40; }
+  100% { transform: translate3d(-14%, -22%, 0) rotate(-18deg) scale(0.90); opacity: 0.32; }
+}
+
+@keyframes dockOrbDrift2 {
+  0%   { transform: translate3d(46%, 16%, 0) rotate(16deg) scale(1.08); opacity: 0.60; }
+  45%  { transform: translate3d(-20%, -14%, 0) rotate(22deg) scale(0.88); opacity: 0.30; }
+  80%  { transform: translate3d(16%, 20%, 0) rotate(12deg) scale(1.18); opacity: 0.62; }
+  100% { transform: translate3d(46%, 16%, 0) rotate(16deg) scale(1.08); opacity: 0.60; }
+}
+
+@keyframes dockOrbDrift3 {
+  0%   { transform: translate3d(18%, -10%, 0) rotate(-14deg) scale(0.94); opacity: 0.26; }
+  50%  { transform: translate3d(-34%, 14%, 0) rotate(-8deg) scale(1.14); opacity: 0.55; }
+  100% { transform: translate3d(18%, -10%, 0) rotate(-14deg) scale(0.94); opacity: 0.26; }
+}
+
+@keyframes whiteRimSweep {
+  0%   { background-position: 0% 50%; opacity: 0.42; }
+  50%  { background-position: 100% 50%; opacity: 0.68; }
+  100% { background-position: 0% 50%; opacity: 0.42; }
+}
+
+/* Interior soft slanted diffused orbs moving & fading inside BottomControlDock (zero solid fill) */
+.lg-dock-orbs-layer {
   position: absolute;
   inset: 0;
   border-radius: inherit;
@@ -546,174 +648,374 @@ html.dark,
   z-index: 2;
 }
 
-.tasmee-mesh-orbs-layer::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: radial-gradient(
-    circle at 50% 42%,
-    rgba(255, 253, 248, 0.30) 0%,
-    rgba(255, 252, 244, 0.18) 100%
-  );
-}
-
-.dark .tasmee-mesh-orbs-layer::after {
-  background: radial-gradient(
-    circle at 50% 42%,
-    rgba(16, 15, 14, 0.24) 0%,
-    rgba(12, 11, 10, 0.16) 100%
-  );
-}
-
-.tasmee-mesh-orb {
+.lg-dock-orb {
   position: absolute;
   border-radius: 9999px;
   pointer-events: none;
-  filter: blur(44px);
+  filter: blur(24px);
   will-change: transform, opacity;
-  mix-blend-mode: screen;
 }
 
-:root:not(.dark) .tasmee-mesh-orb {
-  mix-blend-mode: multiply;
+.lg-dock-orb-blue {
+  width: 138px;
+  height: 62px;
+  top: -18px;
+  left: 8%;
+  background: radial-gradient(circle, rgba(114, 174, 255, 0.58) 0%, rgba(125, 186, 255, 0.18) 48%, transparent 74%);
+  animation: dockOrbDrift1 9.5s ease-in-out infinite;
 }
 
-.tasmee-orb-blue {
-  width: 62%;
-  height: 54%;
-  top: -12%;
-  left: -10%;
-  background: radial-gradient(circle, rgba(59, 130, 246, 0.52) 0%, rgba(59, 130, 246, 0.16) 52%, transparent 74%);
-  animation: tasmeeOrbFloatA 13s ease-in-out infinite alternate;
+.lg-dock-orb-pink {
+  width: 132px;
+  height: 64px;
+  bottom: -18px;
+  left: 32%;
+  background: radial-gradient(circle, rgba(235, 144, 248, 0.56) 0%, rgba(196, 138, 252, 0.18) 48%, transparent 74%);
+  animation: dockOrbDrift2 11s ease-in-out infinite;
 }
 
-.tasmee-orb-violet {
-  width: 58%;
-  height: 52%;
-  top: 14%;
-  right: -12%;
-  background: radial-gradient(circle, rgba(139, 92, 246, 0.50) 0%, rgba(124, 58, 237, 0.16) 52%, transparent 74%);
-  animation: tasmeeOrbFloatB 16s ease-in-out infinite alternate;
+.lg-dock-orb-lavender {
+  width: 142px;
+  height: 58px;
+  top: -12px;
+  right: 6%;
+  background: radial-gradient(circle, rgba(168, 150, 255, 0.48) 0%, rgba(232, 238, 255, 0.20) 52%, transparent 76%);
+  animation: dockOrbDrift3 12.5s ease-in-out infinite;
 }
 
-.tasmee-orb-magenta {
-  width: 54%;
-  height: 48%;
-  bottom: -10%;
-  left: 16%;
-  background: radial-gradient(circle, rgba(217, 70, 239, 0.46) 0%, rgba(192, 38, 211, 0.14) 52%, transparent 74%);
-  animation: tasmeeOrbFloatC 19s ease-in-out infinite alternate;
+/* White perimeter edge glow sweeping in sync with the moving colored orbs */
+.lg-dock-white-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  z-index: 26;
+  background: linear-gradient(
+    115deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(255, 255, 255, 0.62) 26%,
+    rgba(255, 255, 255, 0.12) 50%,
+    rgba(255, 255, 255, 0.56) 76%,
+    rgba(255, 255, 255, 0.08) 100%
+  );
+  background-size: 250% 250%;
+  animation: whiteRimSweep 9.5s ease-in-out infinite;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
 }
 
-.tasmee-orb-pink {
-  width: 48%;
-  height: 46%;
-  bottom: 18%;
-  right: 8%;
-  background: radial-gradient(circle, rgba(244, 114, 182, 0.44) 0%, rgba(236, 72, 153, 0.14) 50%, transparent 74%);
-  animation: tasmeeOrbFloatD 15s ease-in-out infinite alternate;
+/* ==========================================================================
+   Adaptive Living Optical Glass (Apple Optical Glass Redesign)
+   ========================================================================== */
+
+.apple-optical-dock {
+  position: relative;
+  background-color: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  box-shadow:
+    0 12px 36px rgba(0, 0, 0, 0.42),
+    0 2px 8px rgba(0, 0, 0, 0.22);
+  transition: box-shadow 380ms cubic-bezier(0.16, 1, 0.3, 1), border-color 380ms ease;
 }
 
-.tasmee-orb-cyan {
-  width: 50%;
-  height: 44%;
-  top: 38%;
-  left: -8%;
-  background: radial-gradient(circle, rgba(34, 211, 238, 0.42) 0%, rgba(6, 182, 212, 0.12) 50%, transparent 74%);
-  animation: tasmeeOrbFloatE 17s ease-in-out infinite alternate;
+.dark .apple-optical-dock {
+  background-color: transparent;
+  border-color: rgba(255, 255, 255, 0.045);
+  box-shadow:
+    0 14px 42px rgba(0, 0, 0, 0.62),
+    0 3px 10px rgba(0, 0, 0, 0.34);
 }
 
-.tasmee-orb-lavender {
-  width: 52%;
-  height: 44%;
-  top: -6%;
-  left: 34%;
-  background: radial-gradient(circle, rgba(167, 139, 250, 0.44) 0%, rgba(139, 92, 246, 0.14) 52%, transparent 74%);
-  animation: tasmeeOrbFloatF 21s ease-in-out infinite alternate;
+.apple-optical-dock::after {
+  content: none;
 }
 
-@keyframes tasmeeOrbFloatA {
-  0%   { transform: translate3d(-4%, -3%, 0) scale(0.95); opacity: 0.72; }
-  50%  { transform: translate3d(18%, 12%, 0) scale(1.12); opacity: 0.92; }
-  100% { transform: translate3d(8%, 22%, 0) scale(1.0); opacity: 0.78; }
+.apple-optical-dock-idle {
+  background-color: transparent;
+  border-color: rgba(255, 255, 255, 0.04);
+  box-shadow:
+    0 10px 30px rgba(0, 0, 0, 0.32);
 }
 
-@keyframes tasmeeOrbFloatB {
-  0%   { transform: translate3d(4%, -4%, 0) scale(1.02); opacity: 0.74; }
-  50%  { transform: translate3d(-16%, 14%, 0) scale(0.90); opacity: 0.90; }
-  100% { transform: translate3d(-10%, -12%, 0) scale(1.10); opacity: 0.76; }
+.apple-optical-dock-active {
+  background-color: rgba(146, 174, 255, 0.08);
+  border-color: rgba(214, 224, 255, 0.12);
+  box-shadow:
+    0 16px 46px rgba(138, 172, 255, 0.22),
+    0 4px 16px rgba(0, 0, 0, 0.48),
+    inset 0 1px 1.5px rgba(232, 240, 255, 0.34),
+    inset 0 -1px 2px rgba(188, 158, 255, 0.24);
+  animation: opticalActivePulse 6.5s ease-in-out infinite alternate;
 }
 
-@keyframes tasmeeOrbFloatC {
-  0%   { transform: translate3d(-6%, 4%, 0) scale(0.92); opacity: 0.68; }
-  50%  { transform: translate3d(14%, -16%, 0) scale(1.14); opacity: 0.90; }
-  100% { transform: translate3d(22%, 2%, 0) scale(0.98); opacity: 0.74; }
+@keyframes opticalActivePulse {
+  0% {
+    box-shadow:
+      0 14px 44px rgba(132, 180, 255, 0.20),
+      0 4px 16px rgba(0, 0, 0, 0.48),
+      inset 0 1px 1.5px rgba(232, 240, 255, 0.30),
+      inset 0 -1px 2px rgba(180, 158, 255, 0.20);
+  }
+  100% {
+    box-shadow:
+      0 18px 52px rgba(226, 162, 255, 0.26),
+      0 6px 20px rgba(0, 0, 0, 0.56),
+      inset 0 1px 2px rgba(242, 246, 255, 0.44),
+      inset 0 -1px 2.5px rgba(138, 186, 255, 0.32);
+  }
 }
 
-@keyframes tasmeeOrbFloatD {
-  0%   { transform: translate3d(2%, 6%, 0) scale(1.05); opacity: 0.70; }
-  50%  { transform: translate3d(-18%, -10%, 0) scale(0.92); opacity: 0.88; }
-  100% { transform: translate3d(-8%, 14%, 0) scale(1.08); opacity: 0.72; }
+/* Masked 1.5px rim ring where fading highlights & pastel colors orbit organically */
+.apple-optical-rim-host {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 30;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
 }
 
-@keyframes tasmeeOrbFloatE {
-  0%   { transform: translate3d(0%, 2%, 0) scale(0.96); opacity: 0.64; }
-  50%  { transform: translate3d(20%, -14%, 0) scale(1.12); opacity: 0.86; }
-  100% { transform: translate3d(10%, 10%, 0) scale(0.94); opacity: 0.70; }
+.apple-optical-rim-arc {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 185%;
+  aspect-ratio: 1 / 1;
+  pointer-events: none;
+  will-change: transform, opacity;
+  filter: blur(1.4px);
 }
 
-@keyframes tasmeeOrbFloatF {
-  0%   { transform: translate3d(-5%, 0%, 0) scale(1.04); opacity: 0.68; }
-  50%  { transform: translate3d(12%, 16%, 0) scale(0.90); opacity: 0.86; }
-  100% { transform: translate3d(-14%, 8%, 0) scale(1.10); opacity: 0.72; }
+/* Idle mode: subtle drifting & fading ice-white rim specular glint (no static full outline) */
+.apple-optical-dock-idle .apple-optical-rim-arc-a {
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    transparent 195deg,
+    rgba(255, 255, 255, 0.14) 222deg,
+    rgba(232, 240, 255, 0.54) 252deg,
+    rgba(255, 255, 255, 0.70) 268deg,
+    rgba(220, 232, 255, 0.20) 295deg,
+    transparent 325deg,
+    transparent 360deg
+  );
+  animation: rimOrbitWanderA 9.8s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
 }
 
-/* Weak/Light Device Static Lightweight Gradient Variant (Zero blur filter / zero animation) */
-.tasmee-mesh-orbs-layer--light {
+.apple-optical-dock-idle .apple-optical-rim-arc-b {
+  background: conic-gradient(
+    from 140deg,
+    transparent 0deg,
+    transparent 215deg,
+    rgba(220, 232, 255, 0.10) 240deg,
+    rgba(255, 255, 255, 0.36) 268deg,
+    rgba(216, 228, 255, 0.12) 294deg,
+    transparent 320deg,
+    transparent 360deg
+  );
+  animation: rimOrbitWanderB 14.3s ease-in-out infinite;
+}
+
+/* Follow Recitation Active: moving fading highlight arcs in image_7cdbb0a9 pastel palette */
+.apple-optical-dock-active .apple-optical-rim-arc-a {
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    transparent 158deg,
+    rgba(130, 178, 255, 0.20) 186deg,
+    rgba(176, 158, 255, 0.72) 216deg,
+    rgba(228, 162, 255, 0.94) 244deg,
+    rgba(244, 248, 255, 1.0) 262deg,
+    rgba(138, 188, 255, 0.78) 286deg,
+    rgba(130, 178, 255, 0.18) 314deg,
+    transparent 342deg,
+    transparent 360deg
+  );
+  animation: rimOrbitWanderA 7.9s ease-in-out infinite;
+}
+
+.apple-optical-dock-active .apple-optical-rim-arc-b {
+  background: conic-gradient(
+    from 120deg,
+    transparent 0deg,
+    transparent 175deg,
+    rgba(228, 162, 255, 0.16) 202deg,
+    rgba(142, 186, 255, 0.78) 232deg,
+    rgba(220, 234, 255, 0.88) 254deg,
+    rgba(194, 162, 255, 0.62) 278deg,
+    rgba(228, 162, 255, 0.14) 304deg,
+    transparent 334deg,
+    transparent 360deg
+  );
+  animation: rimOrbitWanderB 12.7s ease-in-out infinite;
+}
+
+@keyframes rimOrbitWanderA {
+  0% {
+    transform: translate(-50%, -50%) translate3d(-4%, -2%, 0) rotate(0deg) scale(1);
+    opacity: 0.78;
+  }
+  23% {
+    transform: translate(-50%, -50%) translate3d(5%, -5%, 0) rotate(94deg) scale(1.03);
+    opacity: 0.98;
+  }
+  49% {
+    transform: translate(-50%, -50%) translate3d(7%, 4%, 0) rotate(172deg) scale(0.98);
+    opacity: 0.84;
+  }
+  76% {
+    transform: translate(-50%, -50%) translate3d(-5%, 5%, 0) rotate(268deg) scale(1.02);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50%) translate3d(-4%, -2%, 0) rotate(360deg) scale(1);
+    opacity: 0.78;
+  }
+}
+
+@keyframes rimOrbitWanderB {
+  0% {
+    transform: translate(-50%, -50%) translate3d(5%, 3%, 0) rotate(360deg) scale(1.02);
+    opacity: 0.72;
+  }
+  29% {
+    transform: translate(-50%, -50%) translate3d(-6%, 4%, 0) rotate(246deg) scale(0.97);
+    opacity: 0.42;
+  }
+  58% {
+    transform: translate(-50%, -50%) translate3d(-4%, -5%, 0) rotate(138deg) scale(1.04);
+    opacity: 0.92;
+  }
+  84% {
+    transform: translate(-50%, -50%) translate3d(6%, -3%, 0) rotate(54deg) scale(0.99);
+    opacity: 0.58;
+  }
+  100% {
+    transform: translate(-50%, -50%) translate3d(5%, 3%, 0) rotate(0deg) scale(1.02);
+    opacity: 0.72;
+  }
+}
+
+.apple-optical-orbs {
   position: absolute;
   inset: 0;
   border-radius: inherit;
   overflow: hidden;
   pointer-events: none;
   z-index: 2;
+  opacity: 0.88;
 }
 
-.device-light-mode .tasmee-mesh-orb-light {
+.apple-optical-orb {
   position: absolute;
   border-radius: 9999px;
   pointer-events: none;
-  filter: none !important;
+  filter: blur(22px);
+  will-change: transform, opacity;
+}
+
+/* Pastel iridescent sky-blue / lavender / orchid-pink orbs matching image_7cdbb0a9 */
+.apple-optical-orb-cyan {
+  width: 146px;
+  height: 58px;
+  top: -16px;
+  left: 4%;
+  background: radial-gradient(circle, rgba(132, 180, 255, 0.58) 0%, rgba(148, 194, 255, 0.22) 50%, transparent 76%);
+  animation: opticalDrift1 9.4s ease-in-out infinite;
+}
+
+.apple-optical-orb-magenta {
+  width: 136px;
+  height: 60px;
+  bottom: -16px;
+  left: 34%;
+  background: radial-gradient(circle, rgba(226, 162, 255, 0.56) 0%, rgba(204, 158, 255, 0.20) 50%, transparent 76%);
+  animation: opticalDrift2 11.8s ease-in-out infinite;
+}
+
+.apple-optical-orb-violet {
+  width: 144px;
+  height: 56px;
+  top: -10px;
+  right: 6%;
+  background: radial-gradient(circle, rgba(178, 166, 255, 0.52) 0%, rgba(224, 236, 255, 0.22) 52%, transparent 76%);
+  animation: opticalDrift3 10.6s ease-in-out infinite;
+}
+
+@keyframes opticalDrift1 {
+  0%   { transform: translate3d(-10%, -18%, 0) rotate(-16deg) scale(0.92); opacity: 0.38; }
+  50%  { transform: translate3d(34%, 12%, 0) rotate(-8deg) scale(1.18); opacity: 0.76; }
+  100% { transform: translate3d(-10%, -18%, 0) rotate(-16deg) scale(0.92); opacity: 0.38; }
+}
+
+@keyframes opticalDrift2 {
+  0%   { transform: translate3d(38%, 14%, 0) rotate(14deg) scale(1.06); opacity: 0.68; }
+  50%  { transform: translate3d(-26%, -12%, 0) rotate(22deg) scale(0.86); opacity: 0.34; }
+  100% { transform: translate3d(38%, 14%, 0) rotate(14deg) scale(1.06); opacity: 0.68; }
+}
+
+@keyframes opticalDrift3 {
+  0%   { transform: translate3d(14%, -8%, 0) rotate(-12deg) scale(0.95); opacity: 0.34; }
+  50%  { transform: translate3d(-32%, 16%, 0) rotate(-4deg) scale(1.16); opacity: 0.66; }
+  100% { transform: translate3d(14%, -8%, 0) rotate(-12deg) scale(0.95); opacity: 0.34; }
+}
+
+.apple-optical-recite-active {
+  position: relative;
+  background:
+    linear-gradient(132deg, rgba(132, 180, 255, 0.36) 0%, rgba(182, 164, 255, 0.28) 48%, rgba(228, 162, 255, 0.36) 100%),
+    radial-gradient(circle at 72% 24%, rgba(138, 188, 255, 0.48) 0%, rgba(138, 188, 255, 0) 64%),
+    radial-gradient(circle at 28% 58%, rgba(228, 162, 255, 0.44) 0%, rgba(228, 162, 255, 0) 64%),
+    rgba(220, 232, 255, 0.14);
+  overflow: hidden;
+  box-shadow:
+    0 0 12px rgba(176, 164, 255, 0.24),
+    inset 0 1px 2px rgba(242, 246, 255, 0.66),
+    inset 0 -1px 2px rgba(178, 154, 255, 0.28);
+  border: 1px solid rgba(232, 240, 255, 0.44) !important;
+  animation: reciteGlowPulse 4.5s ease-in-out infinite alternate;
+}
+
+@keyframes reciteGlowPulse {
+  0% {
+    box-shadow:
+      0 0 8px rgba(132, 180, 255, 0.18),
+      inset 0 1px 2px rgba(242, 246, 255, 0.56),
+      inset 0 -1px 2px rgba(178, 154, 255, 0.22);
+  }
+  100% {
+    box-shadow:
+      0 0 16px rgba(228, 162, 255, 0.32),
+      inset 0 1px 2.5px rgba(244, 248, 255, 0.78),
+      inset 0 -1px 2.5px rgba(138, 188, 255, 0.38);
+  }
+}
+
+.device-light-mode .apple-optical-dock,
+.device-light-mode .apple-optical-dock-idle,
+.device-light-mode .apple-optical-dock-active {
+  background-color: var(--lm-surface-bg) !important;
+  border-color: var(--lm-border) !important;
+  box-shadow: none !important;
   animation: none !important;
 }
 
-.device-light-mode .tasmee-mesh-orb-light-1 {
-  width: 78%;
-  height: 68%;
-  top: -16%;
-  left: -14%;
-  background-image: radial-gradient(circle, rgba(59, 130, 246, 0.22) 0%, rgba(139, 92, 246, 0.10) 48%, transparent 74%) !important;
+.device-light-mode .apple-optical-orbs,
+.device-light-mode .apple-optical-rim-host,
+.device-light-mode .apple-optical-dock::after {
+  display: none !important;
 }
 
-.device-light-mode .tasmee-mesh-orb-light-2 {
-  width: 74%;
-  height: 64%;
-  bottom: -14%;
-  right: -12%;
-  background-image: radial-gradient(circle, rgba(217, 70, 239, 0.20) 0%, rgba(244, 114, 182, 0.09) 48%, transparent 74%) !important;
-}
-
-.device-light-mode .tasmee-mesh-orb-light-3 {
-  width: 66%;
-  height: 58%;
-  top: 26%;
-  left: 18%;
-  background-image: radial-gradient(circle, rgba(34, 211, 238, 0.15) 0%, rgba(167, 139, 250, 0.08) 50%, transparent 76%) !important;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tasmee-mesh-orb {
-    animation: none !important;
-  }
+.device-light-mode .apple-optical-recite-active {
+  background-color: rgba(147, 130, 246, 0.22) !important;
+  border-color: rgba(255, 255, 255, 0.62) !important;
+  animation: none !important;
 }

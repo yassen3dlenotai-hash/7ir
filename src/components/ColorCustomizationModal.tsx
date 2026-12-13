@@ -15,7 +15,6 @@ import {
   type CustomMushafColors,
   type ReadingSettings,
 } from '../types/mushaf';
-import {LiquidGlassSurface} from './LiquidGlassSurface';
 import {MotionSurface} from './MotionSurface';
 
 interface Props {
@@ -183,12 +182,6 @@ export const ColorCustomizationModal = memo(function ColorCustomizationModal({
             style={{color: LIQUID_GLASS.textPrimary}}
             className="liquid-glass-frosted relative z-10 w-full max-w-lg max-h-[76dvh] rounded-[28px] border flex flex-col overflow-hidden"
           >
-            <LiquidGlassSurface
-              performanceProfile={performanceProfile}
-              tier="frosted"
-              cornerRadius={28}
-              active={open}
-            />
 
             {/* Header */}
             <div

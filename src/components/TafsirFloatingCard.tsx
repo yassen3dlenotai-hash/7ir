@@ -10,7 +10,6 @@ import {
   loadTafsirResilient,
 } from '../lib/mushafStore';
 import type {PerformanceProfile} from '../lib/performanceProfile';
-import type {SheetDetentState} from '../lib/motionEngine';
 import {
   getSurah,
   getTrustedTranslationById,
@@ -20,7 +19,6 @@ import {
   type TafsirLanguageMode,
   type WordMeaningEntry,
 } from '../types/mushaf';
-import {LiquidGlassSurface} from './LiquidGlassSurface';
 import {MotionStaggerGroup, MotionStaggerItem, MotionViewSwitch} from './MotionStagger';
 import {MotionSurface} from './MotionSurface';
 
@@ -51,7 +49,6 @@ export const TafsirFloatingCard = memo(function TafsirFloatingCard({
   const [foreignText, setForeignText] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sheetDetent, setSheetDetent] = useState<SheetDetentState>('compact');
   const scrimRef = useRef<HTMLDivElement | null>(null);
   const {isMotionEnabled} = useMotionEngine();
 
@@ -59,10 +56,7 @@ export const TafsirFloatingCard = memo(function TafsirFloatingCard({
   const isForeign = tafsirLanguageMode === 'foreign';
 
   useEffect(() => {
-    if (!ayah) {
-      setSheetDetent('compact');
-      return;
-    }
+    if (!ayah) return;
     let active = true;
     setLoading(true);
     setError(null);
@@ -153,9 +147,6 @@ export const TafsirFloatingCard = memo(function TafsirFloatingCard({
             preset="gentleSettle"
             cornerRadiusPx={28}
             enableDragDismiss={true}
-            enableMultiDetent={true}
-            detent={sheetDetent}
-            onDetentChange={setSheetDetent}
             showDragHandle={true}
             onRequestDismiss={onClose}
             scrimRef={scrimRef}
@@ -165,17 +156,10 @@ export const TafsirFloatingCard = memo(function TafsirFloatingCard({
             onClick={(e) => e.stopPropagation()}
             style={{
               color: LIQUID_GLASS.textPrimary,
-              height: sheetDetent === 'expanded' ? '84dvh' : undefined,
-              maxHeight: sheetDetent === 'expanded' ? '88dvh' : '74dvh',
+              maxHeight: '74dvh',
             }}
             className="liquid-glass-frosted relative z-10 w-full max-w-lg rounded-[28px] border flex flex-col overflow-hidden"
           >
-            <LiquidGlassSurface
-              performanceProfile={performanceProfile}
-              tier="frosted"
-              cornerRadius={28}
-              active={Boolean(ayah)}
-            />
 
             <div className="relative z-10 px-5 pb-5 pt-2 space-y-4 overflow-y-auto liquid-glass-scroll">
               <div

@@ -5,7 +5,6 @@ import {LIQUID_GLASS} from '../lib/liquidGlass';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import type {TasmeeWordDifference} from '../lib/quranComparisonEngine';
 import {getSurah, toArabicIndic} from '../types/mushaf';
-import {LiquidGlassSurface} from './LiquidGlassSurface';
 import {MotionSurface} from './MotionSurface';
 
 interface Props {
@@ -60,12 +59,6 @@ export const TasmeeAyahDifferenceSheet = memo(function TasmeeAyahDifferenceSheet
               open && activeAyahKey ? 'pointer-events-auto' : 'pointer-events-none'
             }`}
           >
-            <LiquidGlassSurface
-              performanceProfile={performanceProfile}
-              tier="frosted"
-              cornerRadius={28}
-              active={open && Boolean(activeAyahKey)}
-            />
 
             {/* Header */}
             <div

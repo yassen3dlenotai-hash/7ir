@@ -5,12 +5,14 @@ import type {PerformanceProfile} from '../lib/performanceProfile';
 import type {SvgViewBox} from '../lib/polygonUtils';
 import {getReciteAudioLevel, subscribeReciteAudioLevel} from '../lib/reciteStatusStore';
 import {hexToRgb, type MushafThemeConfig} from '../types/mushaf';
+import {MushafSvgMarkup} from './MushafSvgMarkup';
 
 interface Props {
   activeWord: MushafWordBox | null;
   viewBox: SvgViewBox;
   theme: MushafThemeConfig;
   performanceProfile: PerformanceProfile;
+  svgHtml?: string | null;
   glideDurationMs?: number;
   clipToPage?: boolean;
 }
@@ -69,6 +71,8 @@ export function stepCriticalSpring(
   return [nextPos, nextVel];
 }
 
+const FIXED_PILL_RADIUS = 9999;
+
 export function clampWordOverlayRect(
   rect: WordOverlayRectPx,
   hostW: number,
@@ -80,29 +84,28 @@ export function clampWordOverlayRect(
   const safeHostH = Math.max(24, Number.isFinite(hostH) ? hostH : 24);
   const margin = 2;
   const capW = Math.min(
-    Math.max(20, safeHostW - margin * 2),
+    Math.max(16, safeHostW - margin * 2),
     maxBoundW !== undefined && Number.isFinite(maxBoundW)
-      ? Math.max(20, maxBoundW)
-      : Math.max(24, safeHostW * 0.65)
+      ? Math.max(16, maxBoundW)
+      : Math.max(20, safeHostW * 0.65)
   );
   const capH = Math.min(
-    Math.max(20, safeHostH - margin * 2),
+    Math.max(14, safeHostH - margin * 2),
     maxBoundH !== undefined && Number.isFinite(maxBoundH)
-      ? Math.max(20, maxBoundH)
-      : Math.max(24, safeHostH * 0.15)
+      ? Math.max(14, maxBoundH)
+      : Math.max(18, safeHostH * 0.15)
   );
 
-  const rawW = Number.isFinite(rect.w) ? rect.w : 20;
-  const rawH = Number.isFinite(rect.h) ? rect.h : 20;
-  const w = clamp(rawW, 18, capW);
-  const h = clamp(rawH, 18, capH);
+  const rawW = Number.isFinite(rect.w) ? rect.w : 28;
+  const rawH = Number.isFinite(rect.h) ? rect.h : 24;
+  const w = clamp(rawW, 14, capW);
+  const h = clamp(rawH, 12, capH);
 
   const rawX = Number.isFinite(rect.x) ? rect.x : margin;
   const rawY = Number.isFinite(rect.y) ? rect.y : margin;
   const x = clamp(rawX, margin, Math.max(margin, safeHostW - w - margin));
   const y = clamp(rawY, margin, Math.max(margin, safeHostH - h - margin));
-  const radius = Math.min(16, Math.max(9, h * 0.44));
-  return {x, y, w, h, radius};
+  return {x, y, w, h, radius: FIXED_PILL_RADIUS};
 }
 
 export function projectWordToPx(
@@ -119,12 +122,16 @@ export function projectWordToPx(
   const originX = (hostW - drawnW) / 2;
   const originY = (hostH - drawnH) / 2;
 
-  const padXSvg = 2.2;
-  const padYSvg = 1.6;
-  const rawW = Math.max(20, (word.rect.width + padXSvg * 2) * scale);
-  const rawH = Math.max(20, (word.rect.height + padYSvg * 2) * scale);
-  const rawX = originX + (word.rect.x - padXSvg - viewBox.minX) * scale;
-  const rawY = originY + (word.rect.y - padYSvg - viewBox.minY) * scale;
+  // Generous floating capsule breathing room on all sides so glass frames the word cleanly without clinging
+  const padXPx = Math.max(5.5 * scale, 9);
+  const padYPx = Math.max(3.8 * scale, 6);
+  const wordCenterX = originX + (word.rect.x + word.rect.width * 0.5 - viewBox.minX) * scale;
+  const wordCenterY = originY + (word.rect.y + word.rect.height * 0.5 - viewBox.minY) * scale;
+
+  const rawH = Math.max(24, word.rect.height * scale + padYPx * 2);
+  const rawW = Math.max(rawH * 1.15, word.rect.width * scale + padXPx * 2);
+  const rawX = wordCenterX - rawW * 0.5;
+  const rawY = wordCenterY - rawH * 0.5;
 
   return clampWordOverlayRect(
     {
@@ -132,7 +139,7 @@ export function projectWordToPx(
       y: rawY,
       w: rawW,
       h: rawH,
-      radius: Math.min(16, Math.max(9, rawH * 0.44)),
+      radius: FIXED_PILL_RADIUS,
     },
     hostW,
     hostH
@@ -140,18 +147,21 @@ export function projectWordToPx(
 }
 
 /**
- * Luminous interactive Liquid Glass droplet that tracks the currently
- * recited Quranic word strictly within page & word dimensions.
+ * Luminous interactive 3D Liquid Glass lens that tracks the currently
+ * recited Quranic word with ultra-smooth camera-like motion, authentic
+ * convex optical text bulge/magnification, and light-catching beveled edges.
  */
 export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
   activeWord,
   viewBox,
   theme,
   performanceProfile,
-  glideDurationMs = 110,
+  svgHtml,
+  glideDurationMs = 135,
 }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const glowRef = useRef<HTMLDivElement | null>(null);
+  const lensSvgWrapRef = useRef<HTMLDivElement | null>(null);
   const sheenRef = useRef<HTMLDivElement | null>(null);
   const [hostSize, setHostSize] = useState<HostSize>({width: 0, height: 0});
 
@@ -171,8 +181,7 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
     y: number;
     w: number;
     h: number;
-    r: number;
-    s: number;
+    mag: number;
   } | null>(null);
 
   const animRef = useRef<SpringState | null>(null);
@@ -180,17 +189,17 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
   const applyRectStyle = (rect: WordOverlayRectPx) => {
     const glowEl = glowRef.current;
     if (!glowEl) return;
-    const voiceScale = isLightModeRef.current
-      ? 1
-      : 1 + Math.min(0.035, audioLevelRef.current * 0.035);
+    const voiceBoost = isLightModeRef.current
+      ? 0
+      : Math.min(0.032, audioLevelRef.current * 0.032);
+    const bulgeMag = 1.135 + voiceBoost;
 
     const prev = lastAppliedRef.current;
     const roundedW = Math.round(rect.w * 10) / 10;
     const roundedH = Math.round(rect.h * 10) / 10;
-    const roundedR = Math.round(rect.radius * 10) / 10;
     const roundedX = Math.round(rect.x * 10) / 10;
     const roundedY = Math.round(rect.y * 10) / 10;
-    const roundedS = Math.round(voiceScale * 10000) / 10000;
+    const roundedMag = Math.round(bulgeMag * 10000) / 10000;
 
     if (!prev || Math.abs(prev.w - roundedW) >= 0.2) {
       glowEl.style.width = `${roundedW}px`;
@@ -198,16 +207,29 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
     if (!prev || Math.abs(prev.h - roundedH) >= 0.2) {
       glowEl.style.height = `${roundedH}px`;
     }
-    if (!prev || Math.abs(prev.r - roundedR) >= 0.2) {
-      glowEl.style.borderRadius = `${roundedR}px`;
-    }
     if (
       !prev ||
       Math.abs(prev.x - roundedX) >= 0.1 ||
-      Math.abs(prev.y - roundedY) >= 0.1 ||
-      Math.abs(prev.s - roundedS) >= 0.0004
+      Math.abs(prev.y - roundedY) >= 0.1
     ) {
-      glowEl.style.transform = `translate3d(${roundedX}px, ${roundedY}px, 0) scale(${roundedS})`;
+      glowEl.style.transform = `translate3d(${roundedX}px, ${roundedY}px, 0)`;
+    }
+
+    const lensWrapEl = lensSvgWrapRef.current;
+    if (
+      lensWrapEl &&
+      (!prev ||
+        Math.abs(prev.x - roundedX) >= 0.1 ||
+        Math.abs(prev.y - roundedY) >= 0.1 ||
+        Math.abs(prev.w - roundedW) >= 0.2 ||
+        Math.abs(prev.h - roundedH) >= 0.2 ||
+        Math.abs(prev.mag - roundedMag) >= 0.0005)
+    ) {
+      const cx = roundedX + roundedW * 0.5;
+      const cy = roundedY + roundedH * 0.5;
+      const tx = roundedW * 0.5 - roundedMag * cx;
+      const ty = roundedH * 0.5 - roundedMag * cy;
+      lensWrapEl.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${roundedMag.toFixed(4)})`;
     }
 
     lastAppliedRef.current = {
@@ -215,8 +237,7 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
       y: roundedY,
       w: roundedW,
       h: roundedH,
-      r: roundedR,
-      s: roundedS,
+      mag: roundedMag,
     };
   };
 
@@ -257,12 +278,12 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
     return subscribeLivingGlass((snap) => {
       const sheenEl = sheenRef.current;
       if (!sheenEl) return;
-      const intensity = Math.min(1, 0.55 + snap.energy * 0.4 + snap.pulse * 0.35);
+      const intensity = Math.min(1, 0.58 + snap.energy * 0.36 + snap.pulse * 0.32);
       sheenEl.style.opacity = intensity.toFixed(3);
     });
   }, [hasActiveWord, isLightMode]);
 
-  // Unconditionally stable critically damped spring glide strictly inside page bounds
+  // Ultra-smooth camera-like critically damped spring glide strictly inside page bounds
   useLayoutEffect(() => {
     if (!activeWord || hostSize.width <= 0 || hostSize.height <= 0) {
       if (animRef.current?.rafId != null) {
@@ -308,7 +329,6 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
         lastWordId: activeWord.id,
         rafId: null,
       };
-      // Reset DOM cache cleanly whenever element may have just mounted or snapped
       lastAppliedRef.current = null;
       applyRectStyle(targetRect);
       return;
@@ -336,20 +356,19 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
         const dt = Math.min(0.04, Math.max(0.004, (now - st.lastTs) / 1000));
         st.lastTs = now;
 
-        const cadenceScale = clamp(100 / Math.max(48, glideDurationRef.current), 0.85, 1.65);
-        const omega = 24 * cadenceScale;
+        const cadenceScale = clamp(110 / Math.max(58, glideDurationRef.current), 0.78, 1.45);
+        const omega = 16.5 * cadenceScale;
 
         const [nx, nvx] = stepCriticalSpring(st.current.x, st.vx, st.target.x, omega, dt);
         const [ny, nvy] = stepCriticalSpring(st.current.y, st.vy, st.target.y, omega, dt);
         const [nw, nvw] = stepCriticalSpring(st.current.w, st.vw, st.target.w, omega, dt);
         const [nh, nvh] = stepCriticalSpring(st.current.h, st.vh, st.target.h, omega, dt);
 
-        // Enforce strict monotonic/bounded dimensions so animated width & height never overshoot page or word proportions
         const maxBoundW = Math.max(st.target.w, Math.min(liveHost.width - 4, st.target.w * 1.35 + 16));
         const maxBoundH = Math.max(st.target.h, Math.min(liveHost.height - 4, st.target.h * 1.2 + 8));
 
         const clamped = clampWordOverlayRect(
-          {x: nx, y: ny, w: nw, h: nh, radius: Math.min(16, Math.max(9, nh * 0.44))},
+          {x: nx, y: ny, w: nw, h: nh, radius: FIXED_PILL_RADIUS},
           liveHost.width,
           liveHost.height,
           maxBoundW,
@@ -365,15 +384,15 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
         applyRectStyle(st.current);
 
         const settledPos =
-          Math.abs(st.target.x - st.current.x) < 0.25 &&
-          Math.abs(st.target.y - st.current.y) < 0.25 &&
-          Math.abs(st.target.w - st.current.w) < 0.25 &&
-          Math.abs(st.target.h - st.current.h) < 0.25;
+          Math.abs(st.target.x - st.current.x) < 0.2 &&
+          Math.abs(st.target.y - st.current.y) < 0.2 &&
+          Math.abs(st.target.w - st.current.w) < 0.2 &&
+          Math.abs(st.target.h - st.current.h) < 0.2;
         const settledVel =
-          Math.abs(st.vx) < 2 &&
-          Math.abs(st.vy) < 2 &&
-          Math.abs(st.vw) < 2 &&
-          Math.abs(st.vh) < 2;
+          Math.abs(st.vx) < 1.5 &&
+          Math.abs(st.vy) < 1.5 &&
+          Math.abs(st.vw) < 1.5 &&
+          Math.abs(st.vh) < 1.5;
 
         if (settledPos && settledVel) {
           st.current = {...st.target};
@@ -415,10 +434,25 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
   const initialRect =
     animRef.current?.current ??
     projectWordToPx(activeWord, hostSize.width, hostSize.height, viewBox);
-  const voiceScale = isLightMode ? 1 : 1 + Math.min(0.035, audioLevelRef.current * 0.035);
+  const voiceBoost = isLightMode ? 0 : Math.min(0.032, audioLevelRef.current * 0.032);
+  const initialMag = 1.135 + voiceBoost;
+  const initCx = initialRect.x + initialRect.w * 0.5;
+  const initCy = initialRect.y + initialRect.h * 0.5;
+  const initTx = initialRect.w * 0.5 - initialMag * initCx;
+  const initTy = initialRect.h * 0.5 - initialMag * initCy;
 
-  const isCustomHighlight = Boolean(theme.renderKey?.startsWith('custom-'));
-  const customHl = hexToRgb(theme.highlight);
+  const paperRgb = hexToRgb(theme.bg);
+  const hasOpticalLens = Boolean(svgHtml);
+
+  // Subtle translucent theme paper backing prevents double-ghosting behind magnified calligraphy
+  // while preserving crisp blur & realistic glass translucency on the lens edge.
+  const lensBackground = hasOpticalLens
+    ? theme.isDark
+      ? `linear-gradient(148deg, rgba(255, 255, 255, 0.14) 0%, rgba(${paperRgb.r}, ${paperRgb.g}, ${paperRgb.b}, 0.86) 34%, rgba(${paperRgb.r}, ${paperRgb.g}, ${paperRgb.b}, 0.82) 72%, rgba(147, 197, 253, 0.12) 100%)`
+      : `linear-gradient(148deg, rgba(255, 255, 255, 0.52) 0%, rgba(${paperRgb.r}, ${paperRgb.g}, ${paperRgb.b}, 0.86) 36%, rgba(${paperRgb.r}, ${paperRgb.g}, ${paperRgb.b}, 0.82) 74%, rgba(219, 234, 254, 0.28) 100%)`
+    : theme.isDark
+    ? 'linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, rgba(147, 197, 253, 0.06) 45%, rgba(216, 180, 254, 0.07) 100%)'
+    : 'linear-gradient(135deg, rgba(255, 255, 255, 0.38) 0%, rgba(219, 234, 254, 0.14) 45%, rgba(243, 232, 255, 0.16) 100%)';
 
   return (
     <div
@@ -431,47 +465,62 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
         style={{
           width: `${initialRect.w.toFixed(1)}px`,
           height: `${initialRect.h.toFixed(1)}px`,
-          borderRadius: `${initialRect.radius.toFixed(1)}px`,
-          transform: `translate3d(${initialRect.x.toFixed(1)}px, ${initialRect.y.toFixed(1)}px, 0) scale(${voiceScale.toFixed(4)})`,
+          borderRadius: '9999px',
+          transform: `translate3d(${initialRect.x.toFixed(1)}px, ${initialRect.y.toFixed(1)}px, 0)`,
           willChange: 'transform, width, height',
           contain: 'layout style paint',
-          background: isLightMode
-            ? isCustomHighlight
-              ? `rgba(${customHl.r}, ${customHl.g}, ${customHl.b}, 0.26)`
-              : theme.isDark
-                ? 'rgba(255, 255, 255, 0.20)'
-                : 'rgba(184, 140, 52, 0.24)'
-            : isCustomHighlight
-              ? theme.isDark
-                ? `radial-gradient(ellipse at 50% 34%, rgba(255,255,255,0.34) 0%, rgba(${customHl.r},${customHl.g},${customHl.b},0.22) 58%, rgba(${customHl.r},${customHl.g},${customHl.b},0.16) 100%)`
-                : `radial-gradient(ellipse at 50% 34%, rgba(255,255,255,0.72) 0%, rgba(${customHl.r},${customHl.g},${customHl.b},0.34) 60%, rgba(${customHl.r},${customHl.g},${customHl.b},0.22) 100%)`
-              : theme.isDark
-                ? 'radial-gradient(ellipse at 50% 34%, rgba(255,255,255,0.34) 0%, rgba(255,255,255,0.14) 58%, rgba(16,185,129,0.12) 100%)'
-                : 'radial-gradient(ellipse at 50% 34%, rgba(255,255,255,0.72) 0%, rgba(255,250,236,0.36) 60%, rgba(184,140,52,0.22) 100%)',
-          boxShadow: isLightMode
-            ? undefined
-            : isCustomHighlight
-              ? `inset 0 1px 2px rgba(255,255,255,${theme.isDark ? 0.32 : 0.85}), 0 8px 24px -4px rgba(0, 0, 0, ${theme.isDark ? 0.55 : 0.18}), 0 0 14px rgba(${customHl.r}, ${customHl.g}, ${customHl.b}, 0.34)`
-              : theme.isDark
-                ? 'inset 0 1px 2px rgba(255,255,255,0.32), 0 8px 24px -4px rgba(0, 0, 0, 0.55), 0 0 14px rgba(16, 185, 129, 0.22)'
-                : 'inset 0 1px 2px rgba(255,255,255,0.85), 0 8px 22px -4px rgba(160, 115, 35, 0.22), 0 0 12px rgba(184, 140, 52, 0.20)',
+          WebkitBackdropFilter: 'contrast(1.14) saturate(135%) brightness(1.06) blur(0.9px)',
+          backdropFilter: 'contrast(1.14) saturate(135%) brightness(1.06) blur(0.9px)',
+          background: lensBackground,
+          boxShadow: theme.isDark
+            ? '0 6px 18px -3px rgba(0, 0, 0, 0.58), 0 2px 6px rgba(0, 0, 0, 0.32)'
+            : '0 6px 18px -3px rgba(24, 18, 10, 0.22), 0 2px 6px rgba(24, 18, 10, 0.10)',
         }}
-        className="absolute top-0 left-0"
+        className="absolute top-0 left-0 overflow-hidden"
       >
+        {hasOpticalLens && svgHtml && (
+          <div
+            ref={lensSvgWrapRef}
+            style={{
+              width: `${hostSize.width}px`,
+              height: `${hostSize.height}px`,
+              transformOrigin: '0 0',
+              transform: `translate3d(${initTx.toFixed(2)}px, ${initTy.toFixed(2)}px, 0) scale(${initialMag.toFixed(4)})`,
+              willChange: 'transform',
+            }}
+            className="absolute top-0 left-0 pointer-events-none"
+          >
+            <MushafSvgMarkup svgHtml={svgHtml} className="w-full h-full" />
+          </div>
+        )}
+
+        {/* Convex glass specular dome highlight */}
         {!isLightMode && (
           <div
             ref={sheenRef}
             style={{
-              borderTopLeftRadius: 'inherit',
-              borderTopRightRadius: 'inherit',
+              borderTopLeftRadius: '9999px',
+              borderTopRightRadius: '9999px',
               background: theme.isDark
-                ? 'linear-gradient(180deg, rgba(255,255,255,0.32) 0%, rgba(255,255,255,0) 100%)'
-                : 'linear-gradient(180deg, rgba(255,255,255,0.68) 0%, rgba(255,255,255,0) 100%)',
-              opacity: 0.75,
+                ? 'linear-gradient(180deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.08) 46%, transparent 100%)'
+                : 'linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0.14) 48%, transparent 100%)',
+              opacity: 0.82,
             }}
-            className="absolute inset-x-1 top-0.5 h-[40%]"
+            className="absolute inset-x-1 top-0 h-[44%] pointer-events-none z-10"
           />
         )}
+
+        {/* Realistic 3D light-catching beveled glass rim */}
+        <div
+          style={{
+            borderRadius: '9999px',
+            border: `1px solid ${theme.isDark ? 'rgba(255, 255, 255, 0.42)' : 'rgba(255, 255, 255, 0.90)'}`,
+            boxShadow: theme.isDark
+              ? 'inset 0 1.5px 1.5px 0 rgba(255, 255, 255, 0.75), inset 0 -1.5px 2px 0 rgba(0, 0, 0, 0.42), inset 1.2px 0 1.2px 0 rgba(255, 255, 255, 0.36), inset -1.2px 0 1.2px 0 rgba(191, 219, 254, 0.32)'
+              : 'inset 0 1.5px 1.5px 0 rgba(255, 255, 255, 0.98), inset 0 -1.5px 2px 0 rgba(100, 116, 139, 0.22), inset 1.2px 0 1.2px 0 rgba(255, 255, 255, 0.65), inset -1.2px 0 1.2px 0 rgba(255, 255, 255, 0.65)',
+          }}
+          className="absolute inset-0 pointer-events-none z-20"
+        />
       </div>
     </div>
   );

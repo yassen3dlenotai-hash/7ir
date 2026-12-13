@@ -11,6 +11,8 @@ export type MotionSurfacePhase =
   | 'dragging'
   | 'closing';
 
+export type SheetDetentState = 'compact' | 'expanded';
+
 export interface MotionSurfaceSnapshot {
   id: string;
   phase: MotionSurfacePhase;

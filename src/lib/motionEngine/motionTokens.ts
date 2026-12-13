@@ -26,56 +26,56 @@ export type MotionPresetName =
   | 'decelerationSpring';
 
 export const MOTION_SPRINGS: Record<MotionPresetName, SpringPhysicsConfig> = {
-  /** Direct touch / gesture release settling (springy release with light bounce) */
+  /** Direct touch / gesture release settling (snappy iOS/macOS elastic settle) */
   interactiveSpring: {
-    stiffness: 620,
-    damping: 26,
-    mass: 0.78,
+    stiffness: 490,
+    damping: 29,
+    mass: 0.85,
     restDelta: 0.001,
     restSpeed: 0.005,
     clampOvershoot: false,
   },
-  /** Shared-element panels, sheets & overlays opening/closing (fast pop with a single soft bounce) */
+  /** Shared-element panels, sheets & overlays opening/closing (fast, springy iOS/macOS physics) */
   panelSpring: {
-    stiffness: 520,
+    stiffness: 430,
+    damping: 27,
+    mass: 0.88,
+    restDelta: 0.001,
+    restSpeed: 0.005,
+    clampOvershoot: false,
+  },
+  /** Liquid Glass shape, pill & contextual popover morphing */
+  morphSpring: {
+    stiffness: 470,
     damping: 28,
     mass: 0.85,
     restDelta: 0.001,
     restSpeed: 0.005,
     clampOvershoot: false,
   },
-  /** Liquid Glass shape, pill & contextual popover morphing (~140-190ms snappy bounce) */
-  morphSpring: {
+  /** Top banners, toasts, Tafsir & non-intrusive Quran overlays */
+  gentleSettle: {
+    stiffness: 390,
+    damping: 28,
+    mass: 0.90,
+    restDelta: 0.001,
+    restSpeed: 0.005,
+    clampOvershoot: false,
+  },
+  /** Micro button / icon tactile response */
+  tactileTap: {
     stiffness: 580,
     damping: 28,
-    mass: 0.8,
-    restDelta: 0.001,
-    restSpeed: 0.005,
-    clampOvershoot: false,
-  },
-  /** Calm top banners, toasts, Tafsir & non-intrusive Quran overlays (tiny bounce, mostly calm) */
-  gentleSettle: {
-    stiffness: 460,
-    damping: 34,
-    mass: 0.86,
-    restDelta: 0.001,
-    restSpeed: 0.005,
-    clampOvershoot: false,
-  },
-  /** Subtle micro button / icon tactile response (~90-135ms, crisp springy tap) */
-  tactileTap: {
-    stiffness: 760,
-    damping: 32,
-    mass: 0.65,
+    mass: 0.72,
     restDelta: 0.001,
     restSpeed: 0.006,
     clampOvershoot: false,
   },
   /** Drag dismissal / momentum deceleration tail */
   decelerationSpring: {
-    stiffness: 420,
-    damping: 38,
-    mass: 0.88,
+    stiffness: 380,
+    damping: 32,
+    mass: 0.92,
     restDelta: 0.001,
     restSpeed: 0.005,
     clampOvershoot: true,
@@ -94,8 +94,8 @@ export const MOTION_TIMING = {
 } as const;
 
 export const MOTION_EASINGS = {
-  /** Signature bouncy spring curve (pop with a slight overshoot bounce) */
-  springBounce: [0.175, 0.885, 0.32, 1.275] as const,
+  /** Signature fast elastic iOS/macOS spring curve */
+  springBounce: [0.175, 0.885, 0.32, 1.18] as const,
   smoothEaseOut: [0.16, 1, 0.3, 1] as const,
   smoothEaseIn: [0.32, 0, 0.67, 1] as const,
   easeInOut: [0.42, 0, 0.2, 1] as const,

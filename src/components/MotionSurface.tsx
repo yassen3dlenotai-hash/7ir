@@ -11,7 +11,8 @@ import {
 } from 'react';
 import {useMotionEngine} from '../contexts/MotionEngineContext';
 import {
-  clampFloatingSheetOffset,
+  applyRubberBand,
+  clampMenuDragOffset,
   computeFlipMorphFrame,
   evaluateDragDismiss,
   isSpringSettled,
@@ -24,7 +25,6 @@ import {
   type AnchorOriginId,
   type MotionPresetName,
   type MotionRect,
-  type SheetDetentState,
 } from '../lib/motionEngine';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 
@@ -47,32 +47,27 @@ export interface MotionSurfaceProps extends Omit<HTMLAttributes<HTMLElement>, 's
   preset?: MotionPresetName;
   /** Target corner radius in px (used for morph interpolation & Liquid Glass sync) */
   cornerRadiusPx?: number;
-  /** Enable interactive pointer drag-to-dismiss / free-drag with rubber-banding & velocity carryover */
+  /** Enable interactive pointer drag-to-dismiss with rubber-banding & velocity carryover */
   enableDragDismiss?: boolean;
+  /** Enable free 2D menu dragging anywhere on screen, strictly clamped within viewport bounds */
+  enableFreeDrag?: boolean;
+  /** Minimum safe margin (px) from viewport edges when dragging freely in 2D */
+  dragBoundsPaddingPx?: number;
   /** Direction along Y that dismisses (+1 = drag down, -1 = drag up). Default: bottom/center -> +1, top -> -1 */
   dismissDirection?: 1 | -1;
   /** Callback when user drag-dismisses the surface */
   onRequestDismiss?: () => void;
+  showDragHandle?: boolean;
   /** Optional ref to backdrop scrim element to sync opacity 1:1 with progress & drag */
   scrimRef?: React.RefObject<HTMLDivElement | null>;
   /** Maximum scrim opacity when fully open (default 1) */
   scrimMaxOpacity?: number;
-  /** Render a minimal drag grabber pill: a grab affordance for MOVING the menu, never resizing it */
-  showDragHandle?: boolean;
-  /** @deprecated Resize via multi-detent stretching has been removed. Accepted for compatibility; ignored. */
-  enableMultiDetent?: boolean;
-  /** @deprecated Detent state no longer affects sheets. Accepted for compatibility; ignored. */
-  detent?: SheetDetentState;
-  /** @deprecated Never called: sheets no longer change size. Accepted for compatibility; ignored. */
-  onDetentChange?: (detent: SheetDetentState) => void;
   as?: 'div' | 'nav';
   dir?: 'rtl' | 'ltr';
   style?: CSSProperties;
 }
 
 const REDUCED_FADE_DURATION_SEC = 0.14;
-const INTERACTIVE_DRAG_EXCLUDE_SELECTOR =
-  'input, select, textarea, button, a, [role="slider"], [data-no-sheet-drag="true"]';
 
 export function MotionSurface({
   children,
@@ -86,15 +81,13 @@ export function MotionSurface({
   preset = 'panelSpring',
   cornerRadiusPx = 28,
   enableDragDismiss = false,
+  enableFreeDrag = false,
+  dragBoundsPaddingPx = 8,
   dismissDirection,
   onRequestDismiss,
   scrimRef,
   scrimMaxOpacity = 1,
-  showDragHandle = false,
-  // Deprecated resize props: accepted but intentionally ignored (menus are movable, never resizable)
-  enableMultiDetent: _enableMultiDetent,
-  detent: _detent,
-  onDetentChange: _onDetentChange,
+  showDragHandle,
   as = 'div',
   dir = 'rtl',
   className,
@@ -125,6 +118,7 @@ export function MotionSurface({
   const hostRef = useRef<HTMLDivElement | null>(null);
   const velocityTrackerRef = useRef(new PointerVelocityTracker(95));
   const dismissedByGestureRef = useRef(false);
+  const wasOpenRef = useRef(false);
 
   const springRef = useRef({
     progress: isLightMode ? (shouldBeOpen ? 1 : 0) : 0,
@@ -133,39 +127,35 @@ export function MotionSurface({
     dragXVel: 0,
     dragY: 0,
     dragYVel: 0,
-    settledOffsetX: 0,
-    settledOffsetY: 0,
     targetProgress: shouldBeOpen ? 1 : 0,
     targetDragX: 0,
     targetDragY: 0,
-    isFloating2D: false,
     isDragging: false,
     rafId: null as number | null,
     lastTs: 0,
     targetRect: null as MotionRect | null,
     sourceRect: null as MotionRect | null,
+    baseRect: null as MotionRect | null,
   });
 
   const dragPointerRef = useRef<{
     pointerId: number | null;
     startX: number;
     startY: number;
-    baseOffsetX: number;
-    baseOffsetY: number;
-    baseRect: MotionRect | null;
-    isFloating2D: boolean;
+    startDragX: number;
+    startDragY: number;
     engaged: boolean;
     startedInScrollable: HTMLElement | null;
+    startedOnDragZone: boolean;
   }>({
     pointerId: null,
     startX: 0,
     startY: 0,
-    baseOffsetX: 0,
-    baseOffsetY: 0,
-    baseRect: null,
-    isFloating2D: false,
+    startDragX: 0,
+    startDragY: 0,
     engaged: false,
     startedInScrollable: null,
+    startedOnDragZone: false,
   });
 
   const resolvedDismissDir: 1 | -1 =
@@ -174,8 +164,25 @@ export function MotionSurface({
   const lastVisualMetaRef = useRef<{
     wasAtRest: boolean;
     contentWasSynced: boolean;
-    dragMovedSinceDown: boolean;
-  }>({wasAtRest: true, contentWasSynced: true, dragMovedSinceDown: false});
+  }>({wasAtRest: true, contentWasSynced: true});
+
+  const getBaseLayoutRect = useCallback((): MotionRect | null => {
+    const el = hostRef.current;
+    if (!el) return null;
+    const measured = measureUntransformedRect(el);
+    if (!el.offsetParent && el.style.transform && el.style.transform !== 'none') {
+      const st = springRef.current;
+      if (Math.abs(st.progress - 1) < 0.01) {
+        return {
+          left: measured.left - st.dragX,
+          top: measured.top - st.dragY,
+          width: measured.width,
+          height: measured.height,
+        };
+      }
+    }
+    return measured;
+  }, []);
 
   const applyVisualFrame = useCallback(() => {
     const el = hostRef.current;
@@ -189,10 +196,7 @@ export function MotionSurface({
       const children = el.children;
       for (let i = 0; i < children.length; i++) {
         const child = children[i] as HTMLElement;
-        if (
-          child.dataset.motionShell === 'true' ||
-          child.dataset.motionDragHandle === 'true'
-        ) {
+        if (child.dataset.motionShell === 'true') {
           continue;
         }
         if (opacityVal === null) {
@@ -209,11 +213,13 @@ export function MotionSurface({
     };
 
     if (isLightMode) {
-      const offX = st.isDragging ? st.dragX : st.settledOffsetX;
-      const offY = st.isDragging ? st.dragY : st.settledOffsetY;
+      const dragX =
+        (enableFreeDrag || st.isDragging) && Math.abs(st.dragX) > 0.2 ? st.dragX : 0;
+      const dragY =
+        (enableFreeDrag || st.isDragging) && Math.abs(st.dragY) > 0.2 ? st.dragY : 0;
       el.style.transform =
-        Math.abs(offX) > 0.2 || Math.abs(offY) > 0.2
-          ? `translate3d(${offX.toFixed(1)}px, ${offY.toFixed(1)}px, 0)`
+        dragX !== 0 || dragY !== 0
+          ? `translate3d(${dragX.toFixed(1)}px, ${dragY.toFixed(1)}px, 0)`
           : '';
       el.style.transformOrigin = '';
       el.style.borderRadius = '';
@@ -225,10 +231,10 @@ export function MotionSurface({
       el.style.removeProperty('--lg-motion-progress');
       syncContentChildren(null, 0);
       if (scrimRef?.current) {
-        const effectiveDismissY = st.isFloating2D ? Math.max(0, offY - st.settledOffsetY) : offY;
-        const dragDim = st.isFloating2D
-          ? 1
-          : Math.max(0, 1 - Math.max(0, effectiveDismissY * resolvedDismissDir) / 260);
+        const dragDim =
+          enableFreeDrag || !enableDragDismiss
+            ? 1
+            : Math.max(0, 1 - Math.max(0, dragY * resolvedDismissDir) / 260);
         scrimRef.current.style.opacity = shouldBeOpen
           ? (dragDim * scrimMaxOpacity).toFixed(3)
           : '0';
@@ -238,9 +244,11 @@ export function MotionSurface({
 
     if (isReducedMotion) {
       const op = Math.max(0, Math.min(1, st.progress));
+      const dragX = enableFreeDrag && Math.abs(st.dragX) > 0.2 ? st.dragX : 0;
+      const dragY = enableFreeDrag && Math.abs(st.dragY) > 0.2 ? st.dragY : 0;
       el.style.transform =
-        Math.abs(st.settledOffsetX) > 0.2 || Math.abs(st.settledOffsetY) > 0.2
-          ? `translate3d(${st.settledOffsetX.toFixed(1)}px, ${st.settledOffsetY.toFixed(1)}px, 0)`
+        dragX !== 0 || dragY !== 0
+          ? `translate3d(${dragX.toFixed(1)}px, ${dragY.toFixed(1)}px, 0)`
           : 'none';
       el.style.borderRadius = '';
       el.style.opacity = op.toFixed(3);
@@ -262,22 +270,23 @@ export function MotionSurface({
       travelPx,
       targetRadiusPx: cornerRadiusPx,
       dir,
-      freeDragMode: st.isFloating2D && !dismissedByGestureRef.current,
+      disableDragFade: enableFreeDrag,
     });
 
-    const isAtRest = frame.transform === 'none';
+    const isAtRest =
+      frame.transform === 'none' ||
+      (enableFreeDrag && !st.isDragging && Math.abs(st.progress - 1) < 0.002);
     const meta = lastVisualMetaRef.current;
     if (meta.wasAtRest !== isAtRest) {
       el.style.willChange = isAtRest ? 'auto' : 'transform, opacity';
       meta.wasAtRest = isAtRest;
     }
 
-    // Strict GPU-compositor updates only: no mid-flight borderRadius style writes (avoids layout/paint thrash)
     el.style.transform = frame.transform;
     el.style.transformOrigin = frame.transformOrigin;
     el.style.opacity = frame.opacity.toFixed(3);
 
-    if (isAtRest) {
+    if (isAtRest && Math.abs(st.dragX) < 0.25 && Math.abs(st.dragY) < 0.25) {
       el.style.removeProperty('--lg-motion-energy');
       el.style.removeProperty('--lg-motion-spec-x');
       el.style.removeProperty('--lg-motion-spec-y');
@@ -296,7 +305,7 @@ export function MotionSurface({
     }
 
     if (scrimRef?.current) {
-      const dragDim = st.isFloating2D && !dismissedByGestureRef.current
+      const dragDim = enableFreeDrag
         ? 1
         : Math.max(0, 1 - Math.max(0, st.dragY * resolvedDismissDir) / 260);
       const scrimOpacity = Math.max(0, Math.min(1, st.progress)) * dragDim * scrimMaxOpacity;
@@ -306,6 +315,8 @@ export function MotionSurface({
     isLightMode,
     isReducedMotion,
     shouldBeOpen,
+    enableFreeDrag,
+    enableDragDismiss,
     anchorEdge,
     anchorX,
     travelPx,
@@ -338,7 +349,7 @@ export function MotionSurface({
       }
 
       const activeSpringCfg =
-        cur.targetProgress === 0 && (Math.abs(cur.dragY) > 4 || Math.abs(cur.dragX) > 4)
+        !enableFreeDrag && cur.targetProgress === 0 && Math.abs(cur.dragY) > 4
           ? MOTION_SPRINGS.decelerationSpring
           : MOTION_SPRINGS[preset];
 
@@ -354,10 +365,12 @@ export function MotionSurface({
           cur.progress = Math.max(cur.targetProgress, cur.progress - stepDelta);
         }
         cur.progressVel = 0;
-        cur.dragX = cur.settledOffsetX;
-        cur.dragXVel = 0;
-        cur.dragY = cur.settledOffsetY;
-        cur.dragYVel = 0;
+        if (!enableFreeDrag) {
+          cur.dragX = 0;
+          cur.dragXVel = 0;
+          cur.dragY = 0;
+          cur.dragYVel = 0;
+        }
         applyVisualFrame();
 
         if (Math.abs(cur.targetProgress - cur.progress) <= 0.004) {
@@ -365,14 +378,22 @@ export function MotionSurface({
           cur.rafId = null;
           applyVisualFrame();
           if (cur.targetProgress === 0 && !isPresentRef.current) {
-            transitionSurfacePhase(resolvedIdRef.current, 'closed', {progress: 0, dragOffsetY: 0, velocity: 0});
-            safeToRemoveRef.current?.();
-          } else {
-            transitionSurfacePhase(resolvedIdRef.current, cur.targetProgress === 1 ? 'open' : 'closed', {
-              progress: cur.targetProgress,
+            transitionSurfacePhase(resolvedIdRef.current, 'closed', {
+              progress: 0,
               dragOffsetY: 0,
               velocity: 0,
             });
+            safeToRemoveRef.current?.();
+          } else {
+            transitionSurfacePhase(
+              resolvedIdRef.current,
+              cur.targetProgress === 1 ? 'open' : 'closed',
+              {
+                progress: cur.targetProgress,
+                dragOffsetY: cur.dragY,
+                velocity: 0,
+              }
+            );
           }
           return;
         }
@@ -389,7 +410,9 @@ export function MotionSurface({
       cur.progress = nextProg.value;
       cur.progressVel = nextProg.velocity;
 
-      const dragSpringCfgX = MOTION_SPRINGS.interactiveSpring;
+      const dragSpringCfgX = enableFreeDrag
+        ? MOTION_SPRINGS.interactiveSpring
+        : MOTION_SPRINGS.decelerationSpring;
       const nextDragX = stepDampedSpring(
         {value: cur.dragX, velocity: cur.dragXVel},
         cur.targetDragX,
@@ -400,7 +423,7 @@ export function MotionSurface({
       cur.dragXVel = nextDragX.velocity;
 
       const dragSpringCfgY =
-        cur.targetDragY === cur.settledOffsetY
+        enableFreeDrag || cur.targetDragY === 0
           ? MOTION_SPRINGS.interactiveSpring
           : MOTION_SPRINGS.decelerationSpring;
       const nextDragY = stepDampedSpring(
@@ -412,6 +435,28 @@ export function MotionSurface({
       cur.dragY = nextDragY.value;
       cur.dragYVel = nextDragY.velocity;
 
+      // Never allow post-release spring inertia to poke outside screen bounds
+      if (enableFreeDrag && cur.baseRect && cur.targetProgress === 1 && typeof window !== 'undefined') {
+        const clamped = clampMenuDragOffset({
+          baseRect: cur.baseRect,
+          dragX: cur.dragX,
+          dragY: cur.dragY,
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+          edgePaddingPx: dragBoundsPaddingPx,
+        });
+        if (Math.abs(clamped.x - cur.dragX) > 0.01) {
+          cur.dragX = clamped.x;
+          cur.dragXVel = 0;
+          cur.targetDragX = clamped.x;
+        }
+        if (Math.abs(clamped.y - cur.dragY) > 0.01) {
+          cur.dragY = clamped.y;
+          cur.dragYVel = 0;
+          cur.targetDragY = clamped.y;
+        }
+      }
+
       applyVisualFrame();
 
       const progSettled = isSpringSettled(
@@ -419,12 +464,13 @@ export function MotionSurface({
         cur.targetProgress,
         activeSpringCfg
       );
-      const dragXSettled =
-        Math.abs(cur.targetDragX - cur.dragX) <= 0.4 && Math.abs(cur.dragXVel) <= 8;
-      const dragYSettled =
-        Math.abs(cur.targetDragY - cur.dragY) <= 0.4 && Math.abs(cur.dragYVel) <= 8;
+      const dragSettled =
+        Math.abs(cur.targetDragX - cur.dragX) <= 0.4 &&
+        Math.abs(cur.dragXVel) <= 8 &&
+        Math.abs(cur.targetDragY - cur.dragY) <= 0.4 &&
+        Math.abs(cur.dragYVel) <= 8;
 
-      if (progSettled && dragXSettled && dragYSettled) {
+      if (progSettled && dragSettled) {
         cur.progress = cur.targetProgress;
         cur.progressVel = 0;
         cur.dragX = cur.targetDragX;
@@ -446,7 +492,7 @@ export function MotionSurface({
         } else {
           transitionSurfacePhase(resolvedIdRef.current, 'open', {
             progress: 1,
-            dragOffsetY: 0,
+            dragOffsetY: cur.dragY,
             velocity: 0,
           });
         }
@@ -457,75 +503,115 @@ export function MotionSurface({
     };
 
     st.rafId = requestAnimationFrame(tick);
-  }, [applyVisualFrame, isReducedMotion, preset]);
+  }, [applyVisualFrame, isReducedMotion, preset, enableFreeDrag, dragBoundsPaddingPx]);
 
-  // Refresh anchor/target rects whenever surface opens or settles
+  // Refresh anchor/target/base rects whenever surface opens
   useLayoutEffect(() => {
     const el = hostRef.current;
     if (!el) return;
-    if (isLightMode) return;
     if (shouldBeOpen) {
-      springRef.current.targetRect = measureUntransformedRect(el);
-      springRef.current.sourceRect = resolveAnchorRect(originId);
-      dismissedByGestureRef.current = false;
-    } else if (springRef.current.sourceRect === null && originId) {
+      const base = getBaseLayoutRect();
+      springRef.current.baseRect = base;
+      if (!isLightMode) {
+        springRef.current.targetRect = base;
+        springRef.current.sourceRect = resolveAnchorRect(originId);
+        dismissedByGestureRef.current = false;
+      }
+    } else if (!isLightMode && springRef.current.sourceRect === null && originId) {
       springRef.current.sourceRect = resolveAnchorRect(originId);
     }
     applyVisualFrame();
-  }, [shouldBeOpen, originId, isLightMode, applyVisualFrame]);
+  }, [shouldBeOpen, originId, isLightMode, applyVisualFrame, getBaseLayoutRect]);
 
-  // Re-clamp settled floating position if window resizes while open
+  // Keep freely-dragged menus strictly clamped if content dimensions or viewport resize
   useEffect(() => {
-    if (!shouldBeOpen || typeof window === 'undefined') return;
-    const onResize = () => {
-      const st = springRef.current;
-      if (!st.isFloating2D || (st.settledOffsetX === 0 && st.settledOffsetY === 0)) return;
-      const el = hostRef.current;
-      if (!el) return;
-      const base = measureUntransformedRect(el);
-      const vw = window.innerWidth;
-      const clamped = clampFloatingSheetOffset({
-        baseRect: base,
-        rawOffsetX: st.settledOffsetX,
-        rawOffsetY: st.settledOffsetY,
-        viewportWidth: vw,
-        viewportHeight: window.innerHeight,
-        safeBottomReservedPx: surfaceId === 'recite-loading-island' || anchorEdge === 'top' ? 16 : 78,
-      });
-      st.settledOffsetX = clamped.x;
-      st.settledOffsetY = clamped.y;
-      st.targetDragX = clamped.x;
-      st.targetDragY = clamped.y;
-      st.dragX = clamped.x;
-      st.dragY = clamped.y;
-      applyVisualFrame();
-    };
-    window.addEventListener('resize', onResize, {passive: true});
-    return () => window.removeEventListener('resize', onResize);
-  }, [shouldBeOpen, anchorEdge, surfaceId, applyVisualFrame]);
+    if (!enableFreeDrag || !shouldBeOpen) return;
+    const el = hostRef.current;
+    if (!el || typeof window === 'undefined') return;
 
-  // Synchronize open/close transitions seamlessly with zero jump on mid-flight interrupts
+    const reclampBounds = () => {
+      const st = springRef.current;
+      const base = getBaseLayoutRect();
+      if (!base) return;
+      st.baseRect = base;
+      st.targetRect = base;
+
+      if (st.dragX === 0 && st.dragY === 0 && st.targetDragX === 0 && st.targetDragY === 0) {
+        return;
+      }
+
+      const clampedLive = clampMenuDragOffset({
+        baseRect: base,
+        dragX: st.dragX,
+        dragY: st.dragY,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        edgePaddingPx: dragBoundsPaddingPx,
+      });
+      const clampedTarget = clampMenuDragOffset({
+        baseRect: base,
+        dragX: st.targetDragX,
+        dragY: st.targetDragY,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        edgePaddingPx: dragBoundsPaddingPx,
+      });
+
+      if (
+        Math.abs(clampedLive.x - st.dragX) > 0.25 ||
+        Math.abs(clampedLive.y - st.dragY) > 0.25 ||
+        Math.abs(clampedTarget.x - st.targetDragX) > 0.25 ||
+        Math.abs(clampedTarget.y - st.targetDragY) > 0.25
+      ) {
+        st.dragX = clampedLive.x;
+        st.dragY = clampedLive.y;
+        st.targetDragX = clampedTarget.x;
+        st.targetDragY = clampedTarget.y;
+        applyVisualFrame();
+      }
+    };
+
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(reclampBounds) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', reclampBounds, {passive: true});
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', reclampBounds);
+    };
+  }, [enableFreeDrag, shouldBeOpen, dragBoundsPaddingPx, getBaseLayoutRect, applyVisualFrame]);
+
+  // Synchronize open/close transitions seamlessly
   useEffect(() => {
     const st = springRef.current;
+    const newlyOpening = shouldBeOpen && !wasOpenRef.current;
+    wasOpenRef.current = shouldBeOpen;
+
+    if (newlyOpening) {
+      st.dragX = 0;
+      st.dragXVel = 0;
+      st.dragY = 0;
+      st.dragYVel = 0;
+      st.targetDragX = 0;
+      st.targetDragY = 0;
+    }
 
     if (isLightMode) {
       stopLoop();
       st.progress = shouldBeOpen ? 1 : 0;
       st.progressVel = 0;
       if (!shouldBeOpen) {
-        st.settledOffsetX = 0;
-        st.settledOffsetY = 0;
-        st.isFloating2D = false;
+        st.dragX = 0;
+        st.dragY = 0;
+        st.targetDragX = 0;
+        st.targetDragY = 0;
       }
-      st.dragX = st.settledOffsetX;
       st.dragXVel = 0;
-      st.dragY = st.settledOffsetY;
       st.dragYVel = 0;
       st.targetProgress = st.progress;
       applyVisualFrame();
       transitionSurfacePhase(resolvedIdRef.current, shouldBeOpen ? 'open' : 'closed', {
         progress: st.progress,
-        dragOffsetY: 0,
+        dragOffsetY: st.dragY,
         velocity: 0,
       });
       if (!isPresent) {
@@ -535,14 +621,17 @@ export function MotionSurface({
     }
 
     if (shouldBeOpen) {
-      const el = hostRef.current;
-      if (el) {
-        st.targetRect = measureUntransformedRect(el);
+      const base = getBaseLayoutRect();
+      if (base) {
+        st.baseRect = base;
+        st.targetRect = base;
       }
       st.sourceRect = resolveAnchorRect(originId);
       st.targetProgress = 1;
-      st.targetDragX = st.settledOffsetX;
-      st.targetDragY = st.settledOffsetY;
+      if (!enableFreeDrag) {
+        st.targetDragX = 0;
+        st.targetDragY = 0;
+      }
       dismissedByGestureRef.current = false;
       transitionSurfacePhase(resolvedIdRef.current, 'opening', {
         progress: st.progress,
@@ -553,11 +642,12 @@ export function MotionSurface({
     } else {
       st.sourceRect = resolveAnchorRect(originId) ?? st.sourceRect;
       st.targetProgress = 0;
-      st.settledOffsetX = 0;
-      st.settledOffsetY = 0;
-      st.isFloating2D = false;
-      st.targetDragX = 0;
-      if (!dismissedByGestureRef.current) {
+      if (enableFreeDrag) {
+        // Close smoothly toward anchor starting from dragged position
+        st.targetDragX = st.dragX;
+        st.targetDragY = st.dragY;
+      } else if (!dismissedByGestureRef.current) {
+        st.targetDragX = 0;
         st.targetDragY = 0;
       }
       transitionSurfacePhase(resolvedIdRef.current, 'closing', {
@@ -572,10 +662,12 @@ export function MotionSurface({
     isPresent,
     isLightMode,
     originId,
+    enableFreeDrag,
     safeToRemove,
     stopLoop,
     applyVisualFrame,
     ensureSpringRunning,
+    getBaseLayoutRect,
   ]);
 
   useEffect(() => {
@@ -590,11 +682,10 @@ export function MotionSurface({
   }, [stopLoop]);
 
   const engageDragSession = () => {
-    const el = hostRef.current;
-    springRef.current.isFloating2D = true;
-    if (el) {
-      const rect = measureUntransformedRect(el);
-      springRef.current.targetRect = rect;
+    const base = getBaseLayoutRect();
+    if (base) {
+      springRef.current.baseRect = base;
+      springRef.current.targetRect = base;
     }
     stopLoop();
     springRef.current.isDragging = true;
@@ -605,44 +696,41 @@ export function MotionSurface({
     });
   };
 
-  // Interactive gesture-driven free-drag (2D, clamped to screen bounds) / dismiss handlers (Strong & Light Modes)
+  // Interactive 2D free drag or optional dismiss drag handlers (Strong & Light Modes)
   const handlePointerDownInternal = (e: ReactPointerEvent<HTMLDivElement>) => {
     onPointerDown?.(e);
-    if (!enableDragDismiss || isReducedMotion || !shouldBeOpen) return;
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (!shouldBeOpen) return;
+    if (!enableFreeDrag && (!enableDragDismiss || isReducedMotion)) return;
 
     const target = e.target as HTMLElement | null;
     if (!target) return;
-    // Do not steal drags from range sliders, inputs, selects, buttons, links, or explicit non-drag areas
-    const onHandle = Boolean(
-      target.closest('[data-motion-drag-handle="true"], [data-motion-drag-zone="true"]')
-    );
-    if (target.closest(INTERACTIVE_DRAG_EXCLUDE_SELECTOR)) {
+
+    // Never hijack clicks/drags on interactive controls or explicit opt-outs
+    if (
+      target.closest(
+        'input, select, textarea, button, a, label, [role="slider"], [data-no-sheet-drag="true"]'
+      )
+    ) {
       return;
     }
 
-    const el = hostRef.current;
-    const baseRect = el ? measureUntransformedRect(el) : null;
-    // Menus are draggable (movable) in BOTH axes: every sheet engages free 2D drag.
-    // clampFloatingSheetOffset guarantees the menu can never leave the screen.
-    const floating2D = Boolean(baseRect);
-
+    const onDragZone = Boolean(target.closest('[data-motion-drag-zone="true"]'));
     const scrollable = target.closest('.liquid-glass-scroll') as HTMLElement | null;
+    const st = springRef.current;
+
     dragPointerRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      baseOffsetX: springRef.current.settledOffsetX,
-      baseOffsetY: springRef.current.settledOffsetY,
-      baseRect,
-      isFloating2D: floating2D,
-      engaged: onHandle,
+      startDragX: st.dragX,
+      startDragY: st.dragY,
+      engaged: onDragZone,
       startedInScrollable: scrollable,
+      startedOnDragZone: onDragZone,
     };
     velocityTrackerRef.current.reset(e.clientX, e.clientY, e.timeStamp);
 
-    if (onHandle) {
-      lastVisualMetaRef.current.dragMovedSinceDown = false;
+    if (onDragZone) {
       engageDragSession();
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -654,113 +742,100 @@ export function MotionSurface({
 
   const handlePointerMoveInternal = (e: ReactPointerEvent<HTMLDivElement>) => {
     onPointerMove?.(e);
-    if (!enableDragDismiss || isReducedMotion) return;
+    if (!enableFreeDrag && (!enableDragDismiss || isReducedMotion)) return;
 
     const dp = dragPointerRef.current;
     if (dp.pointerId !== e.pointerId) return;
 
     velocityTrackerRef.current.push(e.clientX, e.clientY, e.timeStamp);
-    const dy = e.clientY - dp.startY;
     const dx = e.clientX - dp.startX;
-
-    if (Math.hypot(dx, dy) >= 5) {
-      lastVisualMetaRef.current.dragMovedSinceDown = true;
-    }
+    const dy = e.clientY - dp.startY;
 
     if (!dp.engaged) {
       if (Math.hypot(dx, dy) < 7) return;
-      const scrollEl = dp.startedInScrollable;
-      const isScrollable =
-        scrollEl !== null && scrollEl.scrollHeight > scrollEl.clientHeight + 2;
 
-      if (dp.isFloating2D) {
-        // Floating sheet: body drag engages freely in 2D unless vertically scrolling active scrollable content
-        if (isScrollable && Math.abs(dy) >= Math.abs(dx) * 0.9) {
-          const canScrollUp = scrollEl!.scrollTop > 2 && dy > 0;
-          const canScrollDown =
-            scrollEl!.scrollTop + scrollEl!.clientHeight < scrollEl!.scrollHeight - 2 &&
-            dy < 0;
-          if (canScrollUp || canScrollDown) {
-            dp.pointerId = null;
-            return;
-          }
-        }
-      } else {
-        // Fallback (no measured rect): vertical-only, scrollable body defers to internal scroll
-        if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+      if (enableFreeDrag) {
+        const scrollEl = dp.startedInScrollable;
+        const canScrollVertically =
+          Boolean(scrollEl) && scrollEl!.scrollHeight > scrollEl!.clientHeight + 2;
+        if (canScrollVertically && Math.abs(dy) >= Math.abs(dx) * 1.15) {
           dp.pointerId = null;
           return;
         }
-        if (isScrollable) {
-          const canScrollUp = scrollEl!.scrollTop > 2 && dy > 0;
-          const canScrollDown =
-            scrollEl!.scrollTop + scrollEl!.clientHeight < scrollEl!.scrollHeight - 2 &&
-            dy < 0;
-          if (canScrollUp || canScrollDown) {
-            dp.pointerId = null;
-            return;
-          }
+        dp.engaged = true;
+        dp.startX = e.clientX;
+        dp.startY = e.clientY;
+        dp.startDragX = springRef.current.dragX;
+        dp.startDragY = springRef.current.dragY;
+        engageDragSession();
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+      } else {
+        if (Math.abs(dx) > Math.abs(dy) * 1.1) {
+          dp.pointerId = null;
+          return;
+        }
+        const pullingDismissWay = dy * resolvedDismissDir > 4;
+        const scrollEl = dp.startedInScrollable;
+        const atScrollBoundary =
+          !scrollEl ||
+          (resolvedDismissDir === 1
+            ? scrollEl.scrollTop <= 2
+            : scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 2);
+
+        if (!pullingDismissWay || !atScrollBoundary) {
+          dp.pointerId = null;
+          return;
+        }
+
+        dp.engaged = true;
+        dp.startY = e.clientY;
+        engageDragSession();
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore
         }
       }
+    }
 
-      dp.engaged = true;
-      engageDragSession();
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore
+    const st = springRef.current;
+    if (enableFreeDrag) {
+      const rawX = dp.startDragX + (e.clientX - dp.startX);
+      const rawY = dp.startDragY + (e.clientY - dp.startY);
+      const base = st.baseRect ?? getBaseLayoutRect();
+      if (base && typeof window !== 'undefined') {
+        st.baseRect = base;
+        const clamped = clampMenuDragOffset({
+          baseRect: base,
+          dragX: rawX,
+          dragY: rawY,
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+          edgePaddingPx: dragBoundsPaddingPx,
+        });
+        st.dragX = clamped.x;
+        st.dragY = clamped.y;
+      } else {
+        st.dragX = rawX;
+        st.dragY = rawY;
       }
+    } else {
+      const rawDrag = e.clientY - dp.startY;
+      const signedDrag = rawDrag * resolvedDismissDir;
+      st.dragY =
+        signedDrag >= 0
+          ? rawDrag
+          : applyRubberBand(rawDrag, 100, 0.45);
     }
 
-    const rawDragX = e.clientX - dp.startX;
-    const rawDragY = e.clientY - dp.startY;
-    const el = hostRef.current;
-
-    if (dp.isFloating2D && dp.baseRect && typeof window !== 'undefined') {
-      const clamped = clampFloatingSheetOffset({
-        baseRect: dp.baseRect,
-        rawOffsetX: dp.baseOffsetX + rawDragX,
-        rawOffsetY: dp.baseOffsetY + rawDragY,
-        viewportWidth: window.innerWidth,
-        viewportHeight: window.innerHeight,
-        safeBottomReservedPx: anchorEdge === 'top' ? 16 : 78,
-        elasticEdges: true,
-      });
-
-      springRef.current.dragX = clamped.x;
-      springRef.current.dragY = clamped.y;
-      applyVisualFrame();
-      transitionSurfacePhase(resolvedIdRef.current, 'dragging', {
-        progress: springRef.current.progress,
-        dragOffsetY: clamped.y,
-        velocity: velocityTrackerRef.current.getVelocity().vy,
-      });
-      return;
-    }
-
-    // Fallback: vertical translation only, clamped inside the viewport so no part
-    // of the sheet can leave the screen.
-    let nextDragY = rawDragY;
-
-    if (dp.baseRect && typeof window !== 'undefined') {
-      const clampedY = clampFloatingSheetOffset({
-        baseRect: dp.baseRect,
-        rawOffsetX: 0,
-        rawOffsetY: dp.baseOffsetY + nextDragY,
-        viewportWidth: window.innerWidth,
-        viewportHeight: window.innerHeight,
-        safeBottomReservedPx: anchorEdge === 'top' ? 16 : 78,
-        elasticEdges: false,
-      });
-      nextDragY = clampedY.y;
-    }
-
-    springRef.current.dragX = 0;
-    springRef.current.dragY = nextDragY;
     applyVisualFrame();
     transitionSurfacePhase(resolvedIdRef.current, 'dragging', {
-      progress: springRef.current.progress,
-      dragOffsetY: nextDragY,
+      progress: st.progress,
+      dragOffsetY: st.dragY,
       velocity: velocityTrackerRef.current.getVelocity().vy,
     });
   };
@@ -773,105 +848,77 @@ export function MotionSurface({
     if (!dp.engaged) return;
     dp.engaged = false;
 
-    const el = hostRef.current;
-
-    // Sheets never change size: drop any inline height left by an older session.
-    const clearInlineHeight = () => {
-      if (el) {
-        el.style.height = '';
-        el.style.maxHeight = '';
-        el.style.transition = '';
-      }
-    };
-
     const st = springRef.current;
     st.isDragging = false;
     const {vx, vy} = velocityTrackerRef.current.getVelocity();
-    st.dragXVel = vx * 1000;
-    st.dragYVel = vy * 1000;
-    const rawDragX = e.clientX - dp.startX;
-    const rawDragY = e.clientY - dp.startY;
 
-    // Floating 2D drag mode (all menus): settle anywhere within safe screen bounds,
-    // dismiss only on strong downward/edge fling
-    if (dp.isFloating2D && dp.baseRect && typeof window !== 'undefined') {
-      clearInlineHeight();
-
-      const settledClamp = clampFloatingSheetOffset({
-        baseRect: dp.baseRect,
-        rawOffsetX: cancelled ? dp.baseOffsetX : dp.baseOffsetX + rawDragX,
-        rawOffsetY: cancelled ? dp.baseOffsetY : dp.baseOffsetY + rawDragY,
-        viewportWidth: window.innerWidth,
-        viewportHeight: window.innerHeight,
-        safeBottomReservedPx: anchorEdge === 'top' ? 16 : 78,
-        elasticEdges: false,
-      });
-
-      const strongDismissFlick =
-        !cancelled &&
-        onRequestDismiss &&
-        ((resolvedDismissDir === 1 &&
-          (settledClamp.pastDismissBoundary ||
-            (rawDragY > 54 && vy >= 0.62 && st.dragY >= settledClamp.maxY - 6))) ||
-          (resolvedDismissDir === -1 && rawDragY < -72 && vy <= -0.55));
-
-      if (strongDismissFlick && onRequestDismiss) {
-        dismissedByGestureRef.current = true;
-        st.targetProgress = 0;
-        st.targetDragX = st.dragX;
-        st.targetDragY =
-          st.dragY + resolvedDismissDir * Math.max(64, Math.min(140, Math.abs(vy) * 120));
-        st.progressVel = Math.min(-1.2, -Math.abs(vy) * 1.65);
-        transitionSurfacePhase(resolvedIdRef.current, 'closing', {
-          progress: st.progress,
-          dragOffsetY: st.dragY,
-          velocity: vy,
-        });
-        if (!isLightMode) {
-          ensureSpringRunning();
-        }
-        onRequestDismiss();
-        return;
-      }
-
-      st.settledOffsetX = settledClamp.x;
-      st.settledOffsetY = settledClamp.y;
+    if (enableFreeDrag) {
       st.targetProgress = 1;
-      st.targetDragX = settledClamp.x;
-      st.targetDragY = settledClamp.y;
-      transitionSurfacePhase(resolvedIdRef.current, 'open', {
-        progress: 1,
-        dragOffsetY: settledClamp.y,
-        velocity: vy,
-      });
-      if (isLightMode) {
-        st.dragX = settledClamp.x;
-        st.dragY = settledClamp.y;
+      const base = st.baseRect ?? getBaseLayoutRect();
+      if (isLightMode || isReducedMotion || cancelled) {
+        if (base && typeof window !== 'undefined') {
+          const clamped = clampMenuDragOffset({
+            baseRect: base,
+            dragX: st.dragX,
+            dragY: st.dragY,
+            viewportWidth: window.innerWidth,
+            viewportHeight: window.innerHeight,
+            edgePaddingPx: dragBoundsPaddingPx,
+          });
+          st.dragX = clamped.x;
+          st.dragY = clamped.y;
+        }
+        st.targetDragX = st.dragX;
+        st.targetDragY = st.dragY;
         st.dragXVel = 0;
         st.dragYVel = 0;
         applyVisualFrame();
       } else {
+        // Gentle velocity carry-over strictly clamped inside viewport bounds
+        const projX = st.dragX + Math.max(-24, Math.min(24, vx * 34));
+        const projY = st.dragY + Math.max(-24, Math.min(24, vy * 34));
+        if (base && typeof window !== 'undefined') {
+          st.baseRect = base;
+          const clamped = clampMenuDragOffset({
+            baseRect: base,
+            dragX: projX,
+            dragY: projY,
+            viewportWidth: window.innerWidth,
+            viewportHeight: window.innerHeight,
+            edgePaddingPx: dragBoundsPaddingPx,
+          });
+          st.targetDragX = clamped.x;
+          st.targetDragY = clamped.y;
+        } else {
+          st.targetDragX = projX;
+          st.targetDragY = projY;
+        }
+        st.dragXVel = vx * 850;
+        st.dragYVel = vy * 850;
         ensureSpringRunning();
       }
+      transitionSurfacePhase(resolvedIdRef.current, 'open', {
+        progress: st.progress,
+        dragOffsetY: st.dragY,
+        velocity: 0,
+      });
       return;
     }
 
-    clearInlineHeight();
-
+    st.dragYVel = vy * 1000;
     const evalResult = cancelled
       ? {dismiss: false, projectedOffsetPx: 0}
       : evaluateDragDismiss({
           offsetPx: st.dragY,
           velocityPxPerMs: vy,
           dismissDirection: resolvedDismissDir,
-          dismissThresholdPx: 96,
-          velocityThresholdPxPerMs: 0.44,
+          dismissThresholdPx: 84,
+          velocityThresholdPxPerMs: 0.38,
         });
 
     if (evalResult.dismiss && onRequestDismiss) {
       dismissedByGestureRef.current = true;
       st.targetProgress = 0;
-      st.targetDragX = 0;
       st.targetDragY =
         resolvedDismissDir *
         Math.max(76, Math.min(170, Math.abs(st.dragY) + Math.abs(vy) * 130));
@@ -887,7 +934,6 @@ export function MotionSurface({
       onRequestDismiss();
     } else {
       st.targetProgress = 1;
-      st.targetDragX = 0;
       st.targetDragY = 0;
       transitionSurfacePhase(resolvedIdRef.current, 'opening', {
         progress: st.progress,
@@ -895,9 +941,7 @@ export function MotionSurface({
         velocity: vy,
       });
       if (isLightMode) {
-        st.dragX = 0;
         st.dragY = 0;
-        st.dragXVel = 0;
         st.dragYVel = 0;
         applyVisualFrame();
       } else {
@@ -920,20 +964,6 @@ export function MotionSurface({
     ...style,
     willChange: 'auto',
   };
-
-  const grabberHandle =
-    showDragHandle && enableDragDismiss ? (
-      <div
-        data-motion-drag-handle="true"
-        aria-hidden="true"
-        className="relative z-20 w-full flex justify-center pt-2.5 pb-1.5 cursor-grab active:cursor-grabbing touch-none shrink-0"
-      >
-        <span
-          className="h-[5px] w-12 rounded-full opacity-40"
-          style={{backgroundColor: 'currentColor'}}
-        />
-      </div>
-    ) : null;
 
   if (as === 'nav') {
     return (
@@ -959,7 +989,17 @@ export function MotionSurface({
       onPointerCancel={handlePointerCancelInternal}
       {...rest}
     >
-      {grabberHandle}
+      {showDragHandle && (
+        <div
+          data-motion-drag-zone="true"
+          className="relative z-20 shrink-0 w-full flex items-center justify-center pt-2.5 pb-1.5 touch-none cursor-grab active:cursor-grabbing select-none"
+        >
+          <span
+            aria-hidden="true"
+            className="w-16 sm:w-20 h-[5px] rounded-full bg-black/25 dark:bg-white/35 transition-opacity duration-150"
+          />
+        </div>
+      )}
       {children}
     </div>
   );

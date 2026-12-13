@@ -274,8 +274,11 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
     }
     preciseScrollRef.current = nextTop;
     prevStrideRef.current = metrics.stride;
+    if (backdrop?.enabled) {
+      backdrop.setLiveOffset({x: -el.scrollLeft, y: -nextTop});
+    }
     commitReadingPositionFromScrollTop(nextTop, true);
-  }, [metrics.stride, commitReadingPositionFromScrollTop]);
+  }, [metrics.stride, commitReadingPositionFromScrollTop, backdrop]);
 
   // Support direct page jumps (Bookmarks / Search) while in Continuous Mode
   useEffect(() => {
@@ -288,7 +291,9 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
     commitReadingPositionFromScrollTop(targetTop, true);
   }, [jumpRequest, metrics.stride, commitReadingPositionFromScrollTop]);
 
-  // Gently keep the actively recited word inside comfortable reading bounds in Vertical Mode
+  const trackingRafRef = useRef<number | null>(null);
+
+  // Keep the actively recited word (moving glass) smoothly centered in the upper third (camera tracking)
   useEffect(() => {
     if (!trackedWord) return;
     const el = scrollRef.current;
@@ -301,8 +306,15 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
     const innerH = Math.max(10, metrics.slotHeight - padY * 2);
     const vb = parseViewBox(payload.svg, payload.page, payload.ayahs);
     const scale = Math.min(innerW / Math.max(1, vb.width), innerH / Math.max(1, vb.height));
+    const drawnW = vb.width * scale;
     const drawnH = vb.height * scale;
+    const originX = (innerW - drawnW) / 2;
     const originY = (innerH - drawnH) / 2;
+
+    const wordCenterX =
+      padX +
+      originX +
+      (trackedWord.rect.x + trackedWord.rect.width * 0.5 - vb.minX) * scale;
     const wordCenterY =
       computeScrollTopForPage(trackedWord.page, metrics.stride) +
       padY +
@@ -310,12 +322,63 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
       (trackedWord.rect.y + trackedWord.rect.height * 0.5 - vb.minY) * scale;
 
     const viewTop = el.scrollTop;
-    const viewBottom = viewTop + viewport.height;
-    if (wordCenterY > viewBottom - viewport.height * 0.2 || wordCenterY < viewTop + viewport.height * 0.1) {
-      const nextTop = Math.max(0, wordCenterY - viewport.height * 0.34);
-      el.scrollTo({top: nextTop, behavior: 'smooth'});
+    const viewLeft = el.scrollLeft;
+    // Target focal height is the upper third of the viewport (~34%)
+    const targetReadingY = viewTop + viewport.height * 0.34;
+
+    const needsVerticalScroll = Math.abs(wordCenterY - targetReadingY) > 16;
+    const targetScrollTop = needsVerticalScroll
+      ? Math.max(0, wordCenterY - viewport.height * 0.34)
+      : viewTop;
+
+    const canScrollHorizontally = el.scrollWidth > el.clientWidth + 4;
+    const targetScrollLeft = canScrollHorizontally
+      ? Math.max(0, wordCenterX - viewport.width * 0.5)
+      : 0;
+
+    const needsHorizontalScroll =
+      canScrollHorizontally && Math.abs(wordCenterX - (viewLeft + viewport.width * 0.5)) > 16;
+
+    if (needsVerticalScroll || needsHorizontalScroll) {
+      if (trackingRafRef.current !== null) {
+        cancelAnimationFrame(trackingRafRef.current);
+      }
+      const startTop = el.scrollTop;
+      const distY = targetScrollTop - startTop;
+      const startLeft = el.scrollLeft;
+      const distX = targetScrollLeft - startLeft;
+      const startTime = performance.now();
+      const duration = 380; // ms
+
+      const stepSmoothScroll = (now: number) => {
+        const p = Math.min(1, (now - startTime) / duration);
+        // iOS/macOS cubic ease-out
+        const t = 1 - Math.pow(1 - p, 3);
+        const nextY = startTop + distY * t;
+        const nextX = startLeft + distX * t;
+        el.scrollTop = nextY;
+        if (canScrollHorizontally) el.scrollLeft = nextX;
+        preciseScrollRef.current = nextY;
+
+        if (p < 1) {
+          trackingRafRef.current = requestAnimationFrame(stepSmoothScroll);
+        } else {
+          trackingRafRef.current = null;
+        }
+      };
+
+      trackingRafRef.current = requestAnimationFrame(stepSmoothScroll);
     }
   }, [trackedWord, loadedPages, metrics.slotWidth, metrics.slotHeight, metrics.stride, viewport.width, viewport.height]);
+
+  useEffect(() => {
+    return () => {
+      if (trackingRafRef.current !== null) {
+        cancelAnimationFrame(trackingRafRef.current);
+        trackingRafRef.current = null;
+      }
+    };
+  }, []);
 
   // Flush final reading position synchronously on unmount so exiting Continuous Mode NEVER loses final page
   useEffect(() => {
@@ -544,10 +607,26 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
       const vp = viewportRef.current;
       const base = baseLayoutRef.current;
 
+      const baseScrollLeft = pendingFocalScrollRef.current
+        ? pendingFocalScrollRef.current.scrollLeft
+        : el.scrollLeft;
+      const baseScrollTop = pendingFocalScrollRef.current
+        ? pendingFocalScrollRef.current.scrollTop
+        : el.scrollTop;
+
       if (Math.abs(clampedNewZoom - oldZoom) < 0.002) {
         if (Math.abs(panDeltaX) > 0.2 || Math.abs(panDeltaY) > 0.2) {
-          el.scrollLeft = Math.max(0, el.scrollLeft - panDeltaX);
-          el.scrollTop = Math.max(0, el.scrollTop - panDeltaY);
+          el.scrollLeft = Math.max(0, baseScrollLeft - panDeltaX);
+          el.scrollTop = Math.max(0, baseScrollTop - panDeltaY);
+          if (pendingFocalScrollRef.current) {
+            pendingFocalScrollRef.current = {
+              scrollLeft: el.scrollLeft,
+              scrollTop: el.scrollTop,
+            };
+          }
+          if (backdrop?.enabled) {
+            backdrop.setLiveOffset({x: -el.scrollLeft, y: -el.scrollTop});
+          }
         }
         return;
       }
@@ -557,7 +636,7 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
       const oldContainerW = Math.max(vp.width, oldMetrics.slotWidth);
       const newContainerW = Math.max(vp.width, newMetrics.slotWidth);
 
-      const worldX = el.scrollLeft - panDeltaX + focalX - oldContainerW / 2;
+      const worldX = baseScrollLeft - panDeltaX + focalX - oldContainerW / 2;
       const ratio = clampedNewZoom / Math.max(0.1, oldZoom);
       const maxScrollLeft = Math.max(0, newContainerW - vp.width);
       const nextScrollLeft = Math.max(
@@ -565,17 +644,18 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
         Math.min(maxScrollLeft, worldX * ratio + newContainerW / 2 - focalX)
       );
 
-      const worldY = Math.max(0, el.scrollTop - panDeltaY + focalY);
+      const worldY = Math.max(0, baseScrollTop - panDeltaY + focalY);
       const strideRatio = newMetrics.stride / Math.max(1, oldMetrics.stride);
       const nextScrollTop = Math.max(0, worldY * strideRatio - focalY);
 
+      zoomValRef.current = clampedNewZoom;
       pendingFocalScrollRef.current = {
         scrollLeft: nextScrollLeft,
         scrollTop: nextScrollTop,
       };
       onZoomChangeRef.current(clampedNewZoom);
     },
-    []
+    [backdrop]
   );
 
   // Two-finger pinch-to-zoom & Ctrl/Trackpad wheel zoom in Vertical Continuous Mode
@@ -594,9 +674,7 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
       };
     };
 
-    const onTouchStart = (e: TouchEvent) => {
-      if (e.touches.length < 2) return;
-      e.preventDefault();
+    const startPinch = (touches: TouchList) => {
       clearTimer();
       pressRef.current.pointerId = null;
       if (pendingSingleTapTimerRef.current !== null) {
@@ -604,7 +682,7 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
         pendingSingleTapTimerRef.current = null;
       }
       lastQuickTapRef.current = null;
-      const pair = getTouchPair(e.touches);
+      const pair = getTouchPair(touches);
       pinchRef.current = {
         active: true,
         lastDist: pair.dist,
@@ -614,9 +692,19 @@ export const ContinuousMushafStage = memo(function ContinuousMushafStage({
       };
     };
 
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length < 2) return;
+      if (e.cancelable) e.preventDefault();
+      startPinch(e.touches);
+    };
+
     const onTouchMove = (e: TouchEvent) => {
-      if (!pinchRef.current.active || e.touches.length < 2) return;
-      e.preventDefault();
+      if (e.touches.length < 2) return;
+      if (e.cancelable) e.preventDefault();
+      if (!pinchRef.current.active) {
+        startPinch(e.touches);
+        return;
+      }
       const pair = getTouchPair(e.touches);
       const scaleDelta = pair.dist / Math.max(1, pinchRef.current.lastDist);
       const panDx = pair.midX - pinchRef.current.lastMidX;
@@ -1080,6 +1168,7 @@ const ContinuousPageItem = memo(function ContinuousPageItem({
                 viewBox={viewBox}
                 theme={theme}
                 performanceProfile={performanceProfile}
+                svgHtml={framedSvg}
                 glideDurationMs={trackedGlideDurationMs}
                 clipToPage={true}
               />

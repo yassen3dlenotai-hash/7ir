@@ -72,6 +72,7 @@ export const BottomControlDock = memo(function BottomControlDock({
   const isDark = backdrop?.theme.isDark ?? false;
   const fallbackRgb = isDark ? '14, 14, 12' : '248, 241, 223';
   const themeRgb = hexToRgbTriplet(backdrop?.theme.bg, fallbackRgb);
+  const bottomFadeRgb = themeRgb;
   const topFadeRgb = themeRgb;
 
   const trackIconWrapRef = useRef<HTMLDivElement | null>(null);
@@ -162,12 +163,8 @@ export const BottomControlDock = memo(function BottomControlDock({
       {/* Permanent bottom edge progressive blur + background gradient fade (zero hard edges) */}
       <div
         aria-hidden="true"
-        data-bottom-blur="true"
-        className={`fixed inset-x-0 bottom-0 h-[78px] sm:h-[84px] pointer-events-none z-[34] transition-opacity duration-300 ${
-          visible ? 'opacity-100' : 'opacity-0'
-        }`}
+        className="fixed inset-x-0 bottom-0 h-[78px] sm:h-[84px] pointer-events-none z-[32]"
       >
-        {/* Blur only — no color layer, so the real Mushaf words stay visible behind the bar */}
         <div
           className="absolute inset-0"
           style={{
@@ -179,16 +176,20 @@ export const BottomControlDock = memo(function BottomControlDock({
               'linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,0.45) 48%, rgba(0,0,0,1) 100%)',
           }}
         />
+        <div
+          className="absolute inset-0"
+          style={{
+            background: `linear-gradient(to bottom, rgba(${bottomFadeRgb}, 0) 0%, rgba(${bottomFadeRgb}, 0.10) 26%, rgba(${bottomFadeRgb}, 0.40) 56%, rgba(${bottomFadeRgb}, 0.72) 82%, rgba(${bottomFadeRgb}, 0.88) 100%)`,
+          }}
+        />
       </div>
 
       <div
-        data-bottom-dock-wrapper="true"
         dir={strings.dir}
         className="fixed inset-x-0 bottom-0 z-[56] px-1.5 sm:px-2.5 pb-2 sm:pb-2.5 flex items-center justify-center gap-2 pointer-events-none"
       >
         <MotionSurface
           as="nav"
-          data-bottom-dock="true"
           surfaceId="bottom-control-dock"
           open={visible}
           anchorEdge="bottom"
@@ -200,9 +201,11 @@ export const BottomControlDock = memo(function BottomControlDock({
           performanceProfile={performanceProfile}
           aria-label={strings.dock.ariaLabel}
           style={{color: LIQUID_GLASS.textPrimary}}
-          className={`liquid-glass-pill liquid-glass-clear relative max-w-[calc(100vw-12px)] rounded-full border overflow-hidden ${
-            visible ? 'pointer-events-auto' : 'pointer-events-none'
-          }`}
+          className={`apple-optical-dock relative max-w-[calc(100vw-12px)] rounded-full overflow-hidden ${
+            reciteTrackActive && reciteTrackStatus !== 'error'
+              ? 'apple-optical-dock-active'
+              : 'apple-optical-dock-idle'
+          } ${visible ? 'pointer-events-auto' : 'pointer-events-none'}`}
         >
           <LiquidGlassSurface
             performanceProfile={performanceProfile}
@@ -210,6 +213,22 @@ export const BottomControlDock = memo(function BottomControlDock({
             cornerRadius="pill"
             active={visible}
           />
+          {performanceProfile === 'performance' && (
+            <span aria-hidden="true" className="apple-optical-rim-host">
+              <span className="apple-optical-rim-arc apple-optical-rim-arc-a" />
+              <span className="apple-optical-rim-arc apple-optical-rim-arc-b" />
+            </span>
+          )}
+          {performanceProfile === 'performance' && reciteTrackActive && reciteTrackStatus !== 'error' && (
+            <div
+              aria-hidden="true"
+              className="apple-optical-orbs transition-opacity duration-500 opacity-90"
+            >
+              <span className="apple-optical-orb apple-optical-orb-cyan" />
+              <span className="apple-optical-orb apple-optical-orb-magenta" />
+              <span className="apple-optical-orb apple-optical-orb-violet" />
+            </div>
+          )}
           <div className="relative z-10 flex items-center justify-center gap-0.5 sm:gap-1 p-1">
             {dockItems.map((item) => {
               const Icon = item.icon;
@@ -261,7 +280,7 @@ export const BottomControlDock = memo(function BottomControlDock({
                   }}
                   className={`liquid-glass-interactive relative overflow-hidden min-h-[44px] min-w-[48px] sm:min-w-[64px] px-2 sm:px-3 py-1 rounded-full flex flex-col items-center justify-center gap-[3px] whitespace-nowrap shrink-0 ${
                     isTrackError
-                      ? 'bg-red-500/15 border border-red-400/40'
+                      ? 'lg-rim-edge lg-rim-error border'
                       : 'border border-transparent'
                   } ${active ? 'opacity-100' : 'hover:opacity-100 opacity-90'}`}
                 >
@@ -270,7 +289,7 @@ export const BottomControlDock = memo(function BottomControlDock({
                     <motion.span
                       layoutId={isMotionEnabled ? 'dock-sheet-active-pill' : undefined}
                       transition={toFramerSpring('morphSpring')}
-                      className="liquid-glass-pill-active absolute inset-0 rounded-full border pointer-events-none"
+                      className="liquid-glass-pill-active lg-rim-edge lg-rim-edge-active absolute inset-0 rounded-full border pointer-events-none"
                     />
                   )}
                   {/* Independent toggleable active droplet for continuous modes (Recite Track | AutoScroll) */}
@@ -279,7 +298,11 @@ export const BottomControlDock = memo(function BottomControlDock({
                       initial={isMotionEnabled ? {opacity: 0, scale: 0.84} : false}
                       animate={{opacity: 1, scale: 1}}
                       transition={toFramerSpring('morphSpring')}
-                      className="liquid-glass-pill-active absolute inset-0 rounded-full border pointer-events-none"
+                      className={`${
+                        isTrackItem && !isTrackError
+                          ? 'apple-optical-recite-active'
+                          : 'liquid-glass-pill-active lg-rim-edge lg-rim-edge-active'
+                      } absolute inset-0 rounded-full border pointer-events-none`}
                     />
                   )}
 
@@ -322,7 +345,7 @@ export const BottomControlDock = memo(function BottomControlDock({
                     {isTrackHealthy && (
                       <span
                         aria-hidden="true"
-                        className="absolute -top-0.5 -right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-400"
+                        className="absolute -top-0.5 -right-1.5 w-1.5 h-1.5 rounded-full bg-sky-200 shadow-[0_0_6px_rgba(244,114,182,0.85)]"
                       />
                     )}
                     {isTrackError && (

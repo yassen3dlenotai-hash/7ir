@@ -30,12 +30,10 @@ import {LIQUID_GLASS} from '../lib/liquidGlass';
 import {
   PointerVelocityTracker,
   publishScrollProgress,
-  type SheetDetentState,
 } from '../lib/motionEngine';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import type {ReadingPosition} from '../lib/readingPosition';
 import {getSurah, mushafIndex, toArabicIndic, type ProgressBookmark} from '../types/mushaf';
-import {LiquidGlassSurface} from './LiquidGlassSurface';
 import {MotionStaggerGroup, MotionStaggerItem, MotionViewSwitch} from './MotionStagger';
 import {MotionSurface} from './MotionSurface';
 
@@ -340,7 +338,6 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
 }: Props) {
   const scrimRef = useRef<HTMLDivElement | null>(null);
   const [activeTab, setActiveTab] = useState<'bookmarks' | 'khatmah' | 'tasmee'>('bookmarks');
-  const [sheetDetent, setSheetDetent] = useState<SheetDetentState>('compact');
   const prevTabRef = useRef(activeTab);
   const tabDir: 1 | -1 = TAB_ORDER[activeTab] >= TAB_ORDER[prevTabRef.current] ? 1 : -1;
   prevTabRef.current = activeTab;
@@ -356,10 +353,7 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
   const [tasmeeEndInput, setTasmeeEndInput] = useState<string>('');
 
   useEffect(() => {
-    if (!open) {
-      setSheetDetent('compact');
-      return;
-    }
+    if (!open) return;
     if (currentPosition.surahNumber >= 1) {
       setTasmeeSurah(currentPosition.surahNumber);
     }
@@ -422,9 +416,6 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
             preset="panelSpring"
             cornerRadiusPx={28}
             enableDragDismiss={true}
-            enableMultiDetent={true}
-            detent={sheetDetent}
-            onDetentChange={setSheetDetent}
             showDragHandle={true}
             onRequestDismiss={onClose}
             scrimRef={scrimRef}
@@ -434,36 +425,10 @@ export const BookmarksFloatingPanel = memo(function BookmarksFloatingPanel({
             onClick={(e) => e.stopPropagation()}
             style={{
               color: LIQUID_GLASS.textPrimary,
-              height: sheetDetent === 'expanded' ? '84dvh' : undefined,
-              maxHeight: sheetDetent === 'expanded' ? '88dvh' : '68dvh',
+              maxHeight: '68dvh',
             }}
             className="liquid-glass-frosted relative z-10 w-full max-w-lg rounded-[28px] border flex flex-col overflow-hidden"
           >
-            <LiquidGlassSurface
-              performanceProfile={performanceProfile}
-              tier="frosted"
-              cornerRadius={28}
-              active={open}
-            />
-
-            {open && activeTab === 'tasmee' && (
-              performanceProfile === 'performance' ? (
-                <div aria-hidden="true" className="tasmee-mesh-orbs-layer">
-                  <span className="tasmee-mesh-orb tasmee-orb-blue" />
-                  <span className="tasmee-mesh-orb tasmee-orb-violet" />
-                  <span className="tasmee-mesh-orb tasmee-orb-magenta" />
-                  <span className="tasmee-mesh-orb tasmee-orb-pink" />
-                  <span className="tasmee-mesh-orb tasmee-orb-cyan" />
-                  <span className="tasmee-mesh-orb tasmee-orb-lavender" />
-                </div>
-              ) : (
-                <div aria-hidden="true" className="tasmee-mesh-orbs-layer--light">
-                  <span className="tasmee-mesh-orb-light tasmee-mesh-orb-light-1" />
-                  <span className="tasmee-mesh-orb-light tasmee-mesh-orb-light-2" />
-                  <span className="tasmee-mesh-orb-light tasmee-mesh-orb-light-3" />
-                </div>
-              )
-            )}
 
         <div className="relative z-10 px-5 pb-5 pt-1 flex flex-col gap-3.5 min-h-0 flex-1">
           <div

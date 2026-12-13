@@ -48,7 +48,6 @@ const DEFAULT_SETTINGS: ReadingSettings = {
   specularSaturation: 0.35,
   surfaceType: 'squircle',
   draggableLensActive: false,
-  adaptiveZoomMode: false,
 };
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -559,12 +558,6 @@ async function fetchWordIndexClient(pageNum: number): Promise<PageWordIndexEntry
     if (oldest !== undefined) clientWordIndexCache.delete(oldest);
   }
   return words;
-}
-
-export async function fetchRawLettersSvg(page: number): Promise<string> {
-  const safePage = Math.max(1, Math.min(604, Math.floor(page)));
-  const code = String(safePage).padStart(3, '0');
-  return fetchSvgFromAnyEndpoint([`${TAJWEED_LETTER_SVG_BASE}/${code}.svg`], 10000);
 }
 
 async function buildTajweedSvgClientSide(page: number): Promise<string> {
@@ -1313,7 +1306,6 @@ export function loadReadingSettings(): ReadingSettings {
           ? parsed.surfaceType
           : 'squircle',
       draggableLensActive: false,
-      adaptiveZoomMode: Boolean(parsed.adaptiveZoomMode),
     };
     cachedReadingSettings = resolved;
     return resolved;

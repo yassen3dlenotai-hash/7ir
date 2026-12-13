@@ -74,19 +74,21 @@ export function measureUntransformedRect(el: HTMLElement): MotionRect {
   const rect = el.getBoundingClientRect();
   const width = ow > 0 ? ow : Math.max(1, rect.width);
   const height = oh > 0 ? oh : Math.max(1, rect.height);
+  const inlineTransform = el.style.transform;
+  const hasTransform = Boolean(inlineTransform && inlineTransform !== 'none');
 
   // If element is currently transformed via Motion Engine, derive base layout rect via offsetParent
   if (
     ow > 0 &&
     oh > 0 &&
-    (Math.abs(rect.width - ow) > 1.5 || Math.abs(rect.height - oh) > 1.5)
+    (hasTransform || Math.abs(rect.width - ow) > 1.5 || Math.abs(rect.height - oh) > 1.5)
   ) {
     const op = el.offsetParent as HTMLElement | null;
     if (op) {
       const opRect = op.getBoundingClientRect();
       return {
-        left: opRect.left + el.offsetLeft,
-        top: opRect.top + el.offsetTop,
+        left: opRect.left + op.clientLeft + el.offsetLeft,
+        top: opRect.top + op.clientTop + el.offsetTop,
         width,
         height,
       };
@@ -143,15 +145,15 @@ export interface ComputeFlipFrameInput {
   targetRadiusPx?: number;
   /** RTL awareness for gentle horizontal lead */
   dir?: 'rtl' | 'ltr';
-  /** Keep crisp 1:1 scale & opacity during 2D floating sheet repositioning */
-  freeDragMode?: boolean;
+  /** When true (free 2D drag), dragging does not shrink or fade the surface */
+  disableDragFade?: boolean;
 }
 
 /**
  * Computes pure GPU-compositor FLIP + morphing frame linking source anchor
  * geometry and destination panel smoothly without distorting corners or inner content.
  * Uses transform-origin 50% 50% so center-to-center translation lands pixel-exact
- * on the trigger button/ayah at progress=0.
+ * on the trigger button/ayah at progress=0, while preserving gentle spring overshoot.
  */
 export function computeFlipMorphFrame(input: ComputeFlipFrameInput): FlipMorphFrame {
   const p = clamp(input.progress, 0, 1.08);
@@ -160,8 +162,9 @@ export function computeFlipMorphFrame(input: ComputeFlipFrameInput): FlipMorphFr
   const targetRadius = input.targetRadiusPx ?? 28;
   const anchorEdge = input.anchorEdge ?? 'bottom';
   const dir = input.dir ?? 'rtl';
+  const disableDragFade = input.disableDragFade ?? false;
 
-  if (p >= 0.999 && Math.abs(dragY) < 0.25 && Math.abs(dragX) < 0.25) {
+  if (Math.abs(p - 1) < 0.002 && Math.abs(dragY) < 0.25 && Math.abs(dragX) < 0.25) {
     return {
       transform: 'none',
       transformOrigin: '50% 50%',
@@ -176,7 +179,23 @@ export function computeFlipMorphFrame(input: ComputeFlipFrameInput): FlipMorphFr
     };
   }
 
+  if (disableDragFade && Math.abs(p - 1) < 0.002) {
+    return {
+      transform: `translate3d(${dragX.toFixed(2)}px, ${dragY.toFixed(2)}px, 0)`,
+      transformOrigin: '50% 50%',
+      opacity: 1,
+      contentOpacity: 1,
+      contentOffsetY: 0,
+      borderRadiusPx: targetRadius,
+      borderRadiusCss: `${targetRadius}px`,
+      bezelBoost: 0,
+      specularShiftX: clamp((dragX / 120) * 0.45, -1, 1),
+      specularShiftY: clamp((dragY / 140) * 0.45, -1, 1),
+    };
+  }
+
   const u = clamp(1 - p, 0, 1);
+  const overshoot = Math.max(0, p - 1);
   const source = input.sourceRect;
   const target = input.targetRect;
 
@@ -211,33 +230,30 @@ export function computeFlipMorphFrame(input: ComputeFlipFrameInput): FlipMorphFr
   }
 
   const easeCollapse = Math.pow(u, 1.02);
-  const overshootScale = 1;
+  const overshootScale = 1 + Math.min(0.032, overshoot * 0.48);
 
-  // Noticeable physical weight when user drags toward dismiss vs crisp 1:1 translation during 2D floating drag
+  // Noticeable physical weight when user drags toward dismiss vs subtle elastic pull when pulling opposite
   const edgeSignDir = anchorEdge === 'top' ? -1 : 1;
   const signedDrag = dragY * edgeSignDir;
-  const dragCollapseRatio = input.freeDragMode
-    ? 0
-    : clamp(Math.max(0, signedDrag) / 320, 0, 0.42);
+  const dragCollapseRatio = disableDragFade ? 0 : clamp(Math.max(0, signedDrag) / 320, 0, 0.42);
   const dragPullStretch =
-    input.freeDragMode || signedDrag >= 0
-      ? 0
-      : clamp(Math.abs(signedDrag) / 480, 0, 0.03);
+    disableDragFade || signedDrag >= 0 ? 0 : clamp(Math.abs(signedDrag) / 480, 0, 0.03);
 
   const scaleX = clamp(
     lerp(1, sxMin, easeCollapse) * overshootScale * (1 - dragCollapseRatio * 0.24 - dragPullStretch * 0.35),
     0.12,
-    1.04
+    1.045
   );
   const scaleY = clamp(
     lerp(1, syMin, easeCollapse) * overshootScale * (1 - dragCollapseRatio * 0.24 + dragPullStretch),
     0.07,
-    1.04
+    1.045
   );
 
-  // Exact center-to-center alignment at p=0 plus live finger drag offset
+  // Exact center-to-center alignment at p=0 plus subtle spring overshoot and live finger drag offset
+  const overshootLiftY = overshoot > 0 ? -overshoot * (anchorEdge === 'top' ? -8 : 10) : 0;
   const tx = dxTotal * easeCollapse + dragX;
-  const ty = dyTotal * easeCollapse + dragY;
+  const ty = dyTotal * easeCollapse + overshootLiftY + dragY;
 
   // Outer crystal shell appears immediately out of the source button
   const shellIn = clamp(p / 0.1, 0, 1);

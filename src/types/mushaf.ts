@@ -374,7 +374,6 @@ export interface ReadingSettings {
   specularSaturation: number;
   surfaceType: 'squircle' | 'lip' | 'pill' | 'lens' | 'chamfer';
   draggableLensActive: boolean;
-  adaptiveZoomMode: boolean;
 }
 
 export const mushafIndex: MushafIndexData = mushafIndexRaw as MushafIndexData;

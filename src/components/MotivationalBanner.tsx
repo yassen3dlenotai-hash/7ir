@@ -6,7 +6,6 @@ import {IOS_DETENT_SPRING} from '../lib/iosMotion';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import type {ReadingMotivationSummary} from '../lib/readingMotivation';
-import {LiquidGlassSurface} from './LiquidGlassSurface';
 import {MotionSurface} from './MotionSurface';
 
 interface Props {
@@ -50,11 +49,6 @@ export function MotivationalBanner({
             style={{color: LIQUID_GLASS.textPrimary}}
             className="liquid-glass-frosted relative w-full max-w-[440px] rounded-[22px] border overflow-hidden pointer-events-auto"
           >
-            <LiquidGlassSurface
-              performanceProfile={performanceProfile}
-              tier="frosted"
-              cornerRadius={22}
-            />
             <div className="relative z-10 px-3.5 py-2.5 flex items-start gap-2.5">
               <div
                 className="liquid-glass-pill-active w-8 h-8 rounded-full border flex items-center justify-center shrink-0 mt-0.5"

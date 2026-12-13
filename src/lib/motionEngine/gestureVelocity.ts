@@ -79,143 +79,38 @@ export function evaluateDragDismiss(params: {
   };
 }
 
-export type SheetDetentState = 'compact' | 'expanded';
-
-/**
- * Evaluates multi-detent sheet transitions (compact <-> expanded <-> dismiss)
- * from finger drag displacement and release velocity (positive Y = downward).
- */
-export function evaluateSheetDetentSnap(params: {
-  currentDetent: SheetDetentState;
-  offsetPx: number;
-  velocityPxPerMs: number;
-  collapseSpanPx?: number;
-}): 'compact' | 'expanded' | 'dismiss' {
-  const {currentDetent, offsetPx, velocityPxPerMs, collapseSpanPx = 64} = params;
-  const projected = offsetPx + velocityPxPerMs * 130;
-
-  if (currentDetent === 'compact') {
-    if (offsetPx <= 12 && (velocityPxPerMs <= -0.32 || projected <= -44 || offsetPx <= -38)) {
-      return 'expanded';
-    }
-    const dismissEval = evaluateDragDismiss({
-      offsetPx,
-      velocityPxPerMs,
-      dismissDirection: 1,
-      dismissThresholdPx: 108,
-      velocityThresholdPxPerMs: 0.48,
-    });
-    return dismissEval.dismiss ? 'dismiss' : 'compact';
-  }
-
-  // Currently expanded: only a deep downward drag past compact height or fast downward flick dismisses;
-  // a small/moderate downward pull cleanly reverses back to the compact height without closing.
-  const pastCompactPx = offsetPx - Math.max(0, collapseSpanPx);
-  const projectedPastCompactPx = projected - Math.max(0, collapseSpanPx);
-  if (
-    (velocityPxPerMs >= 0.85 && pastCompactPx >= 24) ||
-    pastCompactPx >= 96 ||
-    projectedPastCompactPx >= 118 ||
-    offsetPx >= 165
-  ) {
-    return 'dismiss';
-  }
-  if (velocityPxPerMs >= 0.24 || projected >= 48 || offsetPx >= 36) {
-    return 'compact';
-  }
-  return 'expanded';
-}
-
-export interface SheetGeometryRect {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
-
-export interface ClampedFloatingOffset {
-  x: number;
-  y: number;
-  minX: number;
-  maxX: number;
-  minY: number;
-  maxY: number;
-  /** True when user pulled strongly past bottom clamp toward dismissal */
-  pastDismissBoundary: boolean;
-}
-
-/**
- * Determines whether a sheet should behave as a free-floating 2D draggable window
- * vs a full-width edge-anchored sheet.
- */
-export function isFloatingSheetWidth(
-  sheetWidthPx: number,
-  viewportWidthPx: number
-): boolean {
-  if (viewportWidthPx <= 0 || sheetWidthPx <= 0) return false;
-  return sheetWidthPx < viewportWidthPx * 0.86;
-}
-
-function softOverflowRubberBand(delta: number, maxElasticPx = 28): number {
-  const abs = Math.abs(delta);
-  const sign = delta < 0 ? -1 : 1;
-  return sign * ((abs * maxElasticPx) / (abs + maxElasticPx * 2.4));
-}
-
-/**
- * Pure clamping helper for 2D free-drag floating sheets.
- * Guarantees the settled element always stays inside safe viewport margins
- * (respecting top safe inset and bottom dock zone) while optionally applying
- * soft edge resistance during live pointer dragging.
- */
-export function clampFloatingSheetOffset(params: {
-  baseRect: SheetGeometryRect;
-  rawOffsetX: number;
-  rawOffsetY: number;
+export interface MenuDragClampParams {
+  baseRect: {left: number; top: number; width: number; height: number};
+  dragX: number;
+  dragY: number;
   viewportWidth: number;
   viewportHeight: number;
-  safeMarginX?: number;
-  safeTopPx?: number;
-  safeBottomReservedPx?: number;
-  elasticEdges?: boolean;
-}): ClampedFloatingOffset {
-  const safeX = params.safeMarginX ?? 12;
-  const safeTop = params.safeTopPx ?? 12;
-  const safeBottom = params.safeBottomReservedPx ?? 78;
-  const {baseRect, viewportWidth, viewportHeight} = params;
-
-  const rawMinX = safeX - baseRect.left;
-  const rawMaxX = viewportWidth - safeX - baseRect.width - baseRect.left;
-  const minX = rawMinX <= rawMaxX ? rawMinX : (rawMinX + rawMaxX) * 0.5;
-  const maxX = rawMinX <= rawMaxX ? rawMaxX : (rawMinX + rawMaxX) * 0.5;
-
-  const rawMinY = safeTop - baseRect.top;
-  const rawMaxY = viewportHeight - safeBottom - baseRect.height - baseRect.top;
-  const minY = Math.min(rawMinY, rawMaxY);
-  const maxY = Math.max(rawMinY, rawMaxY);
-
-  let x = params.rawOffsetX;
-  let y = params.rawOffsetY;
-
-  if (params.elasticEdges) {
-    if (x < minX) x = minX + softOverflowRubberBand(x - minX);
-    else if (x > maxX) x = maxX + softOverflowRubberBand(x - maxX);
-
-    if (y < minY) y = minY + softOverflowRubberBand(y - minY);
-    else if (y > maxY) y = maxY + softOverflowRubberBand(y - maxY, 44);
-  } else {
-    x = Math.max(minX, Math.min(maxX, x));
-    y = Math.max(minY, Math.min(maxY, y));
-  }
-
-  return {
-    x,
-    y,
-    minX,
-    maxX,
-    minY,
-    maxY,
-    pastDismissBoundary: params.rawOffsetY - maxY > 56,
-  };
+  edgePaddingPx?: number;
 }
 
+/**
+ * Strictly clamps a 2D menu drag translation (dragX, dragY) relative to its
+ * untransformed base layout rect so no part of the menu can ever leave the screen.
+ */
+export function clampMenuDragOffset(params: MenuDragClampParams): {x: number; y: number} {
+  const pad = Math.max(0, params.edgePaddingPx ?? 8);
+  const {left, top, width, height} = params.baseRect;
+  const vw = Math.max(1, params.viewportWidth);
+  const vh = Math.max(1, params.viewportHeight);
+
+  const minX = pad - left;
+  const maxX = vw - pad - (left + width);
+  const x =
+    minX <= maxX
+      ? Math.max(minX, Math.min(maxX, params.dragX))
+      : (minX + maxX) * 0.5;
+
+  const minY = pad - top;
+  const maxY = vh - pad - (top + height);
+  const y =
+    minY <= maxY
+      ? Math.max(minY, Math.min(maxY, params.dragY))
+      : minY;
+
+  return {x, y};
+}

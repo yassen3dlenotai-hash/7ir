@@ -80,7 +80,7 @@ export function MotionStaggerItem({
           opacity: 1,
           y: 0,
           scale: 1,
-          transition: toFramerSpring('gentleSettle'),
+          transition: toFramerSpring('interactiveSpring'),
         },
         exit: {
           opacity: 0,
@@ -195,12 +195,21 @@ export function MotionViewSwitch({
     <AnimatePresence mode="wait" initial={false}>
       <motion.div
         key={viewKey}
-        initial={{opacity: 0, x: enterX}}
-        animate={{opacity: 1, x: 0}}
-        exit={{opacity: 0, x: -enterX * 0.65}}
-        transition={{
-          duration: MOTION_TIMING.smallPanelMs / 1000,
-          ease: MOTION_EASINGS.smoothEaseOut,
+        initial={{opacity: 0, x: enterX, scale: 0.985}}
+        animate={{
+          opacity: 1,
+          x: 0,
+          scale: 1,
+          transition: toFramerSpring('morphSpring'),
+        }}
+        exit={{
+          opacity: 0,
+          x: -enterX * 0.65,
+          scale: 0.985,
+          transition: {
+            duration: MOTION_TIMING.microMs / 1000,
+            ease: MOTION_EASINGS.smoothEaseIn,
+          },
         }}
         className={className}
       >

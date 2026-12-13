@@ -137,14 +137,9 @@ export function MushafBackdropProvider({
 
   const getOffset = useCallback(() => offsetRef.current, []);
 
-  // Coalesce high-frequency scroll/drag updates strictly to 15 FPS max for lightweight refraction
+  // Coalesce high-frequency scroll/pinch/pan updates smoothly to 1x per rAF (up to 60 FPS)
   const flushLatestOffset = useCallback(() => {
     const latest = offsetRef.current;
-    const last = lastEmittedRef.current;
-    if (Math.abs(latest.x - last.x) < 0.45 && Math.abs(latest.y - last.y) < 0.45) {
-      return;
-    }
-    lastFlushTsRef.current = performance.now();
     lastEmittedRef.current = latest;
     syncCompositorScene();
     emitListeners(latest);
@@ -153,31 +148,18 @@ export function MushafBackdropProvider({
   const setLiveOffset = useCallback(
     (offset: BackdropOffset) => {
       const prev = offsetRef.current;
-      if (Math.abs(prev.x - offset.x) < 0.45 && Math.abs(prev.y - offset.y) < 0.45) {
+      if (Math.abs(prev.x - offset.x) < 0.1 && Math.abs(prev.y - offset.y) < 0.1) {
         return;
       }
       offsetRef.current = offset;
 
-      if (rafIdRef.current !== null || trailingFlushTimerRef.current !== null) return;
-
-      const elapsed = performance.now() - lastFlushTsRef.current;
-      if (elapsed >= REFRACTION_INTERVAL_MS) {
-        rafIdRef.current = requestAnimationFrame(() => {
-          rafIdRef.current = null;
-          flushLatestOffset();
-        });
-      } else {
-        const waitMs = Math.max(8, Math.ceil(REFRACTION_INTERVAL_MS - elapsed));
-        trailingFlushTimerRef.current = window.setTimeout(() => {
-          trailingFlushTimerRef.current = null;
-          rafIdRef.current = requestAnimationFrame(() => {
-            rafIdRef.current = null;
-            flushLatestOffset();
-          });
-        }, waitMs);
-      }
+      if (rafIdRef.current !== null) return;
+      rafIdRef.current = requestAnimationFrame(() => {
+        rafIdRef.current = null;
+        flushLatestOffset();
+      });
     },
-    [flushLatestOffset, REFRACTION_INTERVAL_MS]
+    [flushLatestOffset]
   );
 
   useEffect(() => {
@@ -191,30 +173,41 @@ export function MushafBackdropProvider({
     };
   }, []);
 
-  const setScene = useCallback((nextScene: LiveBackdropScene) => {
-    setSceneState((prev) => {
-      if (
+  const setScene = useCallback(
+    (nextScene: LiveBackdropScene) => {
+      const prev = sceneRef.current;
+      const isSame =
         getThemeRenderKey(prev.theme) === getThemeRenderKey(nextScene.theme) &&
-        Math.abs(prev.viewport.width - nextScene.viewport.width) < 1 &&
-        Math.abs(prev.viewport.height - nextScene.viewport.height) < 1 &&
+        Math.abs(prev.viewport.width - nextScene.viewport.width) < 0.5 &&
+        Math.abs(prev.viewport.height - nextScene.viewport.height) < 0.5 &&
         prev.slots.length === nextScene.slots.length &&
         prev.slots.every((s, idx) => {
           const n = nextScene.slots[idx];
           return (
             s.key === n.key &&
             s.page === n.page &&
-            Math.abs(s.x - n.x) < 0.25 &&
-            Math.abs(s.y - n.y) < 0.25 &&
-            Math.abs(s.width - n.width) < 0.25 &&
-            Math.abs(s.height - n.height) < 0.25
+            Math.abs(s.x - n.x) < 0.15 &&
+            Math.abs(s.y - n.y) < 0.15 &&
+            Math.abs(s.width - n.width) < 0.15 &&
+            Math.abs(s.height - n.height) < 0.15
           );
-        })
-      ) {
-        return prev;
+        });
+
+      if (isSame) return;
+
+      // Update ref synchronously so any immediate setLiveOffset sees the new zoom/slots
+      sceneRef.current = nextScene;
+      setSceneState(nextScene);
+
+      if (enabledRef.current && rafIdRef.current === null) {
+        rafIdRef.current = requestAnimationFrame(() => {
+          rafIdRef.current = null;
+          flushLatestOffset();
+        });
       }
-      return nextScene;
-    });
-  }, []);
+    },
+    [flushLatestOffset]
+  );
 
   useEffect(() => {
     if (!enabled) return;

@@ -22,7 +22,7 @@ import {
 } from '../lib/i18n';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
 import type {PerformanceProfile} from '../lib/performanceProfile';
-import {publishScrollProgress, type SheetDetentState} from '../lib/motionEngine';
+import {publishScrollProgress} from '../lib/motionEngine';
 import {
   MUSHAF_EDITIONS,
   TRUSTED_QURAN_TRANSLATIONS,
@@ -30,7 +30,6 @@ import {
   toArabicIndic,
   type ReadingSettings,
 } from '../types/mushaf';
-import {LiquidGlassSurface} from './LiquidGlassSurface';
 import {
   MotionAccordion,
   MotionStaggerGroup,
@@ -88,7 +87,6 @@ export const FloatingSettingsSheet = memo(function FloatingSettingsSheet({
 
   const [view, setView] = useState<SettingsView>('main');
   const [advExpanded, setAdvExpanded] = useState<AdvancedExpandedRow>('none');
-  const [sheetDetent, setSheetDetent] = useState<SheetDetentState>('compact');
   const scrimRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -96,7 +94,6 @@ export const FloatingSettingsSheet = memo(function FloatingSettingsSheet({
       setView('main');
       setAdvExpanded('none');
       setShowIOSGuide(false);
-      setSheetDetent('compact');
     }
   }, [open]);
 
@@ -141,9 +138,6 @@ export const FloatingSettingsSheet = memo(function FloatingSettingsSheet({
             preset="panelSpring"
             cornerRadiusPx={28}
             enableDragDismiss={true}
-            enableMultiDetent={true}
-            detent={sheetDetent}
-            onDetentChange={setSheetDetent}
             showDragHandle={true}
             onRequestDismiss={onClose}
             scrimRef={scrimRef}
@@ -153,17 +147,10 @@ export const FloatingSettingsSheet = memo(function FloatingSettingsSheet({
             onClick={(e) => e.stopPropagation()}
             style={{
               color: LIQUID_GLASS.textPrimary,
-              height: sheetDetent === 'expanded' ? '84dvh' : undefined,
-              maxHeight: sheetDetent === 'expanded' ? '88dvh' : '68dvh',
+              maxHeight: '68dvh',
             }}
             className="liquid-glass-frosted relative z-10 w-full max-w-lg rounded-[28px] border flex flex-col overflow-hidden"
           >
-            <LiquidGlassSurface
-              performanceProfile={performanceProfile}
-              tier="frosted"
-              cornerRadius={28}
-              active={open}
-            />
 
             {/* Header */}
             <div

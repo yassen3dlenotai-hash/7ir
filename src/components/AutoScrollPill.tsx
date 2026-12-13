@@ -7,7 +7,6 @@ import {getAppStrings, type AppStrings} from '../lib/i18n';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
 import {triggerLivingGlassActionBloom} from '../lib/livingGlassEngine';
 import type {PerformanceProfile} from '../lib/performanceProfile';
-import {LiquidGlassSurface} from './LiquidGlassSurface';
 import {MotionSurface} from './MotionSurface';
 
 export type AutoScrollSpeed = 0.5 | 1 | 2 | 3;
@@ -120,11 +119,6 @@ export function AutoScrollPill({
             style={{color: LIQUID_GLASS.textPrimary}}
             className="liquid-glass-pill pointer-events-auto relative max-w-full rounded-full border overflow-hidden"
           >
-            <LiquidGlassSurface
-              performanceProfile={performanceProfile}
-              tier="pill"
-              cornerRadius="pill"
-            />
 
             <div className="relative z-10 px-1.5 sm:px-2 py-1 sm:py-1.5 flex items-center gap-1 sm:gap-2 min-w-0 max-w-full">
             <motion.button

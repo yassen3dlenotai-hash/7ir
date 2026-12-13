@@ -6,11 +6,10 @@ import {resolveTargetPageForSurahAyah, searchSurahs} from '../lib/bookmarks';
 import {getAppStrings, type AppStrings} from '../lib/i18n';
 import {IOS_TAB_PILL_SPRING} from '../lib/iosMotion';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
-import {publishScrollProgress, type SheetDetentState} from '../lib/motionEngine';
+import {publishScrollProgress} from '../lib/motionEngine';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import type {QuranAyahSearchHit, QuranSearchResponse} from '../lib/quranSearch';
 import {getPageMeta, getSurah, mushafIndex, toArabicIndic} from '../types/mushaf';
-import {LiquidGlassSurface} from './LiquidGlassSurface';
 import {MotionStaggerGroup, MotionStaggerItem, MotionViewSwitch} from './MotionStagger';
 import {MotionSurface} from './MotionSurface';
 
@@ -39,7 +38,6 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
   const {isMotionEnabled} = useMotionEngine();
   const meta = getPageMeta(currentPage);
   const [searchTab, setSearchTab] = useState<'ayahs' | 'surahs'>('ayahs');
-  const [sheetDetent, setSheetDetent] = useState<SheetDetentState>('compact');
   const [ayahTextQuery, setAyahTextQuery] = useState('');
   const [ayahSearchLoading, setAyahSearchLoading] = useState(false);
   const [ayahSearchError, setAyahSearchError] = useState<string | null>(null);
@@ -162,9 +160,6 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
             preset="panelSpring"
             cornerRadiusPx={28}
             enableDragDismiss={true}
-            enableMultiDetent={true}
-            detent={sheetDetent}
-            onDetentChange={setSheetDetent}
             showDragHandle={true}
             onRequestDismiss={onClose}
             scrimRef={scrimRef}
@@ -174,17 +169,10 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
             onClick={(e) => e.stopPropagation()}
             style={{
               color: LIQUID_GLASS.textPrimary,
-              height: sheetDetent === 'expanded' ? '84dvh' : undefined,
-              maxHeight: sheetDetent === 'expanded' ? '88dvh' : '68dvh',
+              maxHeight: '68dvh',
             }}
             className="liquid-glass-frosted relative z-10 w-full max-w-lg rounded-[28px] border flex flex-col overflow-hidden"
           >
-            <LiquidGlassSurface
-              performanceProfile={performanceProfile}
-              tier="frosted"
-              cornerRadius={28}
-              active={open}
-            />
 
         <div className="relative z-10 px-5 pb-5 pt-1 flex flex-col gap-3.5 min-h-0 flex-1">
           <div

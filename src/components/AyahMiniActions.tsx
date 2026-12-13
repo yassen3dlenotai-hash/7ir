@@ -9,7 +9,6 @@ import {getAppStrings, loadAppLanguage, type AppStrings} from '../lib/i18n';
 import {IOS_DETENT_SPRING} from '../lib/iosMotion';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
 import type {PerformanceProfile} from '../lib/performanceProfile';
-import {LiquidGlassSurface} from './LiquidGlassSurface';
 import {MotionSurface} from './MotionSurface';
 
 interface Props {
@@ -89,11 +88,6 @@ export function AyahMiniActions({
         style={{color: LIQUID_GLASS.textPrimary}}
         className="liquid-glass-lens relative rounded-full border p-[3px] inline-flex items-center gap-[2px] overflow-hidden shadow-lg"
       >
-        <LiquidGlassSurface
-          performanceProfile={performanceProfile}
-          tier="button"
-          cornerRadius="pill"
-        />
 
         {actions.map((action, idx) => {
           const Icon = action.icon;

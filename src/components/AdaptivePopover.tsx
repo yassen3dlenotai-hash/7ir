@@ -11,7 +11,6 @@ import {computeAdaptivePopoverPosition} from '../lib/adaptiveOverlay';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
 import {resolveAnchorRect, type AnchorOriginId} from '../lib/motionEngine';
 import type {PerformanceProfile} from '../lib/performanceProfile';
-import {LiquidGlassSurface} from './LiquidGlassSurface';
 import {MotionSurface} from './MotionSurface';
 
 interface Props {
@@ -122,14 +121,8 @@ export function AdaptivePopover({
               dir={dir}
               performanceProfile={performanceProfile}
               style={{color: LIQUID_GLASS.textPrimary}}
-              className="liquid-glass-lens liquid-glass-clear relative w-full rounded-[24px] border overflow-hidden shadow-lg"
+              className="liquid-glass-lens relative w-full rounded-[24px] border overflow-hidden shadow-lg"
             >
-              <LiquidGlassSurface
-                performanceProfile={performanceProfile}
-                tier="lens"
-                cornerRadius={24}
-                active={open}
-              />
               <div className="relative z-10 p-3.5">{children}</div>
             </MotionSurface>
           </div>

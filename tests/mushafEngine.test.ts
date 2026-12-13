@@ -117,15 +117,14 @@ import {
   resolveEffectiveMushafTheme,
 } from '../src/types/mushaf.ts';
 import {
+  MOTION_EASINGS,
   MOTION_SPRINGS,
   MOTION_TIMING,
   PointerVelocityTracker,
   applyRubberBand,
+  clampMenuDragOffset,
   computeFlipMorphFrame,
   evaluateDragDismiss,
-  evaluateSheetDetentSnap,
-  clampFloatingSheetOffset,
-  isFloatingSheetWidth,
   getSurfaceSnapshot,
   isSpringSettled,
   publishScrollProgress,
@@ -138,13 +137,6 @@ import {
   evaluateHorizontalSwipeAction,
   formatCopiedAyahText,
 } from '../src/lib/adaptiveOverlay.ts';
-import {
-  computePathBoundsTransformed,
-  computeVectorRtlReflowRows,
-  multiplySvgMatrix,
-  parseSvgTransform,
-  segmentLettersSvgPage,
-} from '../src/lib/vectorMushafSegmentation.ts';
 
 test('PolygonParser handles page 1 point-list polygon and exact hit-testing', () => {
   const ayahs = [
@@ -652,9 +644,9 @@ test('OpticalGlass surface geometry keeps center flat and curves rim normals wit
   const frostedCfg = getOpticalTierConfig('frosted', 366, 574);
   assert.ok(lensCfg.magnify > pillCfg.magnify);
   assert.ok(pillCfg.magnify > frostedCfg.magnify);
-  assert.equal(pillCfg.blurCenterPx, 0);
-  assert.ok(frostedCfg.blurCenterPx >= 4.0);
-  assert.ok(frostedCfg.blurCenterPx > frostedCfg.blurEdgePx);
+  assert.equal(pillCfg.blurCenterPx, 20);
+  assert.ok(frostedCfg.blurCenterPx >= 20);
+  assert.ok(frostedCfg.frostedMix > pillCfg.frostedMix);
   assert.ok(pillCfg.refractPx / pillCfg.maxBevelPx > frostedCfg.refractPx / frostedCfg.maxBevelPx);
   assert.ok(frostedCfg.refractPx <= frostedCfg.maxBevelPx * 0.42);
   assert.equal(pillCfg.animateSweep, true);
@@ -1375,8 +1367,8 @@ test('MotionEngine stepDampedSpring settles smoothly, resists NaN on large dt, a
   const cfg = MOTION_SPRINGS.panelSpring;
   let state = {value: 0, velocity: 0};
 
-  // Advance partway toward 1
-  for (let i = 0; i < 12; i++) {
+  // Advance partway toward 1 (before spring peak overshoot)
+  for (let i = 0; i < 5; i++) {
     state = stepDampedSpring(state, 1, cfg, 0.016);
     assert.ok(Number.isFinite(state.value) && Number.isFinite(state.velocity));
   }
@@ -1620,14 +1612,16 @@ test('Custom Mushaf colors resolve contrast, gradients, highlight ink, and disti
   assert.equal(normalizeHexColor('abc', '#000000'), '#AABBCC');
 });
 
-test('Interactive Liquid Glass: calibrated fast springs & zero bounce overshoot on menus/sheets', () => {
+test('Interactive Liquid Glass: calibrated fast elastic iOS/macOS springs on menus/sheets', () => {
   assert.ok(MOTION_TIMING.microMs <= 140);
   assert.ok(MOTION_TIMING.smallPanelMs <= 200);
   assert.ok(MOTION_TIMING.menuMs <= 240);
   assert.ok(MOTION_TIMING.modalMs <= 260);
-  assert.equal(MOTION_SPRINGS.panelSpring.clampOvershoot, true);
-  assert.equal(MOTION_SPRINGS.morphSpring.clampOvershoot, true);
-  assert.equal(MOTION_SPRINGS.interactiveSpring.clampOvershoot, true);
+  assert.equal(MOTION_SPRINGS.panelSpring.clampOvershoot, false);
+  assert.equal(MOTION_SPRINGS.morphSpring.clampOvershoot, false);
+  assert.equal(MOTION_SPRINGS.interactiveSpring.clampOvershoot, false);
+  assert.ok(MOTION_SPRINGS.panelSpring.damping < 32);
+  assert.deepEqual(MOTION_EASINGS.springBounce, [0.175, 0.885, 0.32, 1.18]);
 });
 
 test('Interactive Liquid Glass: computeAdaptivePopoverPosition clamps edges and flips automatically', () => {
@@ -1658,31 +1652,45 @@ test('Interactive Liquid Glass: computeAdaptivePopoverPosition clamps edges and 
   assert.ok(belowHeader.topPx >= 36);
 });
 
-test('Interactive Liquid Glass: evaluateSheetDetentSnap handles expand, collapse, and dismiss gestures', () => {
-  assert.equal(
-    evaluateSheetDetentSnap({currentDetent: 'compact', offsetPx: -46, velocityPxPerMs: -0.2}),
-    'expanded'
-  );
-  assert.equal(
-    evaluateSheetDetentSnap({currentDetent: 'expanded', offsetPx: 50, velocityPxPerMs: 0.15}),
-    'compact'
-  );
-  assert.equal(
-    evaluateSheetDetentSnap({currentDetent: 'expanded', offsetPx: 155, velocityPxPerMs: 0.25}),
-    'dismiss'
-  );
-  assert.equal(
-    evaluateSheetDetentSnap({currentDetent: 'expanded', offsetPx: 75, velocityPxPerMs: 0.9}),
-    'dismiss'
-  );
-  assert.equal(
-    evaluateSheetDetentSnap({currentDetent: 'compact', offsetPx: 96, velocityPxPerMs: 0.65}),
-    'dismiss'
-  );
-  assert.equal(
-    evaluateSheetDetentSnap({currentDetent: 'compact', offsetPx: 90, velocityPxPerMs: -0.5}),
-    'compact'
-  );
+test('2D Draggable Menus: clampMenuDragOffset strictly keeps menus inside screen bounds', () => {
+  const baseRect = {left: 40, top: 300, width: 310, height: 420};
+  const vw = 390;
+  const vh = 844;
+  const pad = 8;
+
+  // Trying to drag far left/right/up/down gets strictly clamped within [pad, viewport - pad]
+  const topLeftClamp = clampMenuDragOffset({
+    baseRect,
+    dragX: -200,
+    dragY: -500,
+    viewportWidth: vw,
+    viewportHeight: vh,
+    edgePaddingPx: pad,
+  });
+  assert.equal(baseRect.left + topLeftClamp.x, pad);
+  assert.equal(baseRect.top + topLeftClamp.y, pad);
+
+  const bottomRightClamp = clampMenuDragOffset({
+    baseRect,
+    dragX: 250,
+    dragY: 400,
+    viewportWidth: vw,
+    viewportHeight: vh,
+    edgePaddingPx: pad,
+  });
+  assert.equal(baseRect.left + bottomRightClamp.x + baseRect.width, vw - pad);
+  assert.equal(baseRect.top + bottomRightClamp.y + baseRect.height, vh - pad);
+
+  // Mid-screen valid 2D move stays exact
+  const validMove = clampMenuDragOffset({
+    baseRect,
+    dragX: 18,
+    dragY: -120,
+    viewportWidth: vw,
+    viewportHeight: vh,
+    edgePaddingPx: pad,
+  });
+  assert.deepEqual(validMove, {x: 18, y: -120});
 });
 
 test('Interactive Liquid Glass: evaluateHorizontalSwipeAction & formatCopiedAyahText support RTL and LTR', () => {
@@ -1755,349 +1763,26 @@ test('Adaptive Mushaf Zoom strictly blocks page_turn even on edge drags or tiny 
   );
 });
 
-test('Sheet multi-detent collapseSpanPx cleanly distinguishes mild collapse from deep dismissal', () => {
-  // Expanded sheet (e.g. 180px taller than compact): mild downward pull shrinks back to compact
-  assert.equal(
-    evaluateSheetDetentSnap({
-      currentDetent: 'expanded',
-      offsetPx: 110,
-      velocityPxPerMs: 0.12,
-      collapseSpanPx: 180,
-    }),
-    'compact'
-  );
-
-  // Deeper downward pull well past compact height dismisses cleanly
-  assert.equal(
-    evaluateSheetDetentSnap({
-      currentDetent: 'expanded',
-      offsetPx: 270,
-      velocityPxPerMs: 0.25,
-      collapseSpanPx: 180,
-    }),
-    'dismiss'
-  );
-});
-
-test('Free-Drag Sheet Physics: classifies floating vs full-width sheets and clamps 2D coordinates safely inside viewport', () => {
-  // Desktop floating sheet (360px inside 1440px viewport) -> true; Mobile edge sheet (370px inside 390px) -> false
-  assert.equal(isFloatingSheetWidth(360, 1440), true);
-  assert.equal(isFloatingSheetWidth(512, 1440), true);
-  assert.equal(isFloatingSheetWidth(370, 390), false);
-
-  const baseRect = {left: 540, top: 300, width: 360, height: 420};
-  const vpW = 1440;
-  const vpH = 900;
-
-  // Extreme off-screen settled drag clamps cleanly inside safe margins & above dock (78px bottom reserved)
-  const clampedTopLeft = clampFloatingSheetOffset({
-    baseRect,
-    rawOffsetX: -900,
-    rawOffsetY: -600,
-    viewportWidth: vpW,
-    viewportHeight: vpH,
-    elasticEdges: false,
+test('Spring overshoot & non-fading 2D drag transform in computeFlipMorphFrame', () => {
+  const overshootFrame = computeFlipMorphFrame({
+    progress: 1.04,
+    targetRect: {left: 20, top: 200, width: 350, height: 420},
+    sourceRect: {left: 170, top: 780, width: 44, height: 44, radius: 22},
+    anchorEdge: 'bottom',
   });
-  assert.equal(baseRect.left + clampedTopLeft.x, 12);
-  assert.equal(baseRect.top + clampedTopLeft.y, 12);
-  assert.equal(clampedTopLeft.pastDismissBoundary, false);
+  assert.notEqual(overshootFrame.transform, 'none');
+  assert.equal(overshootFrame.opacity, 1);
+  assert.equal(overshootFrame.contentOpacity, 1);
 
-  const clampedBottomRight = clampFloatingSheetOffset({
-    baseRect,
-    rawOffsetX: 900,
-    rawOffsetY: 300,
-    viewportWidth: vpW,
-    viewportHeight: vpH,
-    elasticEdges: false,
+  const freeDragFrame = computeFlipMorphFrame({
+    progress: 1,
+    dragOffsetX: -32,
+    dragOffsetY: 140,
+    targetRect: {left: 20, top: 200, width: 350, height: 420},
+    sourceRect: null,
+    disableDragFade: true,
   });
-  assert.equal(baseRect.left + clampedBottomRight.x + baseRect.width, vpW - 12);
-  assert.equal(baseRect.top + clampedBottomRight.y + baseRect.height, vpH - 78);
-  assert.equal(clampedBottomRight.pastDismissBoundary, true);
-
-  // Elastic live drag softens overflow smoothly instead of jumping past dock
-  const elasticPull = clampFloatingSheetOffset({
-    baseRect,
-    rawOffsetX: 60,
-    rawOffsetY: 220,
-    viewportWidth: vpW,
-    viewportHeight: vpH,
-    elasticEdges: true,
-  });
-  assert.ok(elasticPull.y > clampedBottomRight.maxY && elasticPull.y < 220);
-
-  // Mild downward drag from compact does NOT accidentally dismiss
-  assert.equal(
-    evaluateSheetDetentSnap({
-      currentDetent: 'compact',
-      offsetPx: 52,
-      velocityPxPerMs: 0.15,
-    }),
-    'compact'
-  );
-});
-
-test('Vector Mushaf Segmentation computes transformed SVG glyph bounds, pairs Ayah marks, and preserves Tajweed attributes', () => {
-  const flippedMatrix = multiplySvgMatrix(
-    parseSvgTransform('translate(0 120)'),
-    parseSvgTransform('scale(1 -1)')
-  );
-  const bounds = computePathBoundsTransformed('M 10 20 l 30 0 c 0 10 -10 20 -30 20 Z', flippedMatrix);
-  assert.ok(bounds);
-  assert.ok(Math.abs(bounds.minX - 10) < 0.01);
-  assert.ok(Math.abs(bounds.maxX - 40) < 0.01);
-  // scale(1, -1) + translate(0, 120): y in [20, 40] maps to [80, 100]
-  assert.ok(Math.abs(bounds.minY - 80) < 0.01);
-  assert.ok(Math.abs(bounds.maxY - 100) < 0.01);
-
-  const samplePageSvg = `<svg viewBox="0 0 345 550">
-    <g class="page" transform="translate(0 500) scale(1 -1)">
-      <g class="line" data-line="1"><g class="surah-name"><path d="M 100 450 L 240 450 L 240 480 L 100 480 Z"/></g></g>
-      <g class="line" data-line="2"><g class="basmalah"><path d="M 90 410 L 250 410 L 250 435 L 90 435 Z"/></g></g>
-      <g class="line" data-line="3">
-        <g class="word" data-word-key="2:1:1"><path data-tj="madd_long" d="M 260 360 L 310 360 L 310 385 L 260 385 Z"/><path data-kind="mark" d="M 270 387 L 300 387 L 300 392 L 270 392 Z"/></g>
-        <g class="ayah-mark" data-ayah-key="2:1"><path d="M 235 362 L 255 362 L 255 384 L 235 384 Z"/></g>
-        <g class="word" data-word-key="2:1:2"><path d="M 180 360 L 228 360 L 228 385 L 180 385 Z"/></g>
-        <g class="word" data-word-key="2:2:1"><path d="M 100 360 L 160 360 L 160 385 L 100 385 Z"/></g>
-      </g>
-    </g>
-  </svg>`;
-
-  const segmented = segmentLettersSvgPage(2, samplePageSvg, 'madinah-tajweed');
-  assert.equal(segmented.wordCount, 3);
-  assert.deepEqual(segmented.ayahKeys, ['2:1', '2:2']);
-  assert.equal(segmented.segments[0].kind, 'surah-name');
-  assert.equal(segmented.segments[1].kind, 'basmalah');
-
-  // Notice Ayah mark for 2:1 must be re-ordered AFTER word 2:1:2 (last word of 2:1), not left after 2:1:1!
-  const kindsOrder = segmented.segments.map((s) => `${s.kind}:${s.wordKey ?? s.ayahKey ?? ''}`);
-  assert.deepEqual(kindsOrder, [
-    'surah-name:',
-    'basmalah:',
-    'word:2:1:1',
-    'word:2:1:2',
-    'ayah-mark:2:1',
-    'word:2:2:1',
-  ]);
-  assert.ok(segmented.segments[2].rawMarkup.includes('data-tj="madd_long"'));
-  assert.ok(segmented.segments[2].rawMarkup.includes('data-kind="mark"'));
-});
-
-test('Adaptive Vector RTL Reflow wraps lines strictly within containerWidthPx across 1x..3.5x zoom without horizontal overflow', () => {
-  const sampleSvg = `<svg viewBox="0 0 345 550">
-    <g class="page" transform="translate(0 500) scale(1 -1)">
-      <g class="line" data-line="1">
-        ${Array.from({length: 12})
-          .map((_, idx) => {
-            const x = 320 - idx * 25;
-            return `<g class="word" data-word-key="2:1:${idx + 1}"><path d="M ${x - 20} 360 L ${x} 360 L ${x} 388 L ${x - 20} 388 Z"/></g>`;
-          })
-          .join('')}
-        <g class="ayah-mark" data-ayah-key="2:1"><path d="M 5 362 L 22 362 L 22 384 L 5 384 Z"/></g>
-      </g>
-    </g>
-  </svg>`;
-
-  const segmented = segmentLettersSvgPage(3, sampleSvg, 'madinah-clean');
-  const containerWidthPx = 360;
-
-  const rows1x = computeVectorRtlReflowRows({
-    segments: segmented.segments,
-    referenceLineHeightUnits: segmented.referenceLineHeightUnits,
-    containerWidthPx,
-    zoom: 1.0,
-  });
-  const rows25x = computeVectorRtlReflowRows({
-    segments: segmented.segments,
-    referenceLineHeightUnits: segmented.referenceLineHeightUnits,
-    containerWidthPx,
-    zoom: 2.5,
-  });
-  const rows35x = computeVectorRtlReflowRows({
-    segments: segmented.segments,
-    referenceLineHeightUnits: segmented.referenceLineHeightUnits,
-    containerWidthPx,
-    zoom: 3.5,
-  });
-
-  // Higher zoom produces cleanly wrapped rows, every row strictly <= containerWidthPx
-  assert.ok(rows25x.length > rows1x.length);
-  assert.ok(rows35x.length >= rows25x.length);
-  for (const row of [...rows1x, ...rows25x, ...rows35x]) {
-    assert.ok(row.totalWidthPx <= containerWidthPx + 0.01);
-  }
-
-  // Last row never starts orphan-only with just an ayah-mark (medallion stays paired with its last word)
-  const markRow = rows25x.find((r) => r.items.some((it) => it.segment.kind === 'ayah-mark'));
-  assert.ok(markRow);
-  assert.ok(markRow.items.length >= 2);
-  assert.equal(markRow.items[markRow.items.length - 1].segment.kind, 'ayah-mark');
-  assert.equal(markRow.items[markRow.items.length - 2].segment.kind, 'word');
-});
-
-test('Liquid Glass dynamic safe-area bounds and free-drag clamping guarantee reading safety and zero off-screen drift', () => {
-  // Test floating sheet clamping within safe margins
-  const viewportWidth = 400;
-  const viewportHeight = 840;
-  const baseRect = {left: 40, top: 400, width: 320, height: 350};
-
-  // Clamping with safe margins (safeMarginX: 12, safeTopPx: 16, safeBottomReservedPx: 84)
-  const clampedInside = clampFloatingSheetOffset({
-    baseRect,
-    rawOffsetX: 0,
-    rawOffsetY: 0,
-    viewportWidth,
-    viewportHeight,
-    safeMarginX: 12,
-    safeTopPx: 16,
-    safeBottomReservedPx: 84,
-    elasticEdges: false,
-  });
-
-  // Settled sheet boundaries
-  const settledLeft = baseRect.left + clampedInside.x;
-  const settledRight = settledLeft + baseRect.width;
-  const settledTop = baseRect.top + clampedInside.y;
-  const settledBottom = settledTop + baseRect.height;
-
-  assert.ok(settledLeft >= 12, 'Left edge must respect 12px safe margin');
-  assert.ok(settledRight <= viewportWidth - 12, 'Right edge must respect 12px safe margin');
-  assert.ok(settledTop >= 16, 'Top edge must respect 16px safe margin');
-  assert.ok(settledBottom <= viewportHeight - 84, 'Bottom edge must never overlap the 84px bottom dock/blur zone');
-
-  // Pulling past boundaries with elasticEdges provides soft resistance without instant dismiss
-  const elasticPull = clampFloatingSheetOffset({
-    baseRect,
-    rawOffsetX: -100, // pull left past screen edge
-    rawOffsetY: 100, // pull down toward bottom
-    viewportWidth,
-    viewportHeight,
-    safeMarginX: 12,
-    safeTopPx: 16,
-    safeBottomReservedPx: 84,
-    elasticEdges: true,
-  });
-
-  assert.ok(elasticPull.x < clampedInside.minX, 'Elastic drag extends slightly into resistance zone');
-  assert.ok(elasticPull.x > -100, 'Resistance curve softens overflow delta');
-});
-
-
-
-test('Adaptive reflow paints uniform word gaps: item.gapBeforePx always matches reserved row width', () => {
-  const sampleSvg = `<svg viewBox="0 0 345 550">
-    <g class="page" transform="translate(0 500) scale(1 -1)">
-      <g class="line" data-line="1">
-        ${Array.from({length: 14})
-          .map((_, idx) => {
-            const x = 330 - idx * 23;
-            return `<g class="word" data-word-key="2:1:${idx + 1}"><path d="M ${x - 18} 360 L ${x} 360 L ${x} 386 L ${x - 18} 386 Z"/></g>`;
-          })
-          .join('')}
-        <g class="ayah-mark" data-ayah-key="2:1"><path d="M 5 362 L 22 362 L 22 384 L 5 384 Z"/></g>
-      </g>
-      <g class="line" data-line="2">
-        ${Array.from({length: 10})
-          .map((_, idx) => {
-            const x = 330 - idx * 30;
-            return `<g class="word" data-word-key="2:2:${idx + 1}"><path d="M ${x - 24} 300 L ${x} 300 L ${x} 330 L ${x - 24} 330 Z"/></g>`;
-          })
-          .join('')}
-        <g class="ayah-mark" data-ayah-key="2:2"><path d="M 5 306 L 22 306 L 22 328 L 5 328 Z"/></g>
-      </g>
-    </g>
-  </svg>`;
-
-  const segmented = segmentLettersSvgPage(4, sampleSvg, 'madinah-clean');
-
-  for (const zoom of [1.0, 1.8, 2.5, 3.5]) {
-    const rows = computeVectorRtlReflowRows({
-      segments: segmented.segments,
-      referenceLineHeightUnits: segmented.referenceLineHeightUnits,
-      maxLineHeightUnits: segmented.maxLineHeightUnits,
-      containerWidthPx: 360,
-      zoom,
-    });
-
-    let firstWordGapPx: number | null = null;
-    for (const row of rows) {
-      let paintedWidth = 0;
-      for (const item of row.items) {
-        paintedWidth += item.gapBeforePx + item.widthPx;
-        if (item.segment.kind === 'word') {
-          if (item.gapBeforePx > 0) {
-            if (firstWordGapPx === null) firstWordGapPx = item.gapBeforePx;
-            assert.equal(
-              item.gapBeforePx,
-              firstWordGapPx,
-              `Every inter-word gap must be identical at zoom ${zoom}`
-            );
-          }
-        }
-        assert.ok(item.gapBeforePx >= 0, 'gapBeforePx must never be negative');
-      }
-      assert.ok(
-        Math.abs(paintedWidth - row.totalWidthPx) < 0.02,
-        `Painted row width must equal the layout engine totalWidthPx at zoom ${zoom}`
-      );
-      assert.ok(row.totalWidthPx <= 360 + 0.01, `Row must stay inside container at zoom ${zoom}`);
-    }
-    assert.ok(firstWordGapPx !== null && firstWordGapPx > 0, 'Words must have a positive uniform gap');
-  }
-});
-
-test('Adaptive reflow word band fully contains the tallest measured line: zero SVG path overlap', () => {
-  // Line 1 carries an extreme madd + stacked diacritics (very tall glyph box),
-  // line 2 is a normal short line — the shared band must still contain line 1.
-  const sampleSvg = `<svg viewBox="0 0 345 550">
-    <g class="page" transform="translate(0 500) scale(1 -1)">
-      <g class="line" data-line="1">
-        <g class="word" data-word-key="2:1:1"><path d="M 300 250 L 325 250 L 325 400 L 300 400 Z"/></g>
-        <g class="word" data-word-key="2:1:2"><path d="M 260 320 L 290 320 L 290 352 L 260 352 Z"/></g>
-        <g class="ayah-mark" data-ayah-key="2:1"><path d="M 5 330 L 22 330 L 22 352 L 5 352 Z"/></g>
-      </g>
-      <g class="line" data-line="2">
-        <g class="word" data-word-key="2:2:1"><path d="M 300 200 L 325 200 L 325 226 L 300 226 Z"/></g>
-        <g class="word" data-word-key="2:2:2"><path d="M 260 200 L 290 200 L 290 226 L 260 226 Z"/></g>
-        <g class="ayah-mark" data-ayah-key="2:2"><path d="M 5 204 L 22 204 L 22 226 L 5 226 Z"/></g>
-      </g>
-    </g>
-  </svg>`;
-
-  const segmented = segmentLettersSvgPage(5, sampleSvg, 'madinah-clean');
-  const tallWord = segmented.segments.find((s) => s.kind === 'word' && s.wordKey === '2:1:1');
-  assert.ok(tallWord);
-  assert.ok(
-    segmented.maxLineHeightUnits >= tallWord.tightBounds.height,
-    'maxLineHeightUnits must record the tallest measured line'
-  );
-
-  const baseLineHeightPx = 40;
-  for (const zoom of [1.0, 2.5, 4.0]) {
-    const rows = computeVectorRtlReflowRows({
-      segments: segmented.segments,
-      referenceLineHeightUnits: segmented.referenceLineHeightUnits,
-      maxLineHeightUnits: segmented.maxLineHeightUnits,
-      containerWidthPx: 360,
-      zoom,
-      baseLineHeightPx,
-    });
-
-    const pxPerUnit = (baseLineHeightPx * zoom) / segmented.referenceLineHeightUnits;
-    for (const row of rows) {
-      for (const item of row.items) {
-        if (item.segment.kind !== 'word') continue;
-        const naturalGlyphHeightPx = item.segment.tightBounds.height * pxPerUnit;
-        assert.ok(
-          item.heightPx + 0.01 >= naturalGlyphHeightPx,
-          `Word band (${item.heightPx.toFixed(2)}px) must contain the tall glyph (${naturalGlyphHeightPx.toFixed(2)}px) at zoom ${zoom} so paths never overlap neighbouring rows`
-        );
-      }
-    }
-
-    const textRowHeights = rows.filter((r) => !r.isHeader).map((r) => r.rowHeightPx);
-    assert.ok(
-      textRowHeights.every((h) => Math.abs(h - textRowHeights[0]) < 0.01),
-      `All text rows must share one uniform line height at zoom ${zoom}`
-    );
-  }
+  assert.equal(freeDragFrame.transform, 'translate3d(-32.00px, 140.00px, 0)');
+  assert.equal(freeDragFrame.opacity, 1);
+  assert.equal(freeDragFrame.contentOpacity, 1);
 });

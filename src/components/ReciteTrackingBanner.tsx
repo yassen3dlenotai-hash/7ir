@@ -7,7 +7,6 @@ import type {PerformanceProfile} from '../lib/performanceProfile';
 import type {TrackerConnectionStatus} from '../lib/recitationAudioStreamer';
 import {getReciteProgress, subscribeReciteProgress} from '../lib/reciteStatusStore';
 import {toArabicIndic} from '../types/mushaf';
-import {LiquidGlassSurface} from './LiquidGlassSurface';
 import {MotionSurface} from './MotionSurface';
 
 interface Props {
@@ -83,12 +82,6 @@ export const ReciteTrackingBanner = memo(function ReciteTrackingBanner({
             style={{color: LIQUID_GLASS.textPrimary}}
             className="liquid-glass-lens relative rounded-full border overflow-hidden max-w-full"
           >
-            <LiquidGlassSurface
-              performanceProfile={performanceProfile}
-              tier="lens"
-              cornerRadius="pill"
-              active={Boolean(bookmarkToast)}
-            />
             <div className="relative z-10 px-4 py-2 flex items-center gap-2 text-xs font-semibold">
               <CheckCircle2
                 className="w-4 h-4 shrink-0"
@@ -118,12 +111,6 @@ export const ReciteTrackingBanner = memo(function ReciteTrackingBanner({
             style={{color: LIQUID_GLASS.textPrimary}}
             className="liquid-glass-lens relative rounded-full border overflow-hidden max-w-[min(92vw,340px)]"
           >
-            <LiquidGlassSurface
-              performanceProfile={performanceProfile}
-              tier="lens"
-              cornerRadius="pill"
-              active={showLoadingIsland}
-            />
             <div className="relative z-10 px-4 py-2 flex items-center gap-2.5 text-xs font-semibold">
               <Loader2
                 className={`w-4 h-4 shrink-0 ${

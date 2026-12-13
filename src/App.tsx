@@ -9,13 +9,11 @@ import {
   useState,
 } from 'react';
 import {IOS_SCRIM_TRANSITION} from './lib/iosMotion';
-import {AdaptiveMushafZoomStage} from './components/AdaptiveMushafZoomStage';
 import {AutoScrollPill, type AutoScrollSpeed} from './components/AutoScrollPill';
 import {BookmarksFloatingPanel} from './components/BookmarksFloatingPanel';
 import {BottomControlDock, type DockAction} from './components/BottomControlDock';
 import {ContinuousMushafStage} from './components/ContinuousMushafStage';
 import {FloatingSettingsSheet} from './components/FloatingSettingsSheet';
-import {LiquidGlassSurface} from './components/LiquidGlassSurface';
 import {MotionSurface} from './components/MotionSurface';
 import {MotivationalBanner} from './components/MotivationalBanner';
 import {MushafSvgStage} from './components/MushafSvgStage';
@@ -25,6 +23,7 @@ import {QuranSearchPanel} from './components/QuranSearchPanel';
 import {QuickSettingsPopover} from './components/QuickSettingsPopover';
 import {ReadingProgressPopover} from './components/ReadingProgressPopover';
 import {ReciteTrackingBanner} from './components/ReciteTrackingBanner';
+import {ReciteAuroraBackdrop} from './components/ReciteAuroraBackdrop';
 import {TafsirFloatingCard} from './components/TafsirFloatingCard';
 import {MotionEngineProvider} from './contexts/MotionEngineContext';
 import {MushafBackdropProvider} from './contexts/MushafBackdropContext';
@@ -406,7 +405,7 @@ export default function App() {
     [baseTheme, settings.focusedNightMode]
   );
   const isVerticalMode = settings.displayMode === 'vertical';
-  const isContinuousStage = !settings.adaptiveZoomMode && (isVerticalMode || autoScrollActive);
+  const isContinuousStage = isVerticalMode || autoScrollActive;
   const isContinuousStageRef = useRef<boolean>(isContinuousStage);
   isContinuousStageRef.current = isContinuousStage;
   const khatmahStatus = khatmahPlan ? computeKhatmahStatus(khatmahPlan) : null;
@@ -416,12 +415,6 @@ export default function App() {
 
   const updateSettings = useCallback(
     (patch: Partial<ReadingSettings>) => {
-      if (patch.adaptiveZoomMode) {
-        setAutoScrollRunning(false);
-        setAutoScrollActive(false);
-        setContextMenuAyah(null);
-        setContinuousContextMenu(null);
-      }
       if (patch.displayMode && patch.displayMode !== settings.displayMode) {
         const pos = readingPositionRef.current;
         if (patch.displayMode === 'vertical') {
@@ -462,6 +455,30 @@ export default function App() {
     },
     [settings.displayMode, settings.mushafEdition]
   );
+
+  const zoomSaveTimerRef = useRef<number | null>(null);
+  const handleContinuousZoomChange = useCallback((nextZoom: number) => {
+    setSettings((prev) => {
+      if (Math.abs(prev.zoom - nextZoom) < 0.001) return prev;
+      const next = {...prev, zoom: nextZoom};
+      if (zoomSaveTimerRef.current !== null) {
+        window.clearTimeout(zoomSaveTimerRef.current);
+      }
+      zoomSaveTimerRef.current = window.setTimeout(() => {
+        saveReadingSettings(next);
+        zoomSaveTimerRef.current = null;
+      }, 150);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (zoomSaveTimerRef.current !== null) {
+        window.clearTimeout(zoomSaveTimerRef.current);
+      }
+    };
+  }, []);
 
   const showToast = useCallback((message: string, durationMs = 2400) => {
     if (toastTimerRef.current !== null) {
@@ -846,7 +863,7 @@ export default function App() {
         setContinuousHighlight(null);
         return;
       }
-      if (isContinuousStage || settings.adaptiveZoomMode) return;
+      if (isContinuousStage) return;
       if (
         settingsSheetOpen ||
         quickSettingsOpen ||
@@ -879,7 +896,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     isContinuousStage,
-    settings.adaptiveZoomMode,
     settingsSheetOpen,
     quickSettingsOpen,
     readingProgressPopoverOpen,
@@ -1639,11 +1655,10 @@ export default function App() {
           if (!reciteTrackActiveRef.current) return;
           pushLivingGlassAudioLevel(lvl * 100);
           const now = performance.now();
-          const quantized = Math.round(lvl * 12) / 12;
           const prev = lastAudioUiEmitRef.current;
-          if (now - prev.atMs >= 110 && Math.abs(quantized - prev.value) >= 0.04) {
-            lastAudioUiEmitRef.current = {atMs: now, value: quantized};
-            setReciteAudioLevel(quantized);
+          if (now - prev.atMs >= 24 && Math.abs(lvl - prev.value) >= 0.015) {
+            lastAudioUiEmitRef.current = {atMs: now, value: lvl};
+            setReciteAudioLevel(lvl);
           }
         },
         onTranscript: (msg) => {
@@ -2380,8 +2395,6 @@ export default function App() {
     (readingMotivation.status === 'not_started' ||
       readingMotivation.status === 'in_progress_paused');
   const isRtlUi = strings.dir === 'rtl';
-  // Follow Recitation (متابعة تلاوة) flag: drives the exclusive Aurora/Mesh background
-  const isFollowRecitationActive = Boolean(tasmeeSession?.active);
   const fmtUiNum = (n: number) => (isRtlUi ? toArabicIndic(n) : String(n));
 
   return (
@@ -2396,22 +2409,13 @@ export default function App() {
       }}
       className="relative w-screen h-[100dvh] overflow-hidden select-none transition-colors duration-200"
     >
-      {/* Follow Recitation exclusive Aurora/Mesh background (deep violet / electric blue / cyan / soft pink).
-          Rendered ONLY while متابعة تلاوة is active — never in normal reading mode or settings. */}
-      {isFollowRecitationActive && (
-        <div
-          aria-hidden="true"
-          className={`tasmee-aurora-layer ${
-            performanceProfile === 'light' ? 'tasmee-aurora-layer--light' : ''
-          }`}
-        >
-          <span className="tasmee-aurora-blob tasmee-aurora-blob-violet" />
-          <span className="tasmee-aurora-blob tasmee-aurora-blob-blue" />
-          <span className="tasmee-aurora-blob tasmee-aurora-blob-cyan" />
-          <span className="tasmee-aurora-blob tasmee-aurora-blob-pink" />
-          <span className="tasmee-aurora-blob tasmee-aurora-blob-indigo" />
-        </div>
-      )}
+      {/* Voice-reactive Aurora Mesh gradient exclusively for Follow Recitation */}
+      <ReciteAuroraBackdrop
+        active={reciteTrackActive}
+        performanceProfile={performanceProfile}
+        isDark={theme.isDark}
+      />
+
       {/* Subtle marginal indicators at top edge; center indicator is interactive in Strong Mode */}
       <motion.div
         dir={strings.dir}
@@ -2461,39 +2465,39 @@ export default function App() {
         strings={strings}
       />
 
-      {/* Main Reading Viewport: authentic RTL Mushaf navigation & typography */}
-      <main dir="rtl" className="relative z-[1] w-full h-full">
-        {settings.zoom > 1.04 || isVerticalMode || autoScrollActive ? (
-          <AdaptiveMushafZoomStage
+      {/* Main Reading Viewport: always authentic RTL Mushaf navigation & typography */}
+      <main dir="rtl" className="w-full h-full">
+        {isContinuousStage ? (
+          <ContinuousMushafStage
             key={settings.mushafEdition}
-            initialPage={currentPage}
+            initialPage={continuousEntryPage}
+            initialIntraPageRatio={continuousEntryRatio}
             jumpRequest={continuousJump}
             theme={theme}
             mushafEdition={settings.mushafEdition}
             zoom={settings.zoom}
+            fitMode={settings.fitMode}
             performanceProfile={performanceProfile}
-            uiVisible={uiVisible}
-            highlightedAyah={
-              highlightedAyahPage && highlightedAyahPage !== currentPage ? null : highlightedAyah
-            }
-            highlightedAyahPage={highlightedAyahPage}
-            contextMenuAyah={
-              contextMenuPage && contextMenuPage !== currentPage ? null : contextMenuAyah
-            }
-            contextMenuPage={contextMenuPage}
+            highlightedAyah={continuousHighlight}
+            contextMenuTarget={continuousContextMenu}
             tasmeeMode={Boolean(tasmeeSession?.active)}
             tasmeeTargetRange={tasmeeTargetRange}
+            wordLayoutsByPage={tasmeeWordLayoutsForEdition}
             revealedWordMaxByAyah={tasmeeRevealedWordMaxByAyah}
-            activeAyahKey={trackedWord?.ayahKey}
             trackedWord={reciteTrackActive ? trackedWord : null}
+            trackedGlideDurationMs={trackedGlideDurationMs}
             strings={strings}
-            onZoomChange={(nextZoom) => updateSettings({zoom: nextZoom})}
-            onActivePageChange={setCurrentPage}
-            onQuickTapAyah={handleQuickTapAyah}
-            onLongPressAyah={handleLongPressAyah}
-            onSaveBookmark={handleSingleSaveBookmark}
-            onOpenTafsir={handleSingleOpenTafsir}
-            onCopyAyah={handleSingleCopyAyah}
+            stepHandlerRef={continuousStepRef}
+            fetchPage={fetchWithLru}
+            onReadingPositionChange={handleContinuousReadingPositionChange}
+            onQuickTap={handleQuickTapAyah}
+            onZoomChange={handleContinuousZoomChange}
+            onLongPressAyah={handleContinuousLongPressAyah}
+            onSaveBookmark={handleContinuousSaveBookmark}
+            onOpenTafsir={handleContinuousOpenTafsir}
+            onCopyAyah={handleContinuousCopyAyah}
+            onReciteFromAyah={handleContinuousReciteFromAyah}
+            onShareAyah={handleContinuousShareAyah}
           />
         ) : (
           <>
@@ -2535,7 +2539,6 @@ export default function App() {
                   style={{color: LIQUID_GLASS.textPrimary}}
                   className="liquid-glass-lens liquid-glass-interactive relative overflow-hidden px-5 py-2.5 rounded-full border text-xs font-semibold"
                 >
-                  <LiquidGlassSurface performanceProfile={performanceProfile} tier="lens" cornerRadius="pill" />
                   <span className="relative z-10">{strings.margins.retry}</span>
                 </button>
               </div>
@@ -2601,9 +2604,8 @@ export default function App() {
               dir={strings.dir}
               performanceProfile={performanceProfile}
               style={{color: LIQUID_GLASS.textPrimary}}
-              className="liquid-glass-lens bg-red-500/12 border-red-400/35 relative rounded-full border overflow-hidden text-[11px] font-medium max-w-full"
+              className="liquid-glass-lens border-red-400/35 relative rounded-full border overflow-hidden text-[11px] font-medium max-w-full"
             >
-              <LiquidGlassSurface performanceProfile={performanceProfile} tier="overlay" cornerRadius="pill" />
               <span className="relative z-10 block px-4 py-1.5 truncate">
                 {strings.margins.offlineNotice}
               </span>
@@ -2611,6 +2613,8 @@ export default function App() {
           </div>
         )}
       </AnimatePresence>
+
+
 
       {/* Active Tasmee Memorization Control Pill */}
       <AnimatePresence>
@@ -2632,11 +2636,6 @@ export default function App() {
               style={{color: LIQUID_GLASS.textPrimary}}
               className="liquid-glass-pill pointer-events-auto relative max-w-full rounded-full border overflow-hidden"
             >
-              <LiquidGlassSurface
-                performanceProfile={performanceProfile}
-                tier="pill"
-                cornerRadius="pill"
-              />
               <div className="relative z-10 px-2.5 py-1.5 flex items-center gap-2 text-xs font-semibold">
                 <button
                   type="button"
@@ -2691,6 +2690,7 @@ export default function App() {
           </div>
         )}
       </AnimatePresence>
+
 
       {/* Floating Auto-Scroll speed & pause/resume pill */}
       <AutoScrollPill

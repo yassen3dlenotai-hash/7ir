@@ -43,8 +43,8 @@ function injectThemeStylesIntoSvg(
   const vb = parseViewBox(framed, page, payload.ayahs);
   const aspectRatio = vb.width > 0 && vb.height > 0 ? vb.width / vb.height : 345 / 550;
 
-  // 384px backdrop raster keeps refracted Arabic calligraphy crisp on desktop & HiDPI mobile
-  const targetW = 384;
+  // 1024px backdrop raster keeps refracted Arabic calligraphy crisp even at 200%-300% zoom
+  const targetW = 1024;
   const targetH = Math.round(targetW / aspectRatio);
 
   const styleBlock = `<style><![CDATA[

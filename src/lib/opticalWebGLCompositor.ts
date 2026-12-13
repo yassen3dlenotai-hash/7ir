@@ -111,6 +111,24 @@ vec3 sampleBlurredScene(vec2 uv, float blurPx) {
   return c;
 }
 
+vec4 probeRimChroma(vec2 edgePx, vec2 outwardDir, float gapPx) {
+  vec2 probeUv = clamp(
+    (edgePx + outwardDir * gapPx) / max(vec2(1.0), u_viewportSize),
+    vec2(0.002),
+    vec2(0.998)
+  );
+  vec3 rgb = texture2D(u_backdropSoftTex, probeUv).rgb;
+  float maxC = max(rgb.r, max(rgb.g, rgb.b));
+  float minC = min(rgb.r, min(rgb.g, rgb.b));
+  float chroma = maxC - minC;
+  float lum = dot(rgb, vec3(0.299, 0.587, 0.114));
+  // Respond smoothly to surrounding chromatic elements (including pastel blues/lavenders/greens/golds)
+  // while leaving neutral gray/black/white parchment crystal-clear.
+  float weight = smoothstep(0.06, 0.34, chroma) * smoothstep(0.03, 0.16, lum);
+  vec3 pureHue = (rgb - vec3(minC)) / max(0.06, chroma);
+  vec3 vividTint = mix(rgb, clamp(pureHue * 0.90 + vec3(0.10), 0.0, 1.0), 0.72);
+  return vec4(vividTint, weight);
+}
 
 void main() {
   vec2 boxSize = max(vec2(1.0), u_boxRect.zw);
@@ -213,8 +231,8 @@ void main() {
   }
 
   // Neutral Clear Glass vs Silky Frosted Sheet contrast balance
-  vec3 neutralTint = u_isDark > 0.5 ? vec3(0.072, 0.068, 0.060) : vec3(0.992, 0.985, 0.964);
-  float pillWash = u_isDark > 0.5 ? 0.11 : 0.07;
+  vec3 neutralTint = u_isDark > 0.5 ? vec3(0.068, 0.064, 0.058) : vec3(0.992, 0.985, 0.964);
+  float pillWash = u_isDark > 0.5 ? 0.08 : 0.05;
   float sheetCenterWash = u_isDark > 0.5 ? 0.64 : 0.60;
   float sheetEdgeWash = u_isDark > 0.5 ? 0.22 : 0.18;
   float sheetWash = mix(sheetCenterWash, sheetEdgeWash, pow(safeTCurve, 0.9) * 0.85);
@@ -224,7 +242,7 @@ void main() {
   // Stage 6: Subtle Internal Depth Shading along curved edge (no heavy dark banding)
   float bevelMidMask = pow(safeTCurve, 1.2) * (1.0 - smoothstep(0.88, 1.0, tCurve) * 0.45);
   float dirDepthBias = 0.64 + 0.36 * max(0.0, dot(grad2D, normalize(vec2(0.32, 0.95))));
-  float innerRimShadow = bevelMidMask * dirDepthBias * (u_isDark > 0.5 ? 0.26 : 0.12) * clamp(u_thickness, 0.5, 1.6);
+  float innerRimShadow = bevelMidMask * dirDepthBias * (u_isDark > 0.5 ? 0.17 : 0.09) * clamp(u_thickness, 0.5, 1.6);
   glassColor *= (1.0 - innerRimShadow);
 
   // Stage 7: Independent Non-Uniform Directional Specular Highlight
@@ -258,7 +276,25 @@ void main() {
   vec3 warmSpec = u_isDark > 0.5 ? vec3(1.0, 0.91, 0.72) : vec3(0.98, 0.90, 0.64);
   vec3 specularColor = mix(baseSpec, warmSpec, clamp(u_specularSaturation, 0.0, 1.0));
 
-  vec3 finalRgb = clamp(glassColor + specularColor * lightEnergy, 0.0, 1.0);
+  // Color-Reactive Proximity Rim Lighting: samples pre-blurred backdrop outside each edge along grad2D
+  // so distinct surrounding colors adapt different edges smoothly without filling the interior.
+  vec2 outerEdgePx = screenPx + grad2D * inwardDist;
+  vec4 nearProbe = probeRimChroma(outerEdgePx, grad2D, 7.0);
+  vec4 farProbe = probeRimChroma(outerEdgePx, grad2D, 28.0);
+  float chromaSum = nearProbe.a * 1.0 + farProbe.a * 0.48;
+  vec3 reactiveRimColor = chromaSum > 0.001
+    ? (nearProbe.rgb * nearProbe.a * 1.0 + farProbe.rgb * farProbe.a * 0.48) / chromaSum
+    : specularColor;
+  float proximityEnergy = clamp(
+    max(nearProbe.a, farProbe.a * 0.56) * 0.86 + chromaSum * 0.14,
+    0.0,
+    1.0
+  );
+  float reactiveBand = clamp(outerMask * (0.36 + 0.64 * pow(max(0.0, 1.0 - N.z), 2.0)) + microLip * 0.58, 0.0, 1.0);
+  vec3 rimSpecularTint = mix(specularColor, reactiveRimColor, proximityEnergy * 0.82);
+  vec3 reactiveRimGlow = reactiveRimColor * proximityEnergy * reactiveBand * (u_isDark > 0.5 ? 0.56 : 0.40);
+
+  vec3 finalRgb = clamp(glassColor + rimSpecularTint * lightEnergy + reactiveRimGlow, 0.0, 1.0);
 
   gl_FragColor = vec4(finalRgb * matte, matte);
 }
@@ -580,10 +616,10 @@ class OpticalWebGLCompositor {
     this.viewportCssW = vw;
     this.viewportCssH = vh;
 
-    // Render offscreen scene at crisp resolution (0.72x desktop, 0.62x mobile)
-    const sceneScale = vw >= 768 ? 0.72 : 0.62;
-    const scW = Math.min(1440, Math.max(64, Math.round(vw * sceneScale)));
-    const scH = Math.min(1080, Math.max(64, Math.round(vh * sceneScale)));
+    const deviceDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const sceneScale = Math.min(1.75, Math.max(1.0, deviceDpr));
+    const scW = Math.min(2048, Math.max(64, Math.round(vw * sceneScale)));
+    const scH = Math.min(2048, Math.max(64, Math.round(vh * sceneScale)));
     if (this.sceneCanvas.width !== scW || this.sceneCanvas.height !== scH) {
       this.sceneCanvas.width = scW;
       this.sceneCanvas.height = scH;
@@ -591,6 +627,8 @@ class OpticalWebGLCompositor {
 
     const ctx = this.sceneCtx;
     ctx.setTransform(scW / vw, 0, 0, scH / vh, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.fillStyle = params.theme.bg;
     ctx.fillRect(0, 0, vw, vh);
 
@@ -708,7 +746,7 @@ class OpticalWebGLCompositor {
 
     const w = Math.max(16, params.box.width);
     const h = Math.max(16, params.box.height);
-    const scale = Math.max(0.3, Math.min(1.0, params.dpr));
+    const scale = Math.max(0.35, Math.min(1.8, params.dpr * 0.65));
     const pxW = Math.max(16, Math.round(w * scale));
     const pxH = Math.max(16, Math.round(h * scale));
 

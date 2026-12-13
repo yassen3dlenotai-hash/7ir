@@ -11,7 +11,6 @@ import {IOS_SCRIM_TRANSITION, IOS_TAB_PILL_SPRING} from '../lib/iosMotion';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import {GenieMotionBox} from './GenieMotion';
-import {LiquidGlassSurface} from './LiquidGlassSurface';
 
 interface Props {
   initialLanguage: string;
@@ -55,11 +54,6 @@ export function OnboardingStepOne({
         style={{color: LIQUID_GLASS.textPrimary}}
         className="liquid-glass-frosted relative w-full max-w-lg max-h-[82dvh] rounded-[30px] border flex flex-col overflow-hidden shadow-2xl"
       >
-        <LiquidGlassSurface
-          performanceProfile={performanceProfile}
-          tier="frosted"
-          cornerRadius={30}
-        />
 
         {/* Header */}
         <div
@@ -188,11 +182,6 @@ export function OnboardingStepOne({
             style={{color: LIQUID_GLASS.textPrimary}}
             className="liquid-glass-lens liquid-glass-interactive relative overflow-hidden w-full min-h-[48px] px-5 py-3 rounded-full border text-sm font-bold flex items-center justify-center gap-2"
           >
-            <LiquidGlassSurface
-              performanceProfile={performanceProfile}
-              tier="lens"
-              cornerRadius="pill"
-            />
             <span className="relative z-10 truncate">
               {strings.onboarding.confirmLanguageBtn}
             </span>
