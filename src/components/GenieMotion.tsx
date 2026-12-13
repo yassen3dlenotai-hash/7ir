@@ -34,7 +34,7 @@ interface Props extends Omit<HTMLAttributes<HTMLElement>, 'style'> {
   style?: CSSProperties;
 }
 
-const GENIE_ENTER_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
+const GENIE_ENTER_EASE: [number, number, number, number] = [0.175, 0.885, 0.32, 1.275];
 const GENIE_EXIT_EASE: [number, number, number, number] = [0.32, 0, 0.2, 1];
 
 export function GenieMotionBox({

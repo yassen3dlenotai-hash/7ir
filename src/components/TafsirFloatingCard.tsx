@@ -5,6 +5,7 @@ import {getAppStrings, type AppStrings} from '../lib/i18n';
 import {IOS_SCRIM_TRANSITION} from '../lib/iosMotion';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
 import {loadPageTranslationResilient, loadTafsirResilient} from '../lib/mushafStore';
+import {useDraggablePanel} from '../lib/useDraggablePanel';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import {
   getSurah,
@@ -97,6 +98,7 @@ export const TafsirFloatingCard = memo(function TafsirFloatingCard({
   }, [page, ayah, isForeign, editionMeta.identifier, strings.tafsir]);
 
   const surah = ayah ? getSurah(ayah.surahNumber) : null;
+  const drag = useDraggablePanel(Boolean(ayah));
   const surahLabel = strings.dir === 'rtl' ? surah?.nameArabic : surah?.nameEnglish ?? surah?.nameArabic;
   const ayahNumLabel =
     ayah && (strings.dir === 'rtl' ? toArabicIndic(ayah.ayahNumber) : String(ayah.ayahNumber));
@@ -115,6 +117,14 @@ export const TafsirFloatingCard = memo(function TafsirFloatingCard({
           className="fixed inset-0 z-50 pointer-events-auto flex items-end sm:items-center justify-center p-3 sm:p-6"
           onClick={onClose}
         >
+          <div
+            ref={drag.wrapperRef}
+            {...drag.dragHandlers}
+            style={drag.dragStyle}
+            className={`w-full max-w-lg flex justify-center ${
+              drag.dragging ? 'cursor-grabbing select-none' : ''
+            }`}
+          >
           <GenieMotionBox
             anchorEdge="bottom"
             anchorX={0.5}
@@ -122,7 +132,7 @@ export const TafsirFloatingCard = memo(function TafsirFloatingCard({
             performanceProfile={performanceProfile}
             onClick={(e) => e.stopPropagation()}
             style={{color: LIQUID_GLASS.textPrimary}}
-            className="liquid-glass-frosted lg-rim-edge relative w-full max-w-lg rounded-[28px] border max-h-[76dvh] flex flex-col overflow-hidden"
+            className="liquid-glass-frosted lg-rim-edge relative w-full rounded-[28px] border max-h-[76dvh] flex flex-col overflow-hidden"
           >
             <LiquidGlassSurface
               performanceProfile={performanceProfile}
@@ -204,6 +214,7 @@ export const TafsirFloatingCard = memo(function TafsirFloatingCard({
           )}
         </div>
       </GenieMotionBox>
+      </div>
     </motion.div>
       )}
     </AnimatePresence>

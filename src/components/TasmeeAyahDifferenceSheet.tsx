@@ -1,12 +1,13 @@
 import {AlertCircle, CheckCircle, HelpCircle, Volume2, X} from 'lucide-react';
 import {motion} from 'motion/react';
 import {memo} from 'react';
-import {IOS_SCRIM_TRANSITION} from '../lib/iosMotion';
+import {IOS_DETENT_SPRING} from '../lib/iosMotion';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import type {TasmeeWordDifference} from '../lib/quranComparisonEngine';
 import {getSurah, toArabicIndic} from '../types/mushaf';
 import {LiquidGlassSurface} from './LiquidGlassSurface';
+import {useDraggablePanel} from '../lib/useDraggablePanel';
 
 interface Props {
   open: boolean;
@@ -23,6 +24,8 @@ export const TasmeeAyahDifferenceSheet = memo(function TasmeeAyahDifferenceSheet
   performanceProfile,
   onClose,
 }: Props) {
+  const drag = useDraggablePanel(open && Boolean(activeAyahKey));
+
   if (!open || !activeAyahKey) return null;
 
   const [surahNumStr, ayahNumStr] = activeAyahKey.split(':');
@@ -39,16 +42,24 @@ export const TasmeeAyahDifferenceSheet = memo(function TasmeeAyahDifferenceSheet
       dir="rtl"
       className="fixed inset-x-0 bottom-24 z-[65] px-3 sm:px-4 flex justify-center pointer-events-none"
     >
-      <motion.div
-        role="dialog"
-        aria-label="تقرير مطابقة التلاوة"
-        initial={{opacity: 0, y: 16, scale: 0.96}}
-        animate={{opacity: 1, y: 0, scale: 1}}
-        exit={{opacity: 0, y: 12, scale: 0.96}}
-        transition={IOS_SCRIM_TRANSITION}
-        style={{color: LIQUID_GLASS.textPrimary}}
-        className="liquid-glass-sheet lg-rim-edge relative w-full max-w-md rounded-[28px] border overflow-hidden pointer-events-auto p-4 sm:p-5 shadow-2xl backdrop-blur-2xl"
+      <div
+        ref={drag.wrapperRef}
+        {...drag.dragHandlers}
+        style={drag.dragStyle}
+        className={`w-full max-w-md flex justify-center pointer-events-auto ${
+          drag.dragging ? 'cursor-grabbing select-none' : ''
+        }`}
       >
+        <motion.div
+          role="dialog"
+          aria-label="تقرير مطابقة التلاوة"
+          initial={{opacity: 0, y: 16, scale: 0.96}}
+          animate={{opacity: 1, y: 0, scale: 1}}
+          exit={{opacity: 0, y: 12, scale: 0.96}}
+          transition={IOS_DETENT_SPRING}
+          style={{color: LIQUID_GLASS.textPrimary}}
+          className="liquid-glass-sheet lg-rim-edge relative w-full rounded-[28px] border overflow-hidden p-4 sm:p-5 shadow-2xl backdrop-blur-2xl"
+        >
         <LiquidGlassSurface
           performanceProfile={performanceProfile}
           tier="frosted"
@@ -172,6 +183,7 @@ export const TasmeeAyahDifferenceSheet = memo(function TasmeeAyahDifferenceSheet
           </span>
         </div>
       </motion.div>
+      </div>
     </div>
   );
 });

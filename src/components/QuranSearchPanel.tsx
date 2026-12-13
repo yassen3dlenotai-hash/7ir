@@ -5,6 +5,7 @@ import {resolveTargetPageForSurahAyah, searchSurahs} from '../lib/bookmarks';
 import {getAppStrings, type AppStrings} from '../lib/i18n';
 import {IOS_TAB_PILL_SPRING} from '../lib/iosMotion';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
+import {useDraggablePanel} from '../lib/useDraggablePanel';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import type {QuranAyahSearchHit, QuranSearchResponse} from '../lib/quranSearch';
 import {getPageMeta, getSurah, mushafIndex, toArabicIndic} from '../types/mushaf';
@@ -44,6 +45,7 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
   const [pageInput, setPageInput] = useState<string>(String(currentPage));
 
   const isRtl = strings.dir === 'rtl';
+  const drag = useDraggablePanel(open);
   const fmtNum = (n: number) => (isRtl ? toArabicIndic(n) : String(n));
 
   useEffect(() => {
@@ -129,6 +131,14 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
           className="fixed inset-x-0 top-0 bottom-[70px] z-35 flex items-end justify-center px-3 sm:px-4 pb-2"
           onClick={onClose}
         >
+          <div
+            ref={drag.wrapperRef}
+            {...drag.dragHandlers}
+            style={drag.dragStyle}
+            className={`w-full max-w-lg flex justify-center ${
+              drag.dragging ? 'cursor-grabbing select-none' : ''
+            }`}
+          >
           <GenieMotionBox
             dockAction="search"
             anchorEdge="bottom"
@@ -136,7 +146,7 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
             performanceProfile={performanceProfile}
             onClick={(e) => e.stopPropagation()}
             style={{color: LIQUID_GLASS.textPrimary}}
-            className="liquid-glass-frosted lg-rim-edge relative w-full max-w-lg rounded-[28px] border max-h-[72dvh] flex flex-col overflow-hidden"
+            className="liquid-glass-frosted lg-rim-edge relative w-full rounded-[28px] border max-h-[72dvh] flex flex-col overflow-hidden"
           >
             <LiquidGlassSurface
               performanceProfile={performanceProfile}
@@ -469,6 +479,7 @@ export const QuranSearchPanel = memo(function QuranSearchPanel({
           )}
         </div>
       </GenieMotionBox>
+      </div>
     </div>
       )}
     </AnimatePresence>

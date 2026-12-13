@@ -23,6 +23,7 @@ import {OnboardingStepOne} from './components/OnboardingStepOne';
 import {IntroSplashSequence} from './components/IntroSplashSequence';
 import {QuranSearchPanel} from './components/QuranSearchPanel';
 import {ReciteTrackingBanner} from './components/ReciteTrackingBanner';
+import {RecitationAuroraBackdrop} from './components/RecitationAuroraBackdrop';
 import {TafsirFloatingCard} from './components/TafsirFloatingCard';
 import {MushafBackdropProvider} from './contexts/MushafBackdropContext';
 import {useOnlineStatus} from './hooks/usePWAInstall';
@@ -2068,6 +2069,9 @@ export default function App() {
         performanceProfile={performanceProfile}
         strings={strings}
       />
+
+      {/* Follow Recitation aurora: ONLY while متابعة التلاوة is active */}
+      <RecitationAuroraBackdrop active={reciteTrackActive} performanceProfile={performanceProfile} />
 
       {/* Main Reading Viewport: always authentic RTL Mushaf navigation & typography */}
       <main dir="rtl" className="w-full h-full">

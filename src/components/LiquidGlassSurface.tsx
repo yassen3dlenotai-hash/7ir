@@ -576,7 +576,7 @@ export function LiquidGlassSurface({
     const activeFilterStyle = svgFilterReady
       ? `url(#${svgFilterId})`
       : capabilities?.cssBackdropBlur
-      ? `blur(${fallbackBlur}px) saturate(120%)`
+      ? `blur(${fallbackBlur}px) saturate(180%)`
       : undefined;
 
     return (
@@ -599,7 +599,7 @@ export function LiquidGlassSurface({
             backdropFilter: activeFilterStyle,
             WebkitBackdropFilter: activeFilterStyle,
           }}
-          className="absolute inset-0"
+          className="lg-backdrop-blur-host absolute inset-0"
         />
         {!svgFilterReady && cachedMaps?.specular.specularUrl && (
           <img
@@ -654,7 +654,7 @@ export function LiquidGlassSurface({
   const legacyFilterId = `lg_legacy_${safeId}`;
   const clipId = `lg_clip_${safeId}`;
   const bgGradId = `lg_bg_${safeId}`;
-  const cssBlurPx = isFrostedSheet ? 8 : Math.max(1.5, tierPreset.blurRadius);
+  const cssBlurPx = isFrostedSheet ? 20 : Math.max(1.5, tierPreset.blurRadius);
   const initialOffset = backdrop?.getOffset() ?? {x: 0, y: 0};
   const initDx = initialOffset.x - box.left;
   const initDy = initialOffset.y - box.top;
@@ -779,12 +779,12 @@ export function LiquidGlassSurface({
           backgroundColor: surfaceWash,
           backdropFilter: useLegacySvgMushafFallback
             ? undefined
-            : `blur(${cssBlurPx}px) saturate(125%)`,
+            : `blur(${cssBlurPx}px) saturate(180%)`,
           WebkitBackdropFilter: useLegacySvgMushafFallback
             ? undefined
-            : `blur(${cssBlurPx}px) saturate(125%)`,
+            : `blur(${cssBlurPx}px) saturate(180%)`,
         }}
-        className="absolute inset-0"
+        className="lg-backdrop-blur-host absolute inset-0"
       />
 
       {cachedMaps?.specular.specularUrl && (

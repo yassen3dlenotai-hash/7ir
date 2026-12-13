@@ -167,6 +167,9 @@
   /* Tier 1: Clear Optical Lens / Dock Capsule (physical depth AO, zero white border) */
   --lg-lens-border: rgba(20, 18, 15, 0.065);
   --lg-lens-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.10),
+    inset 0 0 18px rgba(255, 255, 255, 0.06),
     0 22px 46px -14px rgba(24, 18, 10, 0.22),
     0 8px 18px -6px rgba(24, 18, 10, 0.11),
     0 1px 3px 0 rgba(24, 18, 10, 0.08);
@@ -174,6 +177,9 @@
   /* Tier 2: Large Curved Crystal Sheet (zero thick white outline or halo) */
   --lg-frosted-border: rgba(20, 18, 15, 0.075);
   --lg-frosted-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.11),
+    inset 0 0 26px rgba(255, 255, 255, 0.055),
     0 28px 64px -16px rgba(24, 18, 10, 0.25),
     0 10px 24px -8px rgba(24, 18, 10, 0.12),
     0 1px 4px 0 rgba(24, 18, 10, 0.09);
@@ -218,6 +224,9 @@ html.dark,
   /* Tier 1: Clear Optical Lens / Dock Capsule */
   --lg-lens-border: rgba(255, 255, 255, 0.035);
   --lg-lens-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.05),
+    inset 0 0 18px rgba(255, 255, 255, 0.035),
     0 22px 48px -12px rgba(0, 0, 0, 0.74),
     0 8px 18px -4px rgba(0, 0, 0, 0.48),
     0 1px 3px 0 rgba(0, 0, 0, 0.40);
@@ -225,6 +234,9 @@ html.dark,
   /* Tier 2: Curved Crystal Sheet */
   --lg-frosted-border: rgba(255, 255, 255, 0.04);
   --lg-frosted-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.15),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.055),
+    inset 0 0 26px rgba(255, 255, 255, 0.03),
     0 28px 66px -14px rgba(0, 0, 0, 0.78),
     0 10px 24px -6px rgba(0, 0, 0, 0.50),
     0 1px 4px 0 rgba(0, 0, 0, 0.42);
@@ -291,7 +303,7 @@ html.dark,
 
 .liquid-glass-interactive {
   transition:
-    transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.175, 0.885, 0.32, 1.275),
     background-color 170ms ease,
     border-color 170ms ease,
     box-shadow 190ms ease,
@@ -304,7 +316,7 @@ html.dark,
 }
 
 .liquid-glass-interactive:active {
-  transform: scale(0.965);
+  transform: scale(0.94);
 }
 
 .lg-input {
@@ -338,7 +350,7 @@ html.dark,
 }
 
 .glass-panel-enter {
-  animation: glassPanelEnter 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: glassPanelEnter 260ms cubic-bezier(0.175, 0.885, 0.32, 1.275);
 }
 
 @keyframes goldRipple {
@@ -555,4 +567,173 @@ html.dark,
 .device-performance-mode .mushaf-svg-stage {
   will-change: transform;
   transform: translateZ(0);
+}
+
+/* ==========================================================================
+   Follow Recitation Aurora / Mesh Gradient
+   Rendered only while "متابعة التلاوة" (Follow Recitation) is active.
+   Blobs are pre-softened radial gradients animated purely on `transform`
+   (GPU compositor, zero `filter: blur` cost).
+   ========================================================================== */
+.recite-aurora {
+  background:
+    radial-gradient(130% 95% at 50% 0%, rgba(28, 18, 58, 0.50) 0%, rgba(9, 7, 22, 0.58) 100%);
+}
+
+.aurora-blob {
+  position: absolute;
+  width: 74vmax;
+  height: 74vmax;
+  border-radius: 9999px;
+  mix-blend-mode: screen;
+  opacity: 0.58;
+  will-change: transform;
+}
+
+.aurora-blob--violet {
+  top: -30vmax;
+  left: -20vmax;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(139, 68, 255, 0.60) 0%,
+    rgba(109, 40, 217, 0.20) 38%,
+    transparent 68%
+  );
+  animation: auroraDriftViolet 26s ease-in-out infinite alternate;
+}
+
+.aurora-blob--blue {
+  bottom: -32vmax;
+  right: -22vmax;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(59, 118, 255, 0.55) 0%,
+    rgba(37, 99, 235, 0.18) 40%,
+    transparent 70%
+  );
+  animation: auroraDriftBlue 31s ease-in-out infinite alternate;
+}
+
+.aurora-blob--cyan {
+  top: 14%;
+  right: -28vmax;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(34, 211, 238, 0.46) 0%,
+    rgba(34, 211, 238, 0.14) 42%,
+    transparent 70%
+  );
+  animation: auroraDriftCyan 23s ease-in-out infinite alternate;
+}
+
+.aurora-blob--pink {
+  bottom: 6%;
+  left: -26vmax;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(244, 114, 182, 0.44) 0%,
+    rgba(244, 114, 182, 0.13) 42%,
+    transparent 70%
+  );
+  animation: auroraDriftPink 29s ease-in-out infinite alternate;
+}
+
+.aurora-veil {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(90% 62% at 50% 108%, rgba(4, 3, 12, 0.42) 0%, transparent 62%),
+    radial-gradient(85% 55% at 50% -8%, rgba(4, 3, 12, 0.30) 0%, transparent 58%);
+}
+
+@keyframes auroraDriftViolet {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(9vw, 8vh, 0) scale(1.22);
+  }
+}
+
+@keyframes auroraDriftBlue {
+  from {
+    transform: translate3d(0, 0, 0) scale(1.08);
+  }
+  to {
+    transform: translate3d(-11vw, -7vh, 0) scale(0.94);
+  }
+}
+
+@keyframes auroraDriftCyan {
+  from {
+    transform: translate3d(0, 0, 0) scale(0.95);
+  }
+  to {
+    transform: translate3d(-13vw, 12vh, 0) scale(1.18);
+  }
+}
+
+@keyframes auroraDriftPink {
+  from {
+    transform: translate3d(0, 0, 0) scale(1.12);
+  }
+  to {
+    transform: translate3d(12vw, -10vh, 0) scale(0.92);
+  }
+}
+
+/* Light-tier devices: aurora stays (feature kept) but fully static, softer */
+.recite-aurora--lite .aurora-blob {
+  animation: none !important;
+  opacity: 0.40;
+}
+
+/* ==========================================================================
+   Low-tier device overrides (must come AFTER the global .device-light-mode
+   kill block so the features survive with reduced intensity instead of
+   disappearing entirely).
+   ========================================================================== */
+.device-light-mode .recite-aurora {
+  background-image:
+    radial-gradient(130% 95% at 50% 0%, rgba(28, 18, 58, 0.50) 0%, rgba(9, 7, 22, 0.58) 100%) !important;
+}
+
+.device-light-mode .aurora-blob {
+  background-image: radial-gradient(
+    circle at 50% 50%,
+    rgba(139, 68, 255, 0.34) 0%,
+    transparent 68%
+  ) !important;
+  animation: none !important;
+  opacity: 0.4;
+}
+
+.device-light-mode .aurora-blob--blue {
+  background-image: radial-gradient(
+    circle at 50% 50%,
+    rgba(59, 118, 255, 0.30) 0%,
+    transparent 70%
+  ) !important;
+}
+
+.device-light-mode .aurora-blob--cyan {
+  background-image: radial-gradient(
+    circle at 50% 50%,
+    rgba(34, 211, 238, 0.24) 0%,
+    transparent 70%
+  ) !important;
+}
+
+.device-light-mode .aurora-blob--pink {
+  background-image: radial-gradient(
+    circle at 50% 50%,
+    rgba(244, 114, 182, 0.24) 0%,
+    transparent 70%
+  ) !important;
+}
+
+/* Reduced (but present) glass blur on low-tier devices */
+.device-light-mode .lg-backdrop-blur-host {
+  backdrop-filter: blur(9px) saturate(150%) !important;
+  -webkit-backdrop-filter: blur(9px) saturate(150%) !important;
 }

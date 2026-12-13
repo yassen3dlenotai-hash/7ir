@@ -35,6 +35,7 @@ import {
 } from '../lib/i18n';
 import {IOS_TAB_PILL_SPRING} from '../lib/iosMotion';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
+import {useDraggablePanel} from '../lib/useDraggablePanel';
 import {getLiquidGlassCapabilities} from '../lib/liquidGlass/browserGlassSupport';
 import {getOrGenerateDisplacementMap} from '../lib/liquidGlass/displacementMapGenerator';
 import {
@@ -398,6 +399,7 @@ export const FloatingSettingsSheet = memo(function FloatingSettingsSheet({
 
   const showPwaInstall = !isInstalled && (isInstallable || isIOS);
   const hasSystemRows = showPwaInstall || Boolean(onRestartIntro);
+  const drag = useDraggablePanel(open);
 
   return (
     <AnimatePresence>
@@ -408,6 +410,14 @@ export const FloatingSettingsSheet = memo(function FloatingSettingsSheet({
           className="fixed inset-x-0 top-0 bottom-[74px] z-35 flex items-end justify-center px-3 sm:px-4 pb-2"
           onClick={onClose}
         >
+          <div
+            ref={drag.wrapperRef}
+            {...drag.dragHandlers}
+            style={drag.dragStyle}
+            className={`w-full max-w-lg flex justify-center ${
+              drag.dragging ? 'cursor-grabbing select-none' : ''
+            }`}
+          >
           <GenieMotionBox
             dockAction="settings"
             anchorEdge="bottom"
@@ -415,7 +425,7 @@ export const FloatingSettingsSheet = memo(function FloatingSettingsSheet({
             performanceProfile={performanceProfile}
             onClick={(e) => e.stopPropagation()}
             style={{color: LIQUID_GLASS.textPrimary}}
-            className="liquid-glass-frosted lg-rim-edge relative w-full max-w-lg max-h-[68dvh] rounded-[28px] border flex flex-col overflow-hidden"
+            className="liquid-glass-frosted lg-rim-edge relative w-full max-h-[68dvh] rounded-[28px] border flex flex-col overflow-hidden"
           >
             <LiquidGlassSurface
               performanceProfile={performanceProfile}
@@ -1725,6 +1735,7 @@ export const FloatingSettingsSheet = memo(function FloatingSettingsSheet({
               )}
             </div>
           </GenieMotionBox>
+          </div>
         </div>
       )}
     </AnimatePresence>
