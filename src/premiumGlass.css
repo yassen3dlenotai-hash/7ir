@@ -1,0 +1,279 @@
+/* ==========================================================================
+   Premium Glass & Motion Upgrade Layer (loaded after index.css)
+   1) Premium Liquid Glass material: deep blur + high saturation,
+      inset depth shadows, faint 1px refractive rim, soft specular sheen.
+      Never neon, never thick glowing borders.
+   2) Springy (bouncy) motion curves for menus, tabs & buttons.
+   3) Follow Recitation (متابعة التلاوة) exclusive Aurora/Mesh gradient
+      backdrop: deep violet / electric blue / cyan / soft pink. Mounted ONLY
+      while متابعة تلاوة is active — never in normal reading mode or settings.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1) Premium Liquid Glass material tokens (override tiers with physical depth)
+   -------------------------------------------------------------------------- */
+:root {
+  --lg-lens-shadow:
+    0 22px 46px -14px rgba(24, 18, 10, 0.22),
+    0 8px 18px -6px rgba(24, 18, 10, 0.11),
+    0 1px 3px 0 rgba(24, 18, 10, 0.08),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.55),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.20),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.24);
+  --lg-frosted-shadow:
+    0 28px 64px -16px rgba(24, 18, 10, 0.25),
+    0 10px 24px -8px rgba(24, 18, 10, 0.12),
+    0 1px 4px 0 rgba(24, 18, 10, 0.09),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.50),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.18),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+  --lg-nested-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.38);
+  --lg-lens-border: rgba(20, 18, 15, 0.08);
+  --lg-frosted-border: rgba(20, 18, 15, 0.09);
+}
+
+html.dark,
+.lg-force-dark {
+  --lg-lens-shadow:
+    0 22px 48px -12px rgba(0, 0, 0, 0.74),
+    0 8px 18px -4px rgba(0, 0, 0, 0.48),
+    0 1px 3px 0 rgba(0, 0, 0, 0.40),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.26),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.06),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --lg-frosted-shadow:
+    0 28px 66px -14px rgba(0, 0, 0, 0.78),
+    0 10px 24px -6px rgba(0, 0, 0, 0.50),
+    0 1px 4px 0 rgba(0, 0, 0, 0.42),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.05),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --lg-nested-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.12);
+  --lg-lens-border: rgba(255, 255, 255, 0.06);
+  --lg-frosted-border: rgba(255, 255, 255, 0.065);
+}
+
+/* Faint 1px refractive rim + soft diagonal specular sheen on every glass tier.
+   Tailwind preflight zeroes border-width, so declaring it here adds the rim
+   with zero layout shift (border-box). */
+.liquid-glass-lens,
+.liquid-glass-pill,
+.liquid-glass-frosted,
+.liquid-glass-clear,
+.pixelated-glass-surface {
+  border-width: 1px;
+  border-style: solid;
+  background-image: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.05) 18%,
+    rgba(255, 255, 255, 0) 42%,
+    rgba(255, 255, 255, 0) 62%,
+    rgba(255, 255, 255, 0.04) 84%,
+    rgba(255, 255, 255, 0.11) 100%
+  );
+}
+
+html.dark .liquid-glass-lens,
+html.dark .liquid-glass-pill,
+html.dark .liquid-glass-frosted,
+html.dark .liquid-glass-clear,
+html.dark .pixelated-glass-surface,
+.lg-force-dark.liquid-glass-lens,
+.lg-force-dark.liquid-glass-pill,
+.lg-force-dark.liquid-glass-frosted,
+.lg-force-dark.liquid-glass-clear,
+.lg-force-dark.pixelated-glass-surface {
+  background-image: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.10) 0%,
+    rgba(255, 255, 255, 0.03) 18%,
+    rgba(255, 255, 255, 0) 42%,
+    rgba(255, 255, 255, 0) 62%,
+    rgba(255, 255, 255, 0.02) 84%,
+    rgba(255, 255, 255, 0.06) 100%
+  );
+}
+
+/* Bottom dock / clear glass: premium blur(20px) saturate(180%) */
+.liquid-glass-clear {
+  background-color: transparent !important;
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+}
+
+.device-light-mode .liquid-glass-clear {
+  background-color: transparent !important;
+  -webkit-backdrop-filter: blur(20px) saturate(180%) !important;
+  backdrop-filter: blur(20px) saturate(180%) !important;
+}
+
+/* --------------------------------------------------------------------------
+   2) Springy bouncy motion curves (fast response, slight rebound, no lag)
+   -------------------------------------------------------------------------- */
+.liquid-glass-interactive {
+  transition:
+    transform 230ms cubic-bezier(0.175, 0.885, 0.32, 1.275),
+    background-color 170ms ease,
+    border-color 170ms ease,
+    box-shadow 190ms ease,
+    color 160ms ease,
+    opacity 160ms ease;
+}
+
+@keyframes glassPanelEnter {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.945);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.glass-panel-enter {
+  animation: glassPanelEnter 280ms cubic-bezier(0.175, 0.885, 0.32, 1.275) both;
+}
+
+/* --------------------------------------------------------------------------
+   3) Follow Recitation exclusive Aurora / Mesh gradient backdrop
+   -------------------------------------------------------------------------- */
+.tasmee-aurora-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  isolation: isolate;
+  background-color: #150f2e;
+  background-image: linear-gradient(180deg, #1a1038 0%, #150f2e 55%, #0e0b22 100%);
+  animation: tasmeeAuroraFadeIn 700ms ease-out both;
+}
+
+.tasmee-aurora-blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(72px);
+  mix-blend-mode: screen;
+  will-change: transform, opacity;
+}
+
+.tasmee-aurora-blob-violet {
+  width: 74%;
+  height: 62%;
+  top: -14%;
+  left: -12%;
+  background: radial-gradient(circle, rgba(124, 58, 237, 0.62) 0%, rgba(109, 40, 217, 0.26) 48%, transparent 72%);
+  animation: tasmeeAuroraDriftA 16s ease-in-out infinite alternate;
+}
+
+.tasmee-aurora-blob-blue {
+  width: 68%;
+  height: 58%;
+  top: 6%;
+  right: -16%;
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.58) 0%, rgba(59, 130, 246, 0.22) 50%, transparent 74%);
+  animation: tasmeeAuroraDriftB 19s ease-in-out infinite alternate;
+}
+
+.tasmee-aurora-blob-cyan {
+  width: 58%;
+  height: 50%;
+  bottom: -10%;
+  left: 8%;
+  background: radial-gradient(circle, rgba(34, 211, 238, 0.50) 0%, rgba(6, 182, 212, 0.18) 50%, transparent 74%);
+  animation: tasmeeAuroraDriftC 14s ease-in-out infinite alternate;
+}
+
+.tasmee-aurora-blob-pink {
+  width: 56%;
+  height: 48%;
+  bottom: 4%;
+  right: 4%;
+  background: radial-gradient(circle, rgba(244, 114, 182, 0.46) 0%, rgba(236, 72, 153, 0.16) 50%, transparent 74%);
+  animation: tasmeeAuroraDriftD 21s ease-in-out infinite alternate;
+}
+
+.tasmee-aurora-blob-indigo {
+  width: 52%;
+  height: 44%;
+  top: 34%;
+  left: 30%;
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.40) 0%, rgba(79, 70, 229, 0.14) 52%, transparent 76%);
+  animation: tasmeeAuroraDriftE 24s ease-in-out infinite alternate;
+}
+
+@keyframes tasmeeAuroraFadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes tasmeeAuroraDriftA {
+  0%   { transform: translate3d(-4%, -3%, 0) scale(1.00); opacity: 0.85; }
+  50%  { transform: translate3d(14%, 10%, 0) scale(1.14); opacity: 1.00; }
+  100% { transform: translate3d(6%, 20%, 0) scale(1.04); opacity: 0.88; }
+}
+
+@keyframes tasmeeAuroraDriftB {
+  0%   { transform: translate3d(4%, 2%, 0) scale(1.06); opacity: 0.88; }
+  50%  { transform: translate3d(-14%, 12%, 0) scale(0.94); opacity: 1.00; }
+  100% { transform: translate3d(-8%, -6%, 0) scale(1.10); opacity: 0.84; }
+}
+
+@keyframes tasmeeAuroraDriftC {
+  0%   { transform: translate3d(0%, 4%, 0) scale(1.02); opacity: 0.80; }
+  50%  { transform: translate3d(16%, -10%, 0) scale(1.12); opacity: 1.00; }
+  100% { transform: translate3d(-8%, -4%, 0) scale(0.98); opacity: 0.84; }
+}
+
+@keyframes tasmeeAuroraDriftD {
+  0%   { transform: translate3d(2%, -4%, 0) scale(1.04); opacity: 0.82; }
+  50%  { transform: translate3d(-12%, 8%, 0) scale(0.94); opacity: 1.00; }
+  100% { transform: translate3d(8%, 14%, 0) scale(1.08); opacity: 0.86; }
+}
+
+@keyframes tasmeeAuroraDriftE {
+  0%   { transform: translate3d(-6%, 0%, 0) scale(0.98); opacity: 0.70; }
+  50%  { transform: translate3d(10%, -12%, 0) scale(1.12); opacity: 0.92; }
+  100% { transform: translate3d(-4%, 10%, 0) scale(1.00); opacity: 0.76; }
+}
+
+/* Respect reduced-motion users: keep the colorful aurora, freeze its drift */
+@media (prefers-reduced-motion: reduce) {
+  .tasmee-aurora-blob {
+    animation: none !important;
+  }
+}
+
+/* Low-performance devices: SAME aurora, fully static (zero blur filter, zero animation frames) */
+.tasmee-aurora-layer--light {
+  background-color: #171130;
+  background-image: linear-gradient(180deg, #1c1340 0%, #171130 55%, #100c26 100%);
+}
+
+.device-light-mode .tasmee-aurora-blob {
+  filter: none !important;
+  animation: none !important;
+  opacity: 1 !important;
+}
+
+.device-light-mode .tasmee-aurora-blob-violet {
+  background: radial-gradient(circle, rgba(124, 58, 237, 0.34) 0%, rgba(109, 40, 217, 0.14) 48%, transparent 72%) !important;
+}
+
+.device-light-mode .tasmee-aurora-blob-blue {
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.32) 0%, rgba(59, 130, 246, 0.12) 50%, transparent 74%) !important;
+}
+
+.device-light-mode .tasmee-aurora-blob-cyan {
+  background: radial-gradient(circle, rgba(34, 211, 238, 0.26) 0%, rgba(6, 182, 212, 0.10) 50%, transparent 74%) !important;
+}
+
+.device-light-mode .tasmee-aurora-blob-pink {
+  background: radial-gradient(circle, rgba(244, 114, 182, 0.24) 0%, rgba(236, 72, 153, 0.10) 50%, transparent 74%) !important;
+}
+
+.device-light-mode .tasmee-aurora-blob-indigo {
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.22) 0%, rgba(79, 70, 229, 0.08) 52%, transparent 76%) !important;
+}

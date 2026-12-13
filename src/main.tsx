@@ -2,6 +2,7 @@ import {Component, type ErrorInfo, type ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import './premiumGlass.css';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -14,7 +15,7 @@ class RootErrorBoundary extends Component<{children: ReactNode}, ErrorBoundarySt
     return {hasError: true};
   }
 
-  componentDidCatch(error: Error, info: ErrorInfo): void {
+  componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('Boslah render error:', error, info);
   }
 
