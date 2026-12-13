@@ -186,8 +186,139 @@ export function parseSvgTransform(transformAttr?: string): SvgMatrix {
 const PATH_TOKEN_RE = /([a-zA-Z])|([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)/g;
 
 /**
+ * Emits the EXACT extreme values of one cubic-Bézier coordinate axis
+ * x(t) = (1-t)³p0 + 3(1-t)²t·p1 + 3(1-t)t²·p2 + t³·p3 for t ∈ [0,1].
+ * The derivative 3At² + 2Bt + C is solved analytically (no sampling), so the
+ * real ink extremes between control points are never missed.
+ */
+function emitCubicExtrema(
+  p0: number,
+  p1: number,
+  p2: number,
+  p3: number,
+  emit: (v: number) => void
+): void {
+  const A = -p0 + 3 * p1 - 3 * p2 + p3;
+  const B = 3 * p0 - 6 * p1 + 3 * p2;
+  const C = -3 * p0 + 3 * p1;
+  const evalAt = (t: number) => ((A * t + B) * t + C) * t + p0;
+
+  if (Math.abs(A) < 1e-12) {
+    if (Math.abs(B) > 1e-12) {
+      const t = -C / (2 * B);
+      if (t > 0 && t < 1) emit(evalAt(t));
+    }
+    return;
+  }
+  const disc = B * B - 3 * A * C;
+  if (disc < 0) return;
+  const sqrtDisc = Math.sqrt(disc);
+  for (const t of [(-B + sqrtDisc) / (3 * A), (-B - sqrtDisc) / (3 * A)]) {
+    if (t > 0 && t < 1) emit(evalAt(t));
+  }
+}
+
+/**
+ * Emits the EXACT extreme values of one quadratic-Bézier coordinate axis
+ * x(t) = (1-t)²p0 + 2(1-t)t·p1 + t²·p2 for t ∈ [0,1].
+ */
+function emitQuadraticExtrema(
+  p0: number,
+  p1: number,
+  p2: number,
+  emit: (v: number) => void
+): void {
+  const denom = p0 - 2 * p1 + p2;
+  if (Math.abs(denom) < 1e-12) return;
+  const t = (p0 - p1) / denom;
+  if (t > 0 && t < 1) {
+    emit(p0 + 2 * t * (p1 - p0) + t * t * denom);
+  }
+}
+
+/**
+ * Emits the EXACT axis extremes of an SVG elliptical arc using the spec
+ * center-parameterization (F.6.5): x/cy extremes occur at angles k·π/2.
+ */
+function emitArcExtrema(
+  x1: number,
+  y1: number,
+  rx: number,
+  ry: number,
+  phiDeg: number,
+  largeArc: boolean,
+  sweep: boolean,
+  x2: number,
+  y2: number,
+  emit: (x: number, y: number) => void
+): void {
+  const phi = (phiDeg * Math.PI) / 180;
+  const cosPhi = Math.cos(phi);
+  const sinPhi = Math.sin(phi);
+
+  const dx2 = (x1 - x2) / 2;
+  const dy2 = (y1 - y2) / 2;
+  const x1p = cosPhi * dx2 + sinPhi * dy2;
+  const y1p = -sinPhi * dx2 + cosPhi * dy2;
+
+  let rxAdj = Math.abs(rx);
+  let ryAdj = Math.abs(ry);
+  if (rxAdj < 1e-12 || ryAdj < 1e-12) return;
+
+  const lambda = (x1p * x1p) / (rxAdj * rxAdj) + (y1p * y1p) / (ryAdj * ryAdj);
+  if (lambda > 1) {
+    const s = Math.sqrt(lambda);
+    rxAdj *= s;
+    ryAdj *= s;
+  }
+
+  const sign = largeArc !== sweep ? 1 : -1;
+  const num = rxAdj * rxAdj * ryAdj * ryAdj - rxAdj * rxAdj * y1p * y1p - ryAdj * ryAdj * x1p * x1p;
+  const den = rxAdj * rxAdj * y1p * y1p + ryAdj * ryAdj * x1p * x1p;
+  const co = Math.sqrt(Math.max(0, num / Math.max(den, 1e-12))) * sign;
+  const cxp = (co * rxAdj * y1p) / ryAdj;
+  const cyp = (-co * ryAdj * x1p) / rxAdj;
+  const cx = cosPhi * cxp - sinPhi * cyp + (x1 + x2) / 2;
+  const cy = sinPhi * cxp + cosPhi * cyp + (y1 + y2) / 2;
+
+  const theta1 = Math.atan2((y1p - cyp) / ryAdj, (x1p - cxp) / rxAdj);
+  const theta2 = Math.atan2((-y1p - cyp) / ryAdj, (-x1p - cxp) / rxAdj);
+  let deltaTheta = theta2 - theta1;
+  if (!sweep && deltaTheta > 0) deltaTheta -= 2 * Math.PI;
+  if (sweep && deltaTheta < 0) deltaTheta += 2 * Math.PI;
+
+  const pointAt = (theta: number): {x: number; y: number} => ({
+    x: cx + rxAdj * cosPhi * Math.cos(theta) - ryAdj * sinPhi * Math.sin(theta),
+    y: cy + rxAdj * sinPhi * Math.cos(theta) + ryAdj * cosPhi * Math.sin(theta),
+  });
+
+  // Because the ellipse axes are rotated by phi, coordinate extremes do NOT sit
+  // at theta = k*PI/2 but at the phase-shifted angles of the sinusoid
+  // x(theta) = cx + Ax*cos(theta + phix), y(theta) = cy + Ay*sin(theta + phiy).
+  const ax = Math.hypot(rxAdj * cosPhi, ryAdj * sinPhi);
+  const ay = Math.hypot(rxAdj * sinPhi, ryAdj * cosPhi);
+  const phix = Math.atan2(ryAdj * sinPhi, rxAdj * cosPhi);
+  const phiy = Math.atan2(rxAdj * sinPhi, ryAdj * cosPhi);
+
+  const inSweep = (theta: number): boolean => {
+    let rel = theta - theta1;
+    const tau = 2 * Math.PI;
+    rel = ((rel % tau) + tau) % tau;
+    return sweep ? rel <= deltaTheta + 1e-9 : rel <= -deltaTheta + 1e-9;
+  };
+
+  for (const theta of [-phix, Math.PI - phix, Math.PI / 2 - phiy, (3 * Math.PI) / 2 - phiy]) {
+    if (inSweep(theta)) {
+      const p = pointAt(theta);
+      emit(p.x, p.y);
+    }
+  }
+}
+
+/**
  * Full SVG path state-machine (`M/m/L/l/H/h/V/v/C/c/S/s/Q/q/T/t/A/a/Z/z`)
- * producing exact transformed upright bounding box with Bezier interior sampling.
+ * producing the EXACT transformed upright ink bounding box:
+ * analytic Bézier extrema (no sampling error) and exact elliptical-arc extremes.
  */
 export function computePathBoundsTransformed(
   d: string,
@@ -212,7 +343,7 @@ export function computePathBoundsTransformed(
     hasPoint = true;
   };
 
-  const sampleCubic = (
+  const includeCubic = (
     x0: number,
     y0: number,
     x1: number,
@@ -222,15 +353,16 @@ export function computePathBoundsTransformed(
     x3: number,
     y3: number
   ) => {
-    for (const t of [0.25, 0.5, 0.75, 1]) {
-      const mt = 1 - t;
-      const x = mt * mt * mt * x0 + 3 * mt * mt * t * x1 + 3 * mt * t * t * x2 + t * t * t * x3;
-      const y = mt * mt * mt * y0 + 3 * mt * mt * t * y1 + 3 * mt * t * t * y2 + t * t * t * y3;
-      include(x, y);
-    }
+    // Control points are NOT on the curve (they only define the convex hull),
+    // so they are deliberately excluded: only endpoints and the exact analytic
+    // extrema of the real ink are measured.
+    include(x0, y0);
+    include(x3, y3);
+    emitCubicExtrema(x0, x1, x2, x3, (x) => include(x, y0));
+    emitCubicExtrema(y0, y1, y2, y3, (y) => include(x0, y));
   };
 
-  const sampleQuad = (
+  const includeQuadratic = (
     x0: number,
     y0: number,
     x1: number,
@@ -238,12 +370,10 @@ export function computePathBoundsTransformed(
     x2: number,
     y2: number
   ) => {
-    for (const t of [0.25, 0.5, 0.75, 1]) {
-      const mt = 1 - t;
-      const x = mt * mt * x0 + 2 * mt * t * x1 + t * t * x2;
-      const y = mt * mt * y0 + 2 * mt * t * y1 + t * t * y2;
-      include(x, y);
-    }
+    include(x0, y0);
+    include(x2, y2);
+    emitQuadraticExtrema(x0, x1, x2, (x) => include(x, y0));
+    emitQuadraticExtrema(y0, y1, y2, (y) => include(x0, y));
   };
 
   const tokens: Array<string | number> = [];
@@ -341,7 +471,7 @@ export function computePathBoundsTransformed(
           const y2 = oy + nextNum();
           const x3 = ox + nextNum();
           const y3 = oy + nextNum();
-          sampleCubic(cx, cy, x1, y1, x2, y2, x3, y3);
+          includeCubic(cx, cy, x1, y1, x2, y2, x3, y3);
           lastCx = x2;
           lastCy = y2;
           cx = x3;
@@ -363,7 +493,7 @@ export function computePathBoundsTransformed(
           const y2 = oy + nextNum();
           const x3 = ox + nextNum();
           const y3 = oy + nextNum();
-          sampleCubic(cx, cy, x1, y1, x2, y2, x3, y3);
+          includeCubic(cx, cy, x1, y1, x2, y2, x3, y3);
           lastCx = x2;
           lastCy = y2;
           cx = x3;
@@ -382,7 +512,7 @@ export function computePathBoundsTransformed(
           const y1 = oy + nextNum();
           const x2 = ox + nextNum();
           const y2 = oy + nextNum();
-          sampleQuad(cx, cy, x1, y1, x2, y2);
+          includeQuadratic(cx, cy, x1, y1, x2, y2);
           lastQx = x1;
           lastQy = y1;
           cx = x2;
@@ -402,7 +532,7 @@ export function computePathBoundsTransformed(
           const y1 = reflect ? 2 * cy - lastQy : cy;
           const x2 = ox + nextNum();
           const y2 = oy + nextNum();
-          sampleQuad(cx, cy, x1, y1, x2, y2);
+          includeQuadratic(cx, cy, x1, y1, x2, y2);
           lastQx = x1;
           lastQy = y1;
           cx = x2;
@@ -419,15 +549,15 @@ export function computePathBoundsTransformed(
         ) {
           const rx = Math.abs(nextNum());
           const ry = Math.abs(nextNum());
-          nextNum(); // rotation
-          nextNum(); // large-arc
-          nextNum(); // sweep
+          const rotation = nextNum();
+          const largeArc = nextNum() !== 0;
+          const sweep = nextNum() !== 0;
           const nx = (rel ? cx : 0) + nextNum();
           const ny = (rel ? cy : 0) + nextNum();
-          include((cx + nx) * 0.5, (cy + ny) * 0.5);
-          include(nx - rx * 0.1, ny - ry * 0.1);
-          include(nx + rx * 0.1, ny + ry * 0.1);
           include(nx, ny);
+          if (rx > 1e-12 && ry > 1e-12) {
+            emitArcExtrema(cx, cy, rx, ry, rotation, largeArc, sweep, nx, ny, include);
+          }
           cx = nx;
           cy = ny;
           prevCmd = cmd;

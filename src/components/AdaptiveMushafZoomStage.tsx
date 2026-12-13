@@ -745,6 +745,13 @@ export const AdaptiveMushafZoomStage = memo(function AdaptiveMushafZoomStage({
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length < 2) return;
       e.preventDefault();
+      // Synchronously forbid the browser from claiming the gesture (pan/zoom).
+      // The React `touchAction` state is async; this DOM write closes the race
+      // window where the browser could take over mid-pinch and fire touchcancel
+      // while fingers are still on screen.
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.style.touchAction = 'none';
+      }
       clearLongPress();
       pressOriginRef.current = null;
       if (pendingTapTimerRef.current !== null) {
@@ -824,6 +831,22 @@ export const AdaptiveMushafZoomStage = memo(function AdaptiveMushafZoomStage({
       }
     };
 
+    // Finalize the adaptive reflow. Called ONLY from a genuine `touchend`:
+    // `touchcancel` never triggers a reflow because the browser fires it while
+    // the fingers may still be physically on the screen (gesture takeover).
+    const finalizePinchSession = (session: NonNullable<typeof pinchSessionRef.current>) => {
+      const targetZoom = clampAdaptiveZoom(session.baseZoom * session.currentRatio);
+      const midY = session.lastMidY;
+      pinchSessionRef.current = null;
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.style.touchAction = 'pan-y';
+      }
+      captureReadingAnchorNearY(midY);
+      setLivePinch(null);
+      // Zoom-out back to 100% reverts to the normal horizontal page-flip stage.
+      onZoomChangeRef.current(targetZoom <= 1.04 ? 1.0 : targetZoom);
+    };
+
     const onTouchEnd = (e: TouchEvent) => {
       const session = pinchSessionRef.current;
       if (!session || !session.active) return;
@@ -832,15 +855,24 @@ export const AdaptiveMushafZoomStage = memo(function AdaptiveMushafZoomStage({
         session.scaleActive = false;
       }
 
-      // Trigger adaptive reflow ONLY when BOTH fingers are completely off the screen
+      // Trigger adaptive reflow ONLY when ALL fingers are genuinely lifted
+      // (touchend with zero remaining touches — never touchcancel).
       if (e.touches.length === 0) {
-        const targetZoom = clampAdaptiveZoom(session.baseZoom * session.currentRatio);
-        const midY = session.lastMidY;
-        pinchSessionRef.current = null;
-        captureReadingAnchorNearY(midY);
-        setLivePinch(null);
-        onZoomChangeRef.current(targetZoom <= 1.04 ? 1.0 : targetZoom);
+        finalizePinchSession(session);
       }
+    };
+
+    // The browser took over the gesture (e.g. a scroll started with the first
+    // finger before the second landed). Fingers are still on screen, so the
+    // reflow MUST NOT run: freeze safely back to the current zoom layout and
+    // let the native gesture proceed. The next pinch starts a fresh session.
+    const onTouchCancel = () => {
+      if (!pinchSessionRef.current) return;
+      pinchSessionRef.current = null;
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.style.touchAction = 'pan-y';
+      }
+      setLivePinch(null);
     };
 
     const onWheel = (e: WheelEvent) => {
@@ -894,14 +926,14 @@ export const AdaptiveMushafZoomStage = memo(function AdaptiveMushafZoomStage({
     scroller.addEventListener('touchstart', onTouchStart, {passive: false});
     scroller.addEventListener('touchmove', onTouchMove, {passive: false});
     scroller.addEventListener('touchend', onTouchEnd, {passive: false});
-    scroller.addEventListener('touchcancel', onTouchEnd, {passive: false});
+    scroller.addEventListener('touchcancel', onTouchCancel, {passive: false});
     scroller.addEventListener('wheel', onWheel, {passive: false});
 
     return () => {
       scroller.removeEventListener('touchstart', onTouchStart);
       scroller.removeEventListener('touchmove', onTouchMove);
       scroller.removeEventListener('touchend', onTouchEnd);
-      scroller.removeEventListener('touchcancel', onTouchEnd);
+      scroller.removeEventListener('touchcancel', onTouchCancel);
       scroller.removeEventListener('wheel', onWheel);
       if (wheelSessionRef.current?.timerId) {
         window.clearTimeout(wheelSessionRef.current.timerId);
