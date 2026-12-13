@@ -4,7 +4,7 @@ import type {MushafWordBox} from '../lib/mushafWordLayout';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import type {SvgViewBox} from '../lib/polygonUtils';
 import {getReciteAudioLevel, subscribeReciteAudioLevel} from '../lib/reciteStatusStore';
-import {hexToRgb, type MushafThemeConfig} from '../types/mushaf';
+import type {MushafThemeConfig} from '../types/mushaf';
 
 interface Props {
   activeWord: MushafWordBox | null;
@@ -20,7 +20,7 @@ interface HostSize {
   height: number;
 }
 
-export interface WordOverlayRectPx {
+interface RectPx {
   x: number;
   y: number;
   w: number;
@@ -29,17 +29,14 @@ export interface WordOverlayRectPx {
 }
 
 interface SpringState {
-  current: WordOverlayRectPx;
-  target: WordOverlayRectPx;
+  current: RectPx;
+  target: RectPx;
   vx: number;
   vy: number;
   vw: number;
   vh: number;
   lastTs: number;
   lastPage: number;
-  lastHostW: number;
-  lastHostH: number;
-  lastVbKey: string;
   lastWordId: string;
   rafId: number | null;
 }
@@ -48,100 +45,40 @@ function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
 
-/**
- * Exact closed-form critically damped spring step (zeta = 1).
- * Unlike explicit/Forward Euler, it is unconditionally stable for any dt > 0
- * and mathematically incapable of oscillating or diverging into huge dimensions.
- */
-export function stepCriticalSpring(
-  pos: number,
-  vel: number,
-  target: number,
-  omega: number,
-  dt: number
-): [number, number] {
-  const safeDt = Math.max(0, Math.min(0.05, dt));
-  const safeOmega = Math.max(1, omega);
-  const diff = pos - target;
-  const exp = Math.exp(-safeOmega * safeDt);
-  const nextPos = target + (diff + (vel + safeOmega * diff) * safeDt) * exp;
-  const nextVel = (vel - (vel + safeOmega * diff) * safeOmega * safeDt) * exp;
-  return [nextPos, nextVel];
-}
-
-export function clampWordOverlayRect(
-  rect: WordOverlayRectPx,
-  hostW: number,
-  hostH: number,
-  maxBoundW?: number,
-  maxBoundH?: number
-): WordOverlayRectPx {
-  const safeHostW = Math.max(24, Number.isFinite(hostW) ? hostW : 24);
-  const safeHostH = Math.max(24, Number.isFinite(hostH) ? hostH : 24);
-  const margin = 2;
-  const capW = Math.min(
-    Math.max(20, safeHostW - margin * 2),
-    maxBoundW !== undefined && Number.isFinite(maxBoundW)
-      ? Math.max(20, maxBoundW)
-      : Math.max(24, safeHostW * 0.65)
-  );
-  const capH = Math.min(
-    Math.max(20, safeHostH - margin * 2),
-    maxBoundH !== undefined && Number.isFinite(maxBoundH)
-      ? Math.max(20, maxBoundH)
-      : Math.max(24, safeHostH * 0.15)
-  );
-
-  const rawW = Number.isFinite(rect.w) ? rect.w : 20;
-  const rawH = Number.isFinite(rect.h) ? rect.h : 20;
-  const w = clamp(rawW, 18, capW);
-  const h = clamp(rawH, 18, capH);
-
-  const rawX = Number.isFinite(rect.x) ? rect.x : margin;
-  const rawY = Number.isFinite(rect.y) ? rect.y : margin;
-  const x = clamp(rawX, margin, Math.max(margin, safeHostW - w - margin));
-  const y = clamp(rawY, margin, Math.max(margin, safeHostH - h - margin));
-  const radius = Math.min(16, Math.max(9, h * 0.44));
-  return {x, y, w, h, radius};
-}
-
-export function projectWordToPx(
+function projectWordToPx(
   word: MushafWordBox,
   hostW: number,
   hostH: number,
   viewBox: SvgViewBox
-): WordOverlayRectPx {
-  const safeVbW = Math.max(1, viewBox.width);
-  const safeVbH = Math.max(1, viewBox.height);
-  const scale = Math.min(hostW / safeVbW, hostH / safeVbH);
-  const drawnW = safeVbW * scale;
-  const drawnH = safeVbH * scale;
+): RectPx {
+  const scale = Math.min(
+    hostW / Math.max(1, viewBox.width),
+    hostH / Math.max(1, viewBox.height)
+  );
+  const drawnW = viewBox.width * scale;
+  const drawnH = viewBox.height * scale;
   const originX = (hostW - drawnW) / 2;
   const originY = (hostH - drawnH) / 2;
 
-  const padXSvg = 2.2;
-  const padYSvg = 1.6;
-  const rawW = Math.max(20, (word.rect.width + padXSvg * 2) * scale);
-  const rawH = Math.max(20, (word.rect.height + padYSvg * 2) * scale);
+  const padXSvg = 1.8;
+  const padYSvg = 1.3;
+  const rawW = Math.max(18, (word.rect.width + padXSvg * 2) * scale);
+  const rawH = Math.max(18, (word.rect.height + padYSvg * 2) * scale);
+  const margin = 2;
+  const w = Math.min(Math.max(16, hostW - margin * 2), rawW);
+  const h = Math.min(Math.max(16, hostH - margin * 2), rawH);
+
   const rawX = originX + (word.rect.x - padXSvg - viewBox.minX) * scale;
   const rawY = originY + (word.rect.y - padYSvg - viewBox.minY) * scale;
-
-  return clampWordOverlayRect(
-    {
-      x: rawX,
-      y: rawY,
-      w: rawW,
-      h: rawH,
-      radius: Math.min(16, Math.max(9, rawH * 0.44)),
-    },
-    hostW,
-    hostH
-  );
+  const x = clamp(rawX, margin, Math.max(margin, hostW - w - margin));
+  const y = clamp(rawY, margin, Math.max(margin, hostH - h - margin));
+  const radius = Math.min(15, Math.max(8, h * 0.42));
+  return {x, y, w, h, radius};
 }
 
 /**
- * Luminous interactive Liquid Glass droplet that tracks the currently
- * recited Quranic word strictly within page & word dimensions.
+ * Borderless interactive Liquid Glass droplet that glides smoothly from word to word
+ * strictly inside the Mushaf page bounds during live recitation & Tasmee.
  */
 export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
   activeWord,
@@ -161,10 +98,8 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
   const audioLevelRef = useRef(getReciteAudioLevel());
   const isLightModeRef = useRef(isLightMode);
   const glideDurationRef = useRef(glideDurationMs);
-  const hostSizeRef = useRef<HostSize>(hostSize);
   isLightModeRef.current = isLightMode;
   glideDurationRef.current = glideDurationMs;
-  hostSizeRef.current = hostSize;
 
   const lastAppliedRef = useRef<{
     x: number;
@@ -177,12 +112,12 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
 
   const animRef = useRef<SpringState | null>(null);
 
-  const applyRectStyle = (rect: WordOverlayRectPx) => {
+  const applyRectStyle = (rect: RectPx) => {
     const glowEl = glowRef.current;
     if (!glowEl) return;
     const voiceScale = isLightModeRef.current
       ? 1
-      : 1 + Math.min(0.035, audioLevelRef.current * 0.035);
+      : 1 + Math.min(0.026, audioLevelRef.current * 0.026);
 
     const prev = lastAppliedRef.current;
     const roundedW = Math.round(rect.w * 10) / 10;
@@ -251,18 +186,18 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
     });
   }, [hasActiveWord]);
 
-  // Enhanced luminous breathing synced to voice activity
+  // Subtle internal glass luminosity breathing synced to voice activity (borderless, opacity-only)
   useEffect(() => {
     if (!hasActiveWord || isLightMode) return;
     return subscribeLivingGlass((snap) => {
       const sheenEl = sheenRef.current;
       if (!sheenEl) return;
-      const intensity = Math.min(1, 0.55 + snap.energy * 0.4 + snap.pulse * 0.35);
+      const intensity = Math.min(1, 0.42 + snap.energy * 0.32 + snap.pulse * 0.26);
       sheenEl.style.opacity = intensity.toFixed(3);
     });
   }, [hasActiveWord, isLightMode]);
 
-  // Unconditionally stable critically damped spring glide strictly inside page bounds
+  // Continuous critically damped spring glide strictly inside page bounds
   useLayoutEffect(() => {
     if (!activeWord || hostSize.width <= 0 || hostSize.height <= 0) {
       if (animRef.current?.rafId != null) {
@@ -273,23 +208,10 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
       return;
     }
 
-    const vbKey = `${viewBox.minX.toFixed(1)}:${viewBox.minY.toFixed(1)}:${viewBox.width.toFixed(1)}:${viewBox.height.toFixed(1)}`;
     const targetRect = projectWordToPx(activeWord, hostSize.width, hostSize.height, viewBox);
     const prev = animRef.current;
 
-    const hostChanged =
-      !prev ||
-      Math.abs(prev.lastHostW - hostSize.width) > 1 ||
-      Math.abs(prev.lastHostH - hostSize.height) > 1 ||
-      prev.lastVbKey !== vbKey;
-
-    const pageChanged = !prev || prev.lastPage !== activeWord.page;
-    const jumpTooFar =
-      prev !== null &&
-      Math.hypot(targetRect.x - prev.current.x, targetRect.y - prev.current.y) >
-        hostSize.height * 0.65;
-
-    if (!prev || isLightMode || pageChanged || hostChanged || jumpTooFar) {
+    if (!prev || isLightMode || prev.lastPage !== activeWord.page) {
       if (prev?.rafId != null) {
         cancelAnimationFrame(prev.rafId);
       }
@@ -302,23 +224,15 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
         vh: 0,
         lastTs: performance.now(),
         lastPage: activeWord.page,
-        lastHostW: hostSize.width,
-        lastHostH: hostSize.height,
-        lastVbKey: vbKey,
         lastWordId: activeWord.id,
         rafId: null,
       };
-      // Reset DOM cache cleanly whenever element may have just mounted or snapped
-      lastAppliedRef.current = null;
       applyRectStyle(targetRect);
       return;
     }
 
     prev.target = {...targetRect};
     prev.lastWordId = activeWord.id;
-    prev.lastHostW = hostSize.width;
-    prev.lastHostH = hostSize.height;
-    prev.lastVbKey = vbKey;
 
     if (prev.rafId === null) {
       prev.lastTs = performance.now();
@@ -327,40 +241,36 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
         const st = animRef.current;
         if (!st) return;
 
-        const liveHost = hostSizeRef.current;
-        if (liveHost.width <= 0 || liveHost.height <= 0) {
-          st.rafId = null;
-          return;
-        }
-
         const dt = Math.min(0.04, Math.max(0.004, (now - st.lastTs) / 1000));
         st.lastTs = now;
 
-        const cadenceScale = clamp(100 / Math.max(48, glideDurationRef.current), 0.85, 1.65);
-        const omega = 24 * cadenceScale;
+        // Critically-damped spring tuned dynamically by active speech cadence
+        const cadenceScale = clamp(100 / Math.max(40, glideDurationRef.current), 0.85, 1.85);
+        const omega = 22 * cadenceScale; // natural angular frequency (rad/s)
+        const zeta = 0.94; // silky smooth with minimal overshoot
+        const k = omega * omega;
+        const c = 2 * zeta * omega;
 
-        const [nx, nvx] = stepCriticalSpring(st.current.x, st.vx, st.target.x, omega, dt);
-        const [ny, nvy] = stepCriticalSpring(st.current.y, st.vy, st.target.y, omega, dt);
-        const [nw, nvw] = stepCriticalSpring(st.current.w, st.vw, st.target.w, omega, dt);
-        const [nh, nvh] = stepCriticalSpring(st.current.h, st.vh, st.target.h, omega, dt);
+        const ax = (st.target.x - st.current.x) * k - st.vx * c;
+        const ay = (st.target.y - st.current.y) * k - st.vy * c;
+        const aw = (st.target.w - st.current.w) * k - st.vw * c;
+        const ah = (st.target.h - st.current.h) * k - st.vh * c;
 
-        // Enforce strict monotonic/bounded dimensions so animated width & height never overshoot page or word proportions
-        const maxBoundW = Math.max(st.target.w, Math.min(liveHost.width - 4, st.target.w * 1.35 + 16));
-        const maxBoundH = Math.max(st.target.h, Math.min(liveHost.height - 4, st.target.h * 1.2 + 8));
+        st.vx += ax * dt;
+        st.vy += ay * dt;
+        st.vw += aw * dt;
+        st.vh += ah * dt;
 
-        const clamped = clampWordOverlayRect(
-          {x: nx, y: ny, w: nw, h: nh, radius: Math.min(16, Math.max(9, nh * 0.44))},
-          liveHost.width,
-          liveHost.height,
-          maxBoundW,
-          maxBoundH
-        );
+        st.current.x += st.vx * dt;
+        st.current.y += st.vy * dt;
+        st.current.w = Math.max(16, st.current.w + st.vw * dt);
+        st.current.h = Math.max(16, st.current.h + st.vh * dt);
+        st.current.radius = Math.min(15, Math.max(8, st.current.h * 0.42));
 
-        st.current = clamped;
-        st.vx = nvx;
-        st.vy = nvy;
-        st.vw = clamped.w !== nw ? 0 : nvw;
-        st.vh = clamped.h !== nh ? 0 : nvh;
+        // Clamp every frame so spring dynamics never overshoot past the page edge
+        const margin = 2;
+        st.current.x = clamp(st.current.x, margin, Math.max(margin, hostSize.width - st.current.w - margin));
+        st.current.y = clamp(st.current.y, margin, Math.max(margin, hostSize.height - st.current.h - margin));
 
         applyRectStyle(st.current);
 
@@ -415,10 +325,7 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
   const initialRect =
     animRef.current?.current ??
     projectWordToPx(activeWord, hostSize.width, hostSize.height, viewBox);
-  const voiceScale = isLightMode ? 1 : 1 + Math.min(0.035, audioLevelRef.current * 0.035);
-
-  const isCustomHighlight = Boolean(theme.renderKey?.startsWith('custom-'));
-  const customHl = hexToRgb(theme.highlight);
+  const voiceScale = isLightMode ? 1 : 1 + Math.min(0.026, audioLevelRef.current * 0.026);
 
   return (
     <div
@@ -436,25 +343,17 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
           willChange: 'transform, width, height',
           contain: 'layout style paint',
           background: isLightMode
-            ? isCustomHighlight
-              ? `rgba(${customHl.r}, ${customHl.g}, ${customHl.b}, 0.26)`
-              : theme.isDark
-                ? 'rgba(255, 255, 255, 0.20)'
-                : 'rgba(184, 140, 52, 0.24)'
-            : isCustomHighlight
-              ? theme.isDark
-                ? `radial-gradient(ellipse at 50% 34%, rgba(255,255,255,0.34) 0%, rgba(${customHl.r},${customHl.g},${customHl.b},0.22) 58%, rgba(${customHl.r},${customHl.g},${customHl.b},0.16) 100%)`
-                : `radial-gradient(ellipse at 50% 34%, rgba(255,255,255,0.72) 0%, rgba(${customHl.r},${customHl.g},${customHl.b},0.34) 60%, rgba(${customHl.r},${customHl.g},${customHl.b},0.22) 100%)`
-              : theme.isDark
-                ? 'radial-gradient(ellipse at 50% 34%, rgba(255,255,255,0.34) 0%, rgba(255,255,255,0.14) 58%, rgba(16,185,129,0.12) 100%)'
-                : 'radial-gradient(ellipse at 50% 34%, rgba(255,255,255,0.72) 0%, rgba(255,250,236,0.36) 60%, rgba(184,140,52,0.22) 100%)',
+            ? theme.isDark
+              ? 'rgba(255, 255, 255, 0.13)'
+              : 'rgba(184, 140, 52, 0.16)'
+            : theme.isDark
+              ? 'radial-gradient(ellipse at 50% 36%, rgba(255,255,255,0.20) 0%, rgba(255,255,255,0.08) 62%, rgba(255,255,255,0.02) 100%)'
+              : 'radial-gradient(ellipse at 50% 36%, rgba(255,255,255,0.52) 0%, rgba(255,248,228,0.24) 64%, rgba(184,140,52,0.11) 100%)',
           boxShadow: isLightMode
             ? undefined
-            : isCustomHighlight
-              ? `inset 0 1px 2px rgba(255,255,255,${theme.isDark ? 0.32 : 0.85}), 0 8px 24px -4px rgba(0, 0, 0, ${theme.isDark ? 0.55 : 0.18}), 0 0 14px rgba(${customHl.r}, ${customHl.g}, ${customHl.b}, 0.34)`
-              : theme.isDark
-                ? 'inset 0 1px 2px rgba(255,255,255,0.32), 0 8px 24px -4px rgba(0, 0, 0, 0.55), 0 0 14px rgba(16, 185, 129, 0.22)'
-                : 'inset 0 1px 2px rgba(255,255,255,0.85), 0 8px 22px -4px rgba(160, 115, 35, 0.22), 0 0 12px rgba(184, 140, 52, 0.20)',
+            : theme.isDark
+              ? 'inset 0 1px 1.5px rgba(255,255,255,0.16), 0 6px 18px -5px rgba(0, 0, 0, 0.42)'
+              : 'inset 0 1px 1.5px rgba(255,255,255,0.62), 0 6px 16px -5px rgba(120, 90, 30, 0.14)',
         }}
         className="absolute top-0 left-0"
       >
@@ -465,11 +364,11 @@ export const WordLiquidGlassOverlay = memo(function WordLiquidGlassOverlay({
               borderTopLeftRadius: 'inherit',
               borderTopRightRadius: 'inherit',
               background: theme.isDark
-                ? 'linear-gradient(180deg, rgba(255,255,255,0.32) 0%, rgba(255,255,255,0) 100%)'
-                : 'linear-gradient(180deg, rgba(255,255,255,0.68) 0%, rgba(255,255,255,0) 100%)',
-              opacity: 0.75,
+                ? 'linear-gradient(180deg, rgba(255,255,255,0.20) 0%, rgba(255,255,255,0) 100%)'
+                : 'linear-gradient(180deg, rgba(255,255,255,0.48) 0%, rgba(255,255,255,0) 100%)',
+              opacity: 0.55,
             }}
-            className="absolute inset-x-1 top-0.5 h-[40%]"
+            className="absolute inset-x-1 top-0.5 h-[36%]"
           />
         )}
       </div>

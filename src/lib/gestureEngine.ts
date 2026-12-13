@@ -87,24 +87,10 @@ export function resolveSinglePointerIntent(params: {
   viewportWidth: number;
   hasHorizontalPanRoom: boolean;
   hasVerticalScrollRoom: boolean;
-  isZoomed?: boolean;
 }): 'pending' | 'page_turn' | 'pan' {
-  const {
-    startX,
-    dx,
-    dy,
-    viewportWidth,
-    hasHorizontalPanRoom,
-    hasVerticalScrollRoom,
-    isZoomed = false,
-  } = params;
+  const {startX, dx, dy, viewportWidth, hasHorizontalPanRoom, hasVerticalScrollRoom} = params;
   const dist = Math.hypot(dx, dy);
   if (dist < TAP_MOVE_TOLERANCE_PX) return 'pending';
-
-  // Strict Adaptive Zoom Isolation: never trigger page curl / page flip while zoomed in.
-  if (isZoomed) {
-    return 'pan';
-  }
 
   const horizontalDominant = Math.abs(dx) > Math.abs(dy) * 1.25;
   const startedNearEdge =

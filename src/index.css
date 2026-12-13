@@ -16,27 +16,6 @@
 }
 
 /* ==========================================================================
-   Immersive Mushaf reading: scrollbars must never render anywhere.
-   In RTL a visible scrollbar draws a thin vertical line at the LEFT edge of
-   the screen, so every scroller (native or nested) is fully stripped.
-   ========================================================================== */
-* {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-::-webkit-scrollbar {
-  width: 0;
-  height: 0;
-  display: none;
-}
-
-::-webkit-scrollbar-track,
-::-webkit-scrollbar-thumb {
-  background: transparent;
-}
-
-/* ==========================================================================
    Mushaf Crisp Vector SVG Stage (strictly untouched by UI glass blur/filters)
    ========================================================================== */
 .mushaf-svg-stage {
@@ -188,6 +167,9 @@
   /* Tier 1: Clear Optical Lens / Dock Capsule (physical depth AO, zero white border) */
   --lg-lens-border: rgba(20, 18, 15, 0.065);
   --lg-lens-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.10),
+    inset 0 0 18px rgba(255, 255, 255, 0.06),
     0 22px 46px -14px rgba(24, 18, 10, 0.22),
     0 8px 18px -6px rgba(24, 18, 10, 0.11),
     0 1px 3px 0 rgba(24, 18, 10, 0.08);
@@ -195,6 +177,9 @@
   /* Tier 2: Large Curved Crystal Sheet (zero thick white outline or halo) */
   --lg-frosted-border: rgba(20, 18, 15, 0.075);
   --lg-frosted-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.11),
+    inset 0 0 26px rgba(255, 255, 255, 0.055),
     0 28px 64px -16px rgba(24, 18, 10, 0.25),
     0 10px 24px -8px rgba(24, 18, 10, 0.12),
     0 1px 4px 0 rgba(24, 18, 10, 0.09);
@@ -239,6 +224,9 @@ html.dark,
   /* Tier 1: Clear Optical Lens / Dock Capsule */
   --lg-lens-border: rgba(255, 255, 255, 0.035);
   --lg-lens-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.05),
+    inset 0 0 18px rgba(255, 255, 255, 0.035),
     0 22px 48px -12px rgba(0, 0, 0, 0.74),
     0 8px 18px -4px rgba(0, 0, 0, 0.48),
     0 1px 3px 0 rgba(0, 0, 0, 0.40);
@@ -246,6 +234,9 @@ html.dark,
   /* Tier 2: Curved Crystal Sheet */
   --lg-frosted-border: rgba(255, 255, 255, 0.04);
   --lg-frosted-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.15),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.055),
+    inset 0 0 26px rgba(255, 255, 255, 0.03),
     0 28px 66px -14px rgba(0, 0, 0, 0.78),
     0 10px 24px -6px rgba(0, 0, 0, 0.50),
     0 1px 4px 0 rgba(0, 0, 0, 0.42);
@@ -287,29 +278,6 @@ html.dark,
   text-shadow: 0 1px 2px var(--lg-text-halo);
 }
 
-/*
- * Fully transparent Liquid Glass surface (Bottom Navigation bar).
- * Zero color layer: the real Mushaf background and the words behind it stay visible,
- * softened only by a pure backdrop blur.
- */
-.liquid-glass-clear {
-  background-color: transparent !important;
-  -webkit-backdrop-filter: blur(16px) saturate(140%);
-  backdrop-filter: blur(16px) saturate(140%);
-}
-
-/* Hide the native scrollbar (RTL browsers draw it on the left edge of the screen) */
-.no-scrollbar {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.no-scrollbar::-webkit-scrollbar {
-  width: 0;
-  height: 0;
-  display: none;
-}
-
 /* Tier 2: Transparent Curved Crystal Sheet */
 .liquid-glass-frosted {
   background-color: transparent;
@@ -335,7 +303,7 @@ html.dark,
 
 .liquid-glass-interactive {
   transition:
-    transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 240ms cubic-bezier(0.175, 0.885, 0.32, 1.275),
     background-color 170ms ease,
     border-color 170ms ease,
     box-shadow 190ms ease,
@@ -348,7 +316,7 @@ html.dark,
 }
 
 .liquid-glass-interactive:active {
-  transform: scale(0.965);
+  transform: scale(0.94);
 }
 
 .lg-input {
@@ -382,7 +350,7 @@ html.dark,
 }
 
 .glass-panel-enter {
-  animation: glassPanelEnter 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: glassPanelEnter 260ms cubic-bezier(0.175, 0.885, 0.32, 1.275);
 }
 
 @keyframes goldRipple {
@@ -402,7 +370,101 @@ html.dark,
   animation: goldRipple 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-/* Pure glass edges: all perimeter rim lighting and colored edge borders removed */
+/* ==========================================================================
+   Directional Specular Crest & Soft Physical Depth (Strong Device Mode)
+   Non-uniform top-left glint + counter crescent; zero thick uniform white outline.
+   ========================================================================== */
+.lg-rim-edge {
+  position: relative;
+  box-shadow:
+    inset 0 0.75px 0.5px 0 rgba(255, 255, 255, 0.32),
+    inset 0 -1px 1px 0 rgba(0, 0, 0, 0.14),
+    var(--lg-lens-shadow);
+}
+
+.dark .lg-rim-edge {
+  box-shadow:
+    inset 0 0.75px 0.75px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 1.2px 0 rgba(0, 0, 0, 0.36),
+    var(--lg-lens-shadow);
+}
+
+.lg-rim-edge::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  z-index: 30;
+  background: linear-gradient(
+    138deg,
+    rgba(255, 255, 255, 0.46) 0%,
+    rgba(255, 255, 255, 0.10) 24%,
+    rgba(255, 255, 255, 0.0) 52%,
+    rgba(255, 255, 255, 0.0) 78%,
+    rgba(255, 255, 255, 0.22) 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: 0.44;
+}
+
+.dark .lg-rim-edge::after {
+  background: linear-gradient(
+    138deg,
+    rgba(255, 255, 255, 0.34) 0%,
+    rgba(255, 255, 255, 0.07) 24%,
+    rgba(255, 255, 255, 0.0) 52%,
+    rgba(255, 255, 255, 0.0) 78%,
+    rgba(255, 255, 255, 0.16) 100%
+  );
+  opacity: 0.40;
+}
+
+.lg-rim-edge-active::after {
+  padding: 1.1px;
+  background: linear-gradient(
+    138deg,
+    rgba(255, 255, 255, 0.62) 0%,
+    rgba(255, 255, 255, 0.16) 28%,
+    rgba(255, 255, 255, 0.0) 56%,
+    rgba(255, 255, 255, 0.28) 100%
+  );
+  opacity: 0.64;
+}
+
+.dark .lg-rim-edge-active::after {
+  background: linear-gradient(
+    138deg,
+    rgba(255, 255, 255, 0.46) 0%,
+    rgba(255, 255, 255, 0.12) 28%,
+    rgba(255, 255, 255, 0.0) 56%,
+    rgba(255, 255, 255, 0.22) 100%
+  );
+  opacity: 0.56;
+}
+
+.lg-rim-error::after {
+  background: linear-gradient(
+    135deg,
+    rgba(248, 113, 113, 0.58) 0%,
+    rgba(239, 68, 68, 0.32) 48%,
+    rgba(239, 68, 68, 0.10) 100%
+  ) !important;
+  opacity: 0.90 !important;
+}
+
+.device-light-mode .lg-rim-edge::after,
+.device-light-mode .lg-rim-edge-active::after {
+  display: none !important;
+}
+
+.lg-ios-sheen {
+  display: none;
+}
 
 .liquid-glass-scroll {
   contain: layout style paint;
@@ -410,16 +472,9 @@ html.dark,
   -webkit-overflow-scrolling: touch;
 }
 
-/* No visible scrollbar anywhere: in RTL it draws a thin vertical line at the left edge */
-.liquid-glass-scroll {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
 .liquid-glass-scroll::-webkit-scrollbar {
-  width: 0;
-  height: 0;
-  display: none;
+  width: 4px;
+  height: 4px;
 }
 
 .liquid-glass-scroll::-webkit-scrollbar-track {
@@ -427,7 +482,7 @@ html.dark,
 }
 
 .liquid-glass-scroll::-webkit-scrollbar-thumb {
-  background: transparent;
+  background: var(--lg-divider);
   border-radius: 9999px;
 }
 
@@ -453,13 +508,6 @@ html.dark,
 .device-light-mode .pixelated-glass-surface {
   background-color: var(--lm-surface-bg) !important;
   border-color: var(--lm-border) !important;
-}
-
-/* Clear glass surfaces never receive a solid layer, even on weak devices */
-.device-light-mode .liquid-glass-clear {
-  background-color: transparent !important;
-  -webkit-backdrop-filter: blur(16px) saturate(140%) !important;
-  backdrop-filter: blur(16px) saturate(140%) !important;
 }
 
 .device-light-mode .liquid-glass-frosted {
@@ -521,199 +569,171 @@ html.dark,
   transform: translateZ(0);
 }
 
-@keyframes orbFloat1 {
-  0% { transform: translate(-8px, -6px) scale(0.92); opacity: 0.45; }
-  50% { transform: translate(14px, 8px) scale(1.22); opacity: 0.72; }
-  100% { transform: translate(-8px, -6px) scale(0.92); opacity: 0.45; }
+/* ==========================================================================
+   Follow Recitation Aurora / Mesh Gradient
+   Rendered only while "متابعة التلاوة" (Follow Recitation) is active.
+   Blobs are pre-softened radial gradients animated purely on `transform`
+   (GPU compositor, zero `filter: blur` cost).
+   ========================================================================== */
+.recite-aurora {
+  background:
+    radial-gradient(130% 95% at 50% 0%, rgba(28, 18, 58, 0.50) 0%, rgba(9, 7, 22, 0.58) 100%);
 }
 
-@keyframes orbFloat2 {
-  0% { transform: translate(12px, 6px) scale(1.08); opacity: 0.52; }
-  50% { transform: translate(-14px, -8px) scale(0.86); opacity: 0.32; }
-  100% { transform: translate(12px, 6px) scale(1.08); opacity: 0.52; }
+.aurora-blob {
+  position: absolute;
+  width: 74vmax;
+  height: 74vmax;
+  border-radius: 9999px;
+  mix-blend-mode: screen;
+  opacity: 0.58;
+  will-change: transform;
+}
+
+.aurora-blob--violet {
+  top: -30vmax;
+  left: -20vmax;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(139, 68, 255, 0.60) 0%,
+    rgba(109, 40, 217, 0.20) 38%,
+    transparent 68%
+  );
+  animation: auroraDriftViolet 26s ease-in-out infinite alternate;
+}
+
+.aurora-blob--blue {
+  bottom: -32vmax;
+  right: -22vmax;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(59, 118, 255, 0.55) 0%,
+    rgba(37, 99, 235, 0.18) 40%,
+    transparent 70%
+  );
+  animation: auroraDriftBlue 31s ease-in-out infinite alternate;
+}
+
+.aurora-blob--cyan {
+  top: 14%;
+  right: -28vmax;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(34, 211, 238, 0.46) 0%,
+    rgba(34, 211, 238, 0.14) 42%,
+    transparent 70%
+  );
+  animation: auroraDriftCyan 23s ease-in-out infinite alternate;
+}
+
+.aurora-blob--pink {
+  bottom: 6%;
+  left: -26vmax;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(244, 114, 182, 0.44) 0%,
+    rgba(244, 114, 182, 0.13) 42%,
+    transparent 70%
+  );
+  animation: auroraDriftPink 29s ease-in-out infinite alternate;
+}
+
+.aurora-veil {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(90% 62% at 50% 108%, rgba(4, 3, 12, 0.42) 0%, transparent 62%),
+    radial-gradient(85% 55% at 50% -8%, rgba(4, 3, 12, 0.30) 0%, transparent 58%);
+}
+
+@keyframes auroraDriftViolet {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(9vw, 8vh, 0) scale(1.22);
+  }
+}
+
+@keyframes auroraDriftBlue {
+  from {
+    transform: translate3d(0, 0, 0) scale(1.08);
+  }
+  to {
+    transform: translate3d(-11vw, -7vh, 0) scale(0.94);
+  }
+}
+
+@keyframes auroraDriftCyan {
+  from {
+    transform: translate3d(0, 0, 0) scale(0.95);
+  }
+  to {
+    transform: translate3d(-13vw, 12vh, 0) scale(1.18);
+  }
+}
+
+@keyframes auroraDriftPink {
+  from {
+    transform: translate3d(0, 0, 0) scale(1.12);
+  }
+  to {
+    transform: translate3d(12vw, -10vh, 0) scale(0.92);
+  }
+}
+
+/* Light-tier devices: aurora stays (feature kept) but fully static, softer */
+.recite-aurora--lite .aurora-blob {
+  animation: none !important;
+  opacity: 0.40;
 }
 
 /* ==========================================================================
-   Tasmee-Only Animated Mesh Gradient Orbs (Strong + Weak Device Modes)
-   Mounted exclusively inside BookmarksFloatingPanel when open && activeTab === 'tasmee'.
+   Low-tier device overrides (must come AFTER the global .device-light-mode
+   kill block so the features survive with reduced intensity instead of
+   disappearing entirely).
    ========================================================================== */
-.tasmee-mesh-orbs-layer {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: 2;
+.device-light-mode .recite-aurora {
+  background-image:
+    radial-gradient(130% 95% at 50% 0%, rgba(28, 18, 58, 0.50) 0%, rgba(9, 7, 22, 0.58) 100%) !important;
 }
 
-.tasmee-mesh-orbs-layer::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: radial-gradient(
-    circle at 50% 42%,
-    rgba(255, 253, 248, 0.30) 0%,
-    rgba(255, 252, 244, 0.18) 100%
-  );
-}
-
-.dark .tasmee-mesh-orbs-layer::after {
-  background: radial-gradient(
-    circle at 50% 42%,
-    rgba(16, 15, 14, 0.24) 0%,
-    rgba(12, 11, 10, 0.16) 100%
-  );
-}
-
-.tasmee-mesh-orb {
-  position: absolute;
-  border-radius: 9999px;
-  pointer-events: none;
-  filter: blur(44px);
-  will-change: transform, opacity;
-  mix-blend-mode: screen;
-}
-
-:root:not(.dark) .tasmee-mesh-orb {
-  mix-blend-mode: multiply;
-}
-
-.tasmee-orb-blue {
-  width: 62%;
-  height: 54%;
-  top: -12%;
-  left: -10%;
-  background: radial-gradient(circle, rgba(59, 130, 246, 0.52) 0%, rgba(59, 130, 246, 0.16) 52%, transparent 74%);
-  animation: tasmeeOrbFloatA 13s ease-in-out infinite alternate;
-}
-
-.tasmee-orb-violet {
-  width: 58%;
-  height: 52%;
-  top: 14%;
-  right: -12%;
-  background: radial-gradient(circle, rgba(139, 92, 246, 0.50) 0%, rgba(124, 58, 237, 0.16) 52%, transparent 74%);
-  animation: tasmeeOrbFloatB 16s ease-in-out infinite alternate;
-}
-
-.tasmee-orb-magenta {
-  width: 54%;
-  height: 48%;
-  bottom: -10%;
-  left: 16%;
-  background: radial-gradient(circle, rgba(217, 70, 239, 0.46) 0%, rgba(192, 38, 211, 0.14) 52%, transparent 74%);
-  animation: tasmeeOrbFloatC 19s ease-in-out infinite alternate;
-}
-
-.tasmee-orb-pink {
-  width: 48%;
-  height: 46%;
-  bottom: 18%;
-  right: 8%;
-  background: radial-gradient(circle, rgba(244, 114, 182, 0.44) 0%, rgba(236, 72, 153, 0.14) 50%, transparent 74%);
-  animation: tasmeeOrbFloatD 15s ease-in-out infinite alternate;
-}
-
-.tasmee-orb-cyan {
-  width: 50%;
-  height: 44%;
-  top: 38%;
-  left: -8%;
-  background: radial-gradient(circle, rgba(34, 211, 238, 0.42) 0%, rgba(6, 182, 212, 0.12) 50%, transparent 74%);
-  animation: tasmeeOrbFloatE 17s ease-in-out infinite alternate;
-}
-
-.tasmee-orb-lavender {
-  width: 52%;
-  height: 44%;
-  top: -6%;
-  left: 34%;
-  background: radial-gradient(circle, rgba(167, 139, 250, 0.44) 0%, rgba(139, 92, 246, 0.14) 52%, transparent 74%);
-  animation: tasmeeOrbFloatF 21s ease-in-out infinite alternate;
-}
-
-@keyframes tasmeeOrbFloatA {
-  0%   { transform: translate3d(-4%, -3%, 0) scale(0.95); opacity: 0.72; }
-  50%  { transform: translate3d(18%, 12%, 0) scale(1.12); opacity: 0.92; }
-  100% { transform: translate3d(8%, 22%, 0) scale(1.0); opacity: 0.78; }
-}
-
-@keyframes tasmeeOrbFloatB {
-  0%   { transform: translate3d(4%, -4%, 0) scale(1.02); opacity: 0.74; }
-  50%  { transform: translate3d(-16%, 14%, 0) scale(0.90); opacity: 0.90; }
-  100% { transform: translate3d(-10%, -12%, 0) scale(1.10); opacity: 0.76; }
-}
-
-@keyframes tasmeeOrbFloatC {
-  0%   { transform: translate3d(-6%, 4%, 0) scale(0.92); opacity: 0.68; }
-  50%  { transform: translate3d(14%, -16%, 0) scale(1.14); opacity: 0.90; }
-  100% { transform: translate3d(22%, 2%, 0) scale(0.98); opacity: 0.74; }
-}
-
-@keyframes tasmeeOrbFloatD {
-  0%   { transform: translate3d(2%, 6%, 0) scale(1.05); opacity: 0.70; }
-  50%  { transform: translate3d(-18%, -10%, 0) scale(0.92); opacity: 0.88; }
-  100% { transform: translate3d(-8%, 14%, 0) scale(1.08); opacity: 0.72; }
-}
-
-@keyframes tasmeeOrbFloatE {
-  0%   { transform: translate3d(0%, 2%, 0) scale(0.96); opacity: 0.64; }
-  50%  { transform: translate3d(20%, -14%, 0) scale(1.12); opacity: 0.86; }
-  100% { transform: translate3d(10%, 10%, 0) scale(0.94); opacity: 0.70; }
-}
-
-@keyframes tasmeeOrbFloatF {
-  0%   { transform: translate3d(-5%, 0%, 0) scale(1.04); opacity: 0.68; }
-  50%  { transform: translate3d(12%, 16%, 0) scale(0.90); opacity: 0.86; }
-  100% { transform: translate3d(-14%, 8%, 0) scale(1.10); opacity: 0.72; }
-}
-
-/* Weak/Light Device Static Lightweight Gradient Variant (Zero blur filter / zero animation) */
-.tasmee-mesh-orbs-layer--light {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: 2;
-}
-
-.device-light-mode .tasmee-mesh-orb-light {
-  position: absolute;
-  border-radius: 9999px;
-  pointer-events: none;
-  filter: none !important;
+.device-light-mode .aurora-blob {
+  background-image: radial-gradient(
+    circle at 50% 50%,
+    rgba(139, 68, 255, 0.34) 0%,
+    transparent 68%
+  ) !important;
   animation: none !important;
+  opacity: 0.4;
 }
 
-.device-light-mode .tasmee-mesh-orb-light-1 {
-  width: 78%;
-  height: 68%;
-  top: -16%;
-  left: -14%;
-  background-image: radial-gradient(circle, rgba(59, 130, 246, 0.22) 0%, rgba(139, 92, 246, 0.10) 48%, transparent 74%) !important;
+.device-light-mode .aurora-blob--blue {
+  background-image: radial-gradient(
+    circle at 50% 50%,
+    rgba(59, 118, 255, 0.30) 0%,
+    transparent 70%
+  ) !important;
 }
 
-.device-light-mode .tasmee-mesh-orb-light-2 {
-  width: 74%;
-  height: 64%;
-  bottom: -14%;
-  right: -12%;
-  background-image: radial-gradient(circle, rgba(217, 70, 239, 0.20) 0%, rgba(244, 114, 182, 0.09) 48%, transparent 74%) !important;
+.device-light-mode .aurora-blob--cyan {
+  background-image: radial-gradient(
+    circle at 50% 50%,
+    rgba(34, 211, 238, 0.24) 0%,
+    transparent 70%
+  ) !important;
 }
 
-.device-light-mode .tasmee-mesh-orb-light-3 {
-  width: 66%;
-  height: 58%;
-  top: 26%;
-  left: 18%;
-  background-image: radial-gradient(circle, rgba(34, 211, 238, 0.15) 0%, rgba(167, 139, 250, 0.08) 50%, transparent 76%) !important;
+.device-light-mode .aurora-blob--pink {
+  background-image: radial-gradient(
+    circle at 50% 50%,
+    rgba(244, 114, 182, 0.24) 0%,
+    transparent 70%
+  ) !important;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .tasmee-mesh-orb {
-    animation: none !important;
-  }
+/* Reduced (but present) glass blur on low-tier devices */
+.device-light-mode .lg-backdrop-blur-host {
+  backdrop-filter: blur(9px) saturate(150%) !important;
+  -webkit-backdrop-filter: blur(9px) saturate(150%) !important;
 }

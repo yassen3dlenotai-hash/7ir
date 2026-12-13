@@ -1,13 +1,12 @@
 import {Sparkles, X} from 'lucide-react';
 import {AnimatePresence, motion} from 'motion/react';
-import {useMotionEngine} from '../contexts/MotionEngineContext';
 import {getAppStrings, type AppStrings} from '../lib/i18n';
 import {IOS_DETENT_SPRING} from '../lib/iosMotion';
 import {LIQUID_GLASS} from '../lib/liquidGlass';
 import type {PerformanceProfile} from '../lib/performanceProfile';
 import type {ReadingMotivationSummary} from '../lib/readingMotivation';
+import {GenieMotionBox} from './GenieMotion';
 import {LiquidGlassSurface} from './LiquidGlassSurface';
-import {MotionSurface} from './MotionSurface';
 
 interface Props {
   open: boolean;
@@ -24,8 +23,6 @@ export function MotivationalBanner({
   strings = getAppStrings('ar'),
   onDismiss,
 }: Props) {
-  const {isMotionEnabled} = useMotionEngine();
-
   return (
     <AnimatePresence>
       {open && (
@@ -34,18 +31,11 @@ export function MotivationalBanner({
           dir={strings.dir}
           className="fixed inset-x-0 top-9 z-40 px-3 flex justify-center pointer-events-none"
         >
-          <MotionSurface
-            surfaceId="motivational-banner"
+          <GenieMotionBox
             role="status"
             anchorEdge="top"
             anchorX={0.5}
             travelPx={32}
-            preset="gentleSettle"
-            cornerRadiusPx={22}
-            enableDragDismiss={true}
-            dismissDirection={-1}
-            onRequestDismiss={onDismiss}
-            dir={strings.dir}
             performanceProfile={performanceProfile}
             style={{color: LIQUID_GLASS.textPrimary}}
             className="liquid-glass-frosted relative w-full max-w-[440px] rounded-[22px] border overflow-hidden pointer-events-auto"
@@ -71,7 +61,7 @@ export function MotivationalBanner({
                 </p>
               </div>
               <motion.button
-                whileTap={isMotionEnabled ? {scale: 0.9} : undefined}
+                whileTap={{scale: 0.9}}
                 transition={IOS_DETENT_SPRING}
                 type="button"
                 onClick={onDismiss}
@@ -82,7 +72,7 @@ export function MotivationalBanner({
                 <X className="w-3.5 h-3.5" strokeWidth={1.85} />
               </motion.button>
             </div>
-          </MotionSurface>
+          </GenieMotionBox>
         </div>
       )}
     </AnimatePresence>
