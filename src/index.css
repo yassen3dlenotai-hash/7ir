@@ -21,19 +21,24 @@
    the screen, so every scroller (native or nested) is fully stripped.
    ========================================================================== */
 * {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
 }
 
-::-webkit-scrollbar {
-  width: 0;
-  height: 0;
-  display: none;
+::-webkit-scrollbar,
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+  display: none !important;
+  -webkit-appearance: none;
 }
 
 ::-webkit-scrollbar-track,
-::-webkit-scrollbar-thumb {
-  background: transparent;
+::-webkit-scrollbar-thumb,
+::-webkit-scrollbar-corner {
+  background: transparent !important;
+  display: none !important;
 }
 
 /* ==========================================================================

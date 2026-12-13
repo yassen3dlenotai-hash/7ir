@@ -144,6 +144,7 @@ import {
   multiplySvgMatrix,
   parseSvgTransform,
   segmentLettersSvgPage,
+  type SvgMatrix,
 } from '../src/lib/vectorMushafSegmentation.ts';
 
 test('PolygonParser handles page 1 point-list polygon and exact hit-testing', () => {
@@ -2098,6 +2099,103 @@ test('Adaptive reflow word band fully contains the tallest measured line: zero S
     assert.ok(
       textRowHeights.every((h) => Math.abs(h - textRowHeights[0]) < 0.01),
       `All text rows must share one uniform line height at zoom ${zoom}`
+    );
+  }
+});
+
+test('computePathBoundsTransformed yields exact ink bounds (analytic extrema match dense numeric scan)', () => {
+  const ID: SvgMatrix = [1, 0, 0, 1, 0, 0];
+
+  // Cubic with strong interior extremes (control points far outside the curve)
+  const cubicD = 'M 0 0 C 10 -50 30 80 50 10 C 70 -90 90 60 110 0';
+  const cubicScan = (() => {
+    const cubic = (t: number, p0: number, p1: number, p2: number, p3: number) => {
+      const mt = 1 - t;
+      return mt * mt * mt * p0 + 3 * mt * mt * t * p1 + 3 * mt * t * t * p2 + t * t * t * p3;
+    };
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    const segs = [
+      [[0, 0], [10, -50], [30, 80], [50, 10]],
+      [[50, 10], [70, -90], [90, 60], [110, 0]],
+    ];
+    for (const s of segs) {
+      for (let k = 0; k <= 20000; k++) {
+        const t = k / 20000;
+        const x = cubic(t, s[0][0], s[1][0], s[2][0], s[3][0]);
+        const y = cubic(t, s[0][1], s[1][1], s[2][1], s[3][1]);
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+    return {minX, maxX, minY, maxY};
+  })();
+  const gotCubic = computePathBoundsTransformed(cubicD, ID)!;
+  for (const key of ['minX', 'maxX', 'minY', 'maxY'] as const) {
+    assert.ok(
+      Math.abs(gotCubic[key] - cubicScan[key]) < 1e-3,
+      `cubic ${key}: analytic ${gotCubic[key]} vs scan ${cubicScan[key]}`
+    );
+  }
+
+  // Quadratic with interior extremum
+  const quadD = 'M 0 0 Q 25 -70 50 20';
+  const gotQuad = computePathBoundsTransformed(quadD, ID)!;
+  assert.ok(Math.abs(gotQuad.minY - -30.625) < 1e-3, `quad minY ${gotQuad.minY}`);
+  assert.ok(Math.abs(gotQuad.maxY - 20) < 1e-3);
+
+  // Half-circle arc: exact ground truth known geometrically
+  const arcD = 'M 0 0 A 50 50 0 0 1 100 0';
+  const gotArc = computePathBoundsTransformed(arcD, ID)!;
+  assert.ok(Math.abs(gotArc.minX - 0) < 1e-6);
+  assert.ok(Math.abs(gotArc.maxX - 100) < 1e-6);
+  assert.ok(Math.abs(gotArc.minY - -50) < 1e-6, `arc minY ${gotArc.minY}`);
+
+  // Rotated elliptical arc: analytic must equal a dense center-parameterization scan
+  const arc2D = 'M 0 0 A 40 25 30 1 1 80 10';
+  const gotArc2 = computePathBoundsTransformed(arc2D, ID)!;
+  const scanArc2 = (() => {
+    const phi = (30 * Math.PI) / 180;
+    const rx = 40, ry = 25;
+    const dx2 = (0 - 80) / 2, dy2 = (0 - 10) / 2;
+    const x1p = Math.cos(phi) * dx2 + Math.sin(phi) * dy2;
+    const y1p = -Math.sin(phi) * dx2 + Math.cos(phi) * dy2;
+    let rxa = rx, rya = ry;
+    const lam = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+    if (lam > 1) {
+      const s = Math.sqrt(lam);
+      rxa *= s;
+      rya *= s;
+    }
+    const sign = true !== true ? 1 : -1;
+    const num = rxa * rxa * rya * rya - rxa * rxa * y1p * y1p - rya * rya * x1p * x1p;
+    const den = rxa * rxa * y1p * y1p + rya * rya * x1p * x1p;
+    const co = Math.sqrt(Math.max(0, num / den)) * sign;
+    const cxp = (co * rxa * y1p) / rya;
+    const cyp = (-co * rya * x1p) / rxa;
+    const cx = Math.cos(phi) * cxp - Math.sin(phi) * cyp + 40;
+    const cy = Math.sin(phi) * cxp + Math.cos(phi) * cyp + 5;
+    const t1 = Math.atan2((y1p - cyp) / rya, (x1p - cxp) / rxa);
+    const t2 = Math.atan2((-y1p - cyp) / rya, (-x1p - cxp) / rxa);
+    let dth = t2 - t1;
+    if (dth < 0) dth += 2 * Math.PI;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (let k = 0; k <= 20000; k++) {
+      const th = t1 + (dth * k) / 20000;
+      const x = cx + rxa * Math.cos(phi) * Math.cos(th) - rya * Math.sin(phi) * Math.sin(th);
+      const y = cy + rxa * Math.sin(phi) * Math.cos(th) + rya * Math.cos(phi) * Math.sin(th);
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    return {minX, maxX, minY, maxY};
+  })();
+  for (const key of ['minX', 'maxX', 'minY', 'maxY'] as const) {
+    assert.ok(
+      Math.abs(gotArc2[key] - scanArc2[key]) < 1e-3,
+      `rotated arc ${key}: analytic ${gotArc2[key]} vs scan ${scanArc2[key]}`
     );
   }
 });
